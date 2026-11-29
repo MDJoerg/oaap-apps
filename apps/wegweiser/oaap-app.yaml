@@ -1,9 +1,9 @@
-oaap_manifest: "0.24"
+oaap_manifest: "0.25"
 
 app:
   id: wegweiser
   name: Wegweiser
-  version: 0.8.2
+  version: 0.8.3
   type: native
   class: frontend
   description: "Kurzlinks, Zählpixel und Einmal-Übergaben unter eigener Domain: go.<domain>/<area>/<key> — Weiterleitung, Zählpixel, Einmal-Download, Zeitraum-Download, Einmal-Upload; Areas mit Verantwortlichen, PIN, Statistik mit einstellbarer Speichertiefe, Kampagnen (verschachtelt, je Kanal gezählt), REST-API"
@@ -39,6 +39,14 @@ routes:
   # PIN, Fristen und Zähler prüft die App selbst. Sonst 404.
   - path: /
     roles: [public]
+
+# Manifest 0.25: wo man aus dem Portal hineinkommt. / ist die Weiterleitung
+# für die Welt und zeigt ohne Kurzlink nichts (Jörg, 29.11.): Verwalter
+# landen in /admin, alle anderen in /manage.
+open:
+  - path: /admin
+    roles: [admin]
+  - path: /manage
 
 mcp:
   path: /mcp

@@ -43,6 +43,11 @@ UUIDs kennt und die Plattform Apps kein Benutzerverzeichnis bietet.
 | `/api` | user | REST-API, gleiche Rechte wie die Oberfläche |
 | `/` | public | `/<area>/<key>`, Zwischenseiten, sonst 404 |
 
+**Einstieg aus dem Portal (0.8.3, Manifest 0.25 `open`):** Kachel und
+Instanzliste öffnen für Verwalter `/admin`, für alle anderen `/manage`.
+Vorher führten sie auf `/`, die Weiterleitung für die Welt, die ohne
+Kurzlink nichts zeigt.
+
 Auf `/` setzt das Gateway keine Identitäts-Kopfzeilen und bremst je
 Client-Adresse (RFC-0010). PIN-Sperre, Fristen und Zähler führt die App:
 fünf falsche PINs sperren den Link 15 Minuten, jede weitere Sperre
