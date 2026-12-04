@@ -3,7 +3,7 @@ oaap_manifest: "0.25"
 app:
   id: wegweiser
   name: Wegweiser
-  version: 0.8.3
+  version: 0.9.0
   type: native
   class: frontend
   description: "Kurzlinks, Zählpixel und Einmal-Übergaben unter eigener Domain: go.<domain>/<area>/<key> — Weiterleitung, Zählpixel, Einmal-Download, Zeitraum-Download, Einmal-Upload; Areas mit Verantwortlichen, PIN, Statistik mit einstellbarer Speichertiefe, Kampagnen (verschachtelt, je Kanal gezählt), REST-API"

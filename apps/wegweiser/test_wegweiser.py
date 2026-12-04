@@ -881,6 +881,60 @@ spoof = dict(USER, **{"X-OAAP-Source-Instance": "shop"})
 s, h, b = call("GET", f"/api/v1/links/{LA['id']}", spoof)
 check("Eine Person mit gefälschter Quell-Kopfzeile sieht den Link nicht", s == 404, s)
 
+# ---------------------------------------------- RFC-0144 §4 / D5: der Rücklauf (Vertrag 0.2)
+print("\nRücklauf mit utm_campaign/utm_source (0.9)")
+s, h, b = call("GET", "/api/v1/about", PLATFORM)
+check("about nennt Vertrag 0.2", j(b).get("contract_version") == "0.2", b[:200])
+for who_, name in ((USER, "Benutzer"), (ADMIN, "Admin"), (VIA_A, "App über ihre Tür")):
+    s, h, b = call("PUT", "/api/v1/follow", who_, body={"hosts": ["example.org"]})
+    check(f"follow setzen: {name} nicht", s == 403, s)
+s, h, b = call("PUT", "/api/v1/follow", PLATFORM, body={"hosts": ["https://ex ample.org"]})
+check("follow: kein Hostname -> 422", s == 422, s)
+s, h, b = call("PUT", "/api/v1/follow", PLATFORM, body={"hosts": "example.org"})
+check("follow: keine Liste -> 422", s == 422, s)
+s, h, b = call("PUT", "/api/v1/follow", PLATFORM,
+               body={"hosts": ["https://example.org", "Shop.Example.org:443/pfad", "example.org"]})
+check("follow: Ursprung oder Name, klein, ohne Port und Pfad, einmal", s == 200
+      and j(b)["hosts"] == ["example.org", "shop.example.org"], b[:200])
+s, h, b = call("GET", "/api/v1/follow", PLATFORM)
+check("... und zurückgelesen", j(b).get("hosts") == ["example.org", "shop.example.org"], b[:200])
+PUBLIC = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1"}
+PL_T = store.get_link(app.DB, PL["id"])["target_url"]
+s, h, b = call("GET", f"/k/{PL['key']}", None, headers=PUBLIC)
+loc = urllib.parse.urlsplit(h.get("Location", ""))
+check("Link der Plattform mit Kampagne auf einen eigenen Namen: utm_campaign und utm_source",
+      s == 302 and loc.hostname == "example.org" and loc.path == urllib.parse.urlsplit(PL_T).path
+      and urllib.parse.parse_qs(loc.query) == {"utm_campaign": ["flyer-winter"], "utm_source": ["print"]},
+      h.get("Location"))
+check("... das gespeicherte Ziel bleibt ohne", store.get_link(app.DB, PL["id"])["target_url"] == PL_T and "utm_" not in PL_T)
+
+
+def mk(body, who_=PLATFORM):
+    s_, h_, b_ = call("POST", "/api/v1/links", who_, body=dict({"area": "k"}, **body))
+    return (j(b_).get("link") or {})
+
+
+def location(link):
+    return call("GET", f"/{link['area']}/{link['key']}", None, headers=PUBLIC)[1].get("Location", "")
+
+
+L_q = mk({"target_url": "https://shop.example.org/a?x=1#teil", "campaign": "flyer-winter"})
+check("... ein vorhandener Query bleibt, der Anker auch, ohne Kanal kein utm_source",
+      location(L_q) == "https://shop.example.org/a?x=1&utm_campaign=flyer-winter#teil", location(L_q))
+L_own = mk({"target_url": "https://example.org/b?utm_campaign=eigen", "campaign": "flyer-winter", "channel": "web"})
+check("... ein Ziel mit eigenem utm_campaign bleibt, wie es ist",
+      location(L_own) == "https://example.org/b?utm_campaign=eigen", location(L_own))
+L_nc = mk({"target_url": "https://example.org/c", "channel": "web"})
+check("... ohne Kampagne nichts angehängt", location(L_nc) == "https://example.org/c", location(L_nc))
+L_far = mk({"target_url": "https://fremd.example.net/d", "campaign": "flyer-winter", "channel": "web"})
+check("... ein fremdes Ziel bekommt nichts", location(L_far) == "https://fremd.example.net/d", location(L_far))
+L_usr = mk({"area": "r", "target_url": "https://example.org/e", "campaign": "flyer-winter", "channel": "web"}, USER)
+check("... ein Link außerhalb der Plattform-Area bekommt nichts",
+      L_usr.get("area") == "r" and location(L_usr) == "https://example.org/e", (L_usr.get("area"), location(L_usr)))
+call("PUT", "/api/v1/follow", PLATFORM, body={"hosts": []})
+s, h, b = call("GET", f"/k/{PL['key']}", None, headers=PUBLIC)
+check("... leere Liste: nichts mehr angehängt", h.get("Location") == PL_T, h.get("Location"))
+
 server.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{ok} bestanden, {fail} fehlgeschlagen")

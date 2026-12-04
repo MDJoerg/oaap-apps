@@ -44,7 +44,7 @@ import qr
 import store
 import ui
 
-VERSION = "0.8.3"
+VERSION = "0.9.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("WEGWEISER_DATA_DIR", "/data")
@@ -61,7 +61,7 @@ PLATFORM_HOSTS = store.normalize_hosts(os.environ.get("OAAP_INSTANCE_NAMES", "")
 # Doppelpunkt, den kein Mensch tragen kann (Benutzernamen sind a-z0-9._-) und
 # den nur die Plattform anlegt. Er darf genau eine Area: die der Plattform.
 CONTRACT = "oaap.work.shortlinks"
-CONTRACT_VERSION = "0.1"
+CONTRACT_VERSION = "0.2"
 PLATFORM_PRINCIPAL = "platform:shortlinks"
 PLATFORM_AREA_CHOICES = ("k", "oaap-k")
 OWNER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -300,6 +300,68 @@ def prepare_link(who, area, data, existing=None):
             errors.append("owner: Name einer Instanz (a-z, 0-9, '-')")
         fields["owner"] = owner if OWNER_RE.match(owner) else ""
     return fields, key, pin, errors
+
+
+# RFC-0144 §4 / D5 (Vertrag 0.2): der Rücklauf. Die Plattform nennt die Namen
+# der Instanzen ihres Mandanten (`PUT follow`); ein Link der Plattform-Area mit
+# Kampagne, dessen Ziel auf einem dieser Namen liegt, bekommt beim Weiterleiten
+# `utm_campaign=<Kampagnen-Kurzname>` und `utm_source=<Kanal>` angehängt -- nur
+# diese zwei, nur dorthin. Ein Ziel, das selbst schon `utm_campaign` trägt,
+# bleibt, wie es ist.
+FOLLOW_MAX = 500
+FOLLOW_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)+$")
+
+
+def follow_hosts():
+    try:
+        v = json.loads(store.get_setting(DB, "follow_hosts", "[]") or "[]")
+    except ValueError:
+        return set()
+    return {str(h) for h in v} if isinstance(v, list) else set()
+
+
+def normalize_follow(raw):
+    """Die Liste der Plattform -> (Hostnamen, Fehler). Ein Eintrag darf ein
+    Ursprung (https://name) oder ein bloßer Name sein; Pfad und Port fallen weg."""
+    if not isinstance(raw, list):
+        return [], ["hosts: eine Liste"]
+    out, errors = [], []
+    for item in raw[:FOLLOW_MAX + 1]:
+        h = str(item or "").strip().lower()
+        if "://" in h:
+            h = urllib.parse.urlsplit(h).hostname or ""
+        h = h.split("/", 1)[0].split(":", 1)[0].rstrip(".")
+        if not FOLLOW_HOST_RE.match(h):
+            errors.append(f"kein Hostname: {str(item)[:80]}")
+            continue
+        if h not in out:
+            out.append(h)
+    if len(out) > FOLLOW_MAX:
+        errors.append(f"höchstens {FOLLOW_MAX} Namen")
+    return out, errors
+
+
+def follow_target(area, link):
+    """Das Ziel, wie der Besucher es bekommt (D5)."""
+    target = link.get("target_url") or ""
+    if not target or area["slug"] != platform_area_slug() or not link.get("campaign_id"):
+        return target
+    try:
+        u = urllib.parse.urlsplit(target)
+    except ValueError:
+        return target
+    if u.scheme != "https" or (u.hostname or "").lower() not in follow_hosts():
+        return target
+    q = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+    if any(k.lower() == "utm_campaign" for k, _v in q):
+        return target
+    c = store.get_campaign(DB, link["campaign_id"])
+    if not c:
+        return target
+    q.append(("utm_campaign", c["key"]))
+    if link.get("channel"):
+        q.append(("utm_source", link["channel"]))
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(q), u.fragment))
 
 
 def platform_area_slug():
@@ -626,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 if not link["has_pin"]:
                     store.record_access(DB, area, link, "redirected", client)
-                    self.redirect(link["target_url"], 302)
+                    self.redirect(follow_target(area, link), 302)
                 else:
                     store.record_access(DB, area, link, "landing", client)
                     self.send_html(200, ui.landing_redirect(link, url))
@@ -636,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
                 verdict = store.check_pin(DB, APP_SECRET, link, form.get("pin", ""))
                 if verdict == "ok":
                     store.record_access(DB, area, link, "redirected", client)
-                    self.redirect(link["target_url"], 302)
+                    self.redirect(follow_target(area, link), 302)
                 elif verdict == "locked":
                     store.record_access(DB, area, link, "pin_locked", client)
                     self.send_html(429, ui.landing_redirect(link, url, "Zu viele Fehlversuche. Dieser Link ist vorübergehend gesperrt."))
@@ -792,6 +854,23 @@ class Handler(BaseHTTPRequestHandler):
                                  "channels": list(store.CHANNELS),
                                  "area": area["slug"] if area else platform_area_slug() or None})
             return
+
+        if head == "follow" and len(parts) == 1:
+            # Vertrag 0.2 (D5): die Namen der Instanzen des Mandanten. Nur die
+            # Plattform selbst -- nicht eine App über ihre Tür, nicht ein Admin.
+            if not who.is_platform or who.source:
+                raise ApiError(403, "Nur die Plattform nennt die Namen ihres Mandanten", "forbidden")
+            if method == "GET":
+                self.send_json(200, {"hosts": sorted(follow_hosts())})
+                return
+            if method == "PUT":
+                hosts, errors = normalize_follow(self.read_json().get("hosts"))
+                if errors:
+                    raise ApiError(422, "; ".join(errors[:5]), "validation")
+                store.set_setting(DB, "follow_hosts", json.dumps(sorted(hosts)))
+                self.send_json(200, {"hosts": sorted(hosts)})
+                return
+            raise ApiError(405, "GET oder PUT", "method")
 
         if head == "stats" and len(parts) == 1 and method == "GET":
             # W3: ein Ruf je Tag für alle Links einer Area, mit Kampagne und Kanal.

@@ -48,6 +48,12 @@ Instanzliste öffnen für Verwalter `/admin`, für alle anderen `/manage`.
 Vorher führten sie auf `/`, die Weiterleitung für die Welt, die ohne
 Kurzlink nichts zeigt.
 
+**Rücklauf (0.9.0, Vertrag `oaap.work.shortlinks` 0.2, RFC-0144 §17):** Die
+Plattform nennt über `PUT /api/v1/follow` die Hosts des Mandanten. Links der
+Plattform-Area mit Kampagne, die per https auf einen davon führen, bekommen
+beim Weiterleiten `utm_campaign` (Kurzname der Kampagne) und `utm_source`
+(Kanal) angehängt. Fremde Ziele bleiben unverändert.
+
 Auf `/` setzt das Gateway keine Identitäts-Kopfzeilen und bremst je
 Client-Adresse (RFC-0010). PIN-Sperre, Fristen und Zähler führt die App:
 fünf falsche PINs sperren den Link 15 Minuten, jede weitere Sperre

@@ -58,6 +58,11 @@ Gezählt werden Aufrufe, bei denen der Link seinen Zweck erfüllt hat
 erfasst. Areas mit der Speichertiefe „nur Zähler“ tragen nur zu den
 Zugriffen gesamt bei.
 
+Führt ein Link, den die Plattform angelegt hat, auf eine Seite des eigenen
+Mandanten, hängt der Wegweiser `utm_campaign` (und den Kanal als
+`utm_source`) an. Wie viele dort angekommen sind und wie viele länger
+blieben, zeigt dann das Portal des Mandanten (seit 0.9).
+
 ## Archivieren und löschen
 
 Eine abgeschlossene Kampagne **archivieren** Sie: Sie verschwindet aus der

@@ -55,6 +55,7 @@ es den Vertrag `oaap.work.shortlinks`:
 | `GET /about` | alle | Vertrag, Version, Adressen; der erste Ruf der Plattform legt ihre Area an (`k`, sonst `oaap-k`) |
 | `GET /stats?day=JJJJ-MM-TT` | wer die Area verantwortet (`area=`), die Plattform ihre | je Link eines Tages: Aufrufe, geschätzte Besucher, Herkunft (nur Host), Geräteklasse, Kampagne, Kanal, Besitzer; Aufrufe und Besucher ohne Automaten, die zählt `bots` (seit 0.8.2) |
 | `GET /links?updated_since=` | wie `GET /links` | nur seitdem geänderte Links |
+| `GET /follow`, `PUT /follow` | nur die Plattform selbst (nicht im Namen einer App) | die Hosts, zu denen der Rücklauf geht: `{"hosts": [...]}`, höchstens 500 (seit 0.9, Vertrag 0.2) |
 
 Die Area der Plattform ist für niemanden sonst offen und speichert auf der
 Stufe **anonymous**: Herkunft, Gerät und Browser, aber keine Adresse, keinen
@@ -62,6 +63,15 @@ User-Agent und keine Sprache. Verschiedene Besucher je Tag werden über einen
 Tages-Salz geschätzt, der am nächsten Tag ersetzt wird. Ruft eine App über die
 Plattform, nennt das Gateway die App als **Besitzer** des Links; sie sieht und
 ändert nur ihre eigenen Links.
+
+**Rücklauf (seit 0.9).** Die Plattform teilt mit, welche Hosts dem Mandanten
+gehören (`PUT /follow`). Führt ein Link der Plattform-Area mit Kampagne per
+https auf einen dieser Hosts, hängt der Wegweiser beim Weiterleiten
+`utm_campaign=<Kurzname der Kampagne>` und, wenn der Link einen Kanal hat,
+`utm_source=<Kanal>` an. So zählt die Seitenstatistik der Zielinstanz, wer
+über die Kampagne kam. Trägt das Ziel schon ein `utm_campaign`, bleibt es,
+wie es ist. Links zu fremden Seiten und Links anderer Areas bleiben
+unverändert.
 
 ## MCP-Tür
 
