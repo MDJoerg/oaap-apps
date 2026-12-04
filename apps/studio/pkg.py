@@ -62,7 +62,9 @@ KNOWN_MANIFEST_MAJOR = 0
 # Regel erfüllt, darf hier keinen Hinweis „unbekannt“ bekommen).
 # Studio 0.9.0: 0.23 -- zwölf Apps im Katalog tragen 0.20 bis 0.23, und das
 # Starter-Paket selbst steht jetzt auf 0.23.
-KNOWN_MANIFEST_MINOR = 23
+# Studio 0.9.1: 0.25 -- der Knoten kennt seit 0.1.410/0.1.415 Kurzlinks
+# (0.24) und `open` (0.25); Wegweiser trägt 0.25.
+KNOWN_MANIFEST_MINOR = 25
 APP_TYPES = ("native", "image", "wrapped")
 APP_CLASSES = ("frontend", "service")
 # `support` seit RFC-0039 -- der Dienstleister, der einen Knoten
@@ -84,7 +86,9 @@ TOP_LEVEL = ("oaap_manifest", "must_understand", "app", "services", "routes",
              "ai_gateway", "mcp_content",
              # 0.20 Assistenten-Vorlagen (RFC-0119), 0.21 Ereignisse (RFC-0127),
              # 0.22 Einladen (RFC-0126), 0.23 Ablage-Anschluss (RFC-0121).
-             "assistant_templates", "events", "people", "mcp_store")
+             "assistant_templates", "events", "people", "mcp_store",
+             # 0.24 Kurzlinks (RFC-0144), 0.25 wo man hineinkommt.
+             "shortlinks", "provides", "open")
 
 # Was ein Paket von der Plattform anfordert, in Worten für den Menschen,
 # der es prüft — in der Reihenfolge des Briefings.
@@ -103,6 +107,7 @@ CAPABILITIES = (
     ("setup", "Einrichtungstür für Rezepte"),
     ("events", "sendet/empfängt Ereignisse"),
     ("people", "lädt Personen ein"),
+    ("shortlinks", "legt Kurzlinks an"),
     ("identity", "eigene Anmeldung über den Realm"),
 )
 
@@ -561,12 +566,52 @@ def validate(m):
                            "heilt erst die nächste Version."))
 
     out += _docs_findings(m)
+    out += _shortlinks_open_findings(m)
     # Studio 0.9.0: Diese drei Blöcke lehnt der Knoten ohne MCP-Tür ab.
     has_door = isinstance(m.get("mcp"), dict) and bool(m["mcp"].get("path"))
     for key in ("assistant_templates", "mcp_content", "mcp_store"):
         if key in m and not has_door:
             out.append(finding(FEHLER, f"`{key}` ohne MCP-Tür (`mcp.path`).",
                                "Der Knoten lehnt den Block ohne `mcp:` ab."))
+    return out
+
+
+OPEN_ROLES = ("admin", "keyuser", "user")
+OPEN_PATH_RE = re.compile(r"^/[A-Za-z0-9._~\-/]{0,199}$")   # wie appctl
+
+
+def _shortlinks_open_findings(m):
+    """Manifest 0.24/0.25 -- dieselben Regeln wie appctl (open_errors,
+    die Prüfung von `shortlinks`/`provides`), damit das Studio nicht
+    durchwinkt, was der Knoten ablehnt."""
+    out = []
+    sl = m.get("shortlinks")
+    if sl is not None:
+        if not isinstance(sl, dict) or set(sl) - {"create"}:
+            out.append(finding(FEHLER, "`shortlinks` ist kein Objekt mit nur `create`."))
+        elif "create" in sl and not isinstance(sl["create"], bool):
+            out.append(finding(FEHLER, "`shortlinks.create` ist nicht true oder false."))
+    pv = m.get("provides")
+    if pv is not None and (not isinstance(pv, list) or any(not isinstance(x, str) for x in pv)):
+        out.append(finding(FEHLER, "`provides` ist keine Liste von Namen.",
+                           "Zum Beispiel `provides: [shortlinks]`."))
+    op = m.get("open")
+    if op is not None:
+        if not isinstance(op, list) or not 1 <= len(op) <= 8:
+            out.append(finding(FEHLER, "`open` ist keine Liste mit 1 bis 8 Einträgen."))
+        else:
+            for i, e in enumerate(op):
+                if not isinstance(e, dict) or set(e) - {"path", "roles"} or "path" not in e:
+                    out.append(finding(FEHLER, f"`open[{i}]`: `path` und höchstens `roles`."))
+                    continue
+                path = e.get("path")
+                if not isinstance(path, str) or not OPEN_PATH_RE.match(path) or ".." in path:
+                    out.append(finding(FEHLER, f"`open[{i}].path` ist kein Pfad der App.",
+                                       "Ein Pfad wie `/admin` -- ohne Host, ohne `..`."))
+                roles = e.get("roles", [])
+                if not isinstance(roles, list) or any(r not in OPEN_ROLES for r in roles):
+                    out.append(finding(FEHLER, f"`open[{i}].roles`: nur "
+                                       + ", ".join(OPEN_ROLES) + "."))
     return out
 
 

@@ -442,7 +442,16 @@ def project_tabs(p, active):
                    base + active)
 
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
+
+# Seit 0.7 (RFC-0118) lädt jede Seite Kit und Rahmenskript der Plattform
+# (/platform/theme.css, /platform/app.js) -- beide vom eigenen Namen der
+# Instanz, also 'self'. Bis 0.9.0 stand hier nur style-src 'unsafe-inline':
+# Der Browser blockierte beides still, die Seiten standen ohne Gestalt da.
+# Dieselbe Regel wie in help und recherche.
+CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+       "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
+       "frame-ancestors 'self'")
 
 
 def field(label, name, value, hint="", kind="text", rows=0, options=None, required=False):
@@ -457,7 +466,9 @@ def field(label, name, value, hint="", kind="text", rows=0, options=None, requir
     else:
         control = f'<input type="{kind}" name="{name}" value="{esc(value)}"{req}>'
     hint_html = f'<p class="hint">{esc(hint)}</p>' if hint else ""
-    return f"<label>{esc(label)}{control}</label>{hint_html}"
+    # Ein Feld = eine Zelle: in .grid2 rutschte der Hinweis sonst als eigene
+    # Zelle in die Nachbarspalte (0.9.1).
+    return f'<div class="field"><label>{esc(label)}{control}</label>{hint_html}</div>'
 
 
 def project_form(p, submit_label):
@@ -1597,7 +1608,7 @@ def _sec_platform(app_type=None):
         "**Pflege des Abbilds:** Das Dockerfile spielt beim Bau Debians",
         "Korrekturen ein (`apt-get update && apt-get -y upgrade`, siehe",
         "Starter-Paket), alle Abhängigkeiten sind **fest gepinnt**, und das",
-        "Manifest trägt `oaap_manifest: \"0.23\"` sowie `care: {rebuild: self}`.",
+        "Manifest trägt `oaap_manifest: \"0.25\"` sowie `care: {rebuild: self}`.",
         "Dann darf der Knoten bei Sicherheitsmeldungen selbst neu bauen,",
         "ohne auf Deine nächste Version zu warten. Kannst Du das nicht",
         "zusagen, schreib `rebuild: release`.",
@@ -1660,7 +1671,10 @@ def _sec_access():
 
 
 def _sec_capabilities():
-    """Was eine App von der Plattform bekommen KANN (Manifest 0.3–0.23).
+    """Was eine App von der Plattform bekommen KANN (Manifest 0.3–0.25).
+
+    0.9.1: Kurzlinks (0.24), `open` (0.25), OAAP_INSTANCE_NAMES als vierte
+    Tatsache.
 
     0.9.0: bis Manifest 0.23 nachgezogen (Ereignisse, Einladen,
     Einrichtungstür, Hilfe, Vorlagen, fremder Inhalt, eigene Anmeldung)
@@ -1699,6 +1713,8 @@ def _sec_capabilities():
         "| Vorlagen für Assistenten zu den eigenen Werkzeugen | `assistant_templates` (nur mit `mcp`) | — |",
         "| MCP-Tür liefert fremden Inhalt (Webseiten) | `mcp_content: {untrusted: true}` | nur lesende Sichten vorgeschlagen |",
         "| Clients ohne Browser selbst anmelden (Git) | `identity: {oidc_client: …}` | `OAAP_OIDC_*` |",
+        "| Kurzlinks und QR-Codes beim Dienst des Mandanten anlegen | `shortlinks: {create: true}` | `OAAP_SHORTLINKS_URL`, `OAAP_SHORTLINKS_KEY` |",
+        "| Kachel öffnet nicht `/` (öffentliche Startseite) | `open: [{path, roles}]` | — |",
         "",
         "Einzelheiten zu jedem Abschnitt stehen im Contract und in der",
         "Spezifikation `oaap.apps.runtime`. Die Startseite des",
@@ -1709,12 +1725,15 @@ def _sec_capabilities():
         "oben im Manifest (nie ein neuer Schlüssel unter `mcp:`): Ein",
         "älterer Knoten überspringt ihn, statt die App abzulehnen.",
         "",
-        "**Ohne Erklärung bekommt jede Instanz drei Tatsachen:**",
+        "**Ohne Erklärung bekommt jede Instanz vier Tatsachen:**",
         "`OAAP_EGRESS` (`closed` oder `open` — im geschlossenen Mandanten",
         "biete nicht an, was nicht gehen kann, und sag warum),",
         "`OAAP_IDENTITY_HEADERS` (die Kopfzeilen, die Du glauben darfst)",
-        "und `OAAP_PORTAL_URL` (die Seite der Instanz im Portal, für einen",
-        "Link aus Deiner Verwaltung).",
+        "`OAAP_PORTAL_URL` (die Seite der Instanz im Portal, für einen",
+        "Link aus Deiner Verwaltung) und — sobald die Instanz einen",
+        "öffentlichen Namen hat — `OAAP_INSTANCE_NAMES` (ihre Adressen,",
+        "durch Komma getrennt, immer `https`, die **erste ist die",
+        "kanonische**).",
         "",
         "**Ereignisse:** Jeder gesendete Typ heißt",
         "`app.<app-id>.<objekt>.<was>.v1` (jeder Teil nur Kleinbuchstaben",
@@ -1854,7 +1873,7 @@ def _sec_ui():
         "    entry: index.md",
         "    lang: de",
         "    audience: [user, keyuser, admin]",
-        "    readers: [user]",
+        "    readers: [end-user, power-user, admin]",
         "    kinds: {index.md: overview, auftrag-anlegen.md: howto, faq.md: faq}",
         "```",
         "",
@@ -1882,6 +1901,101 @@ def _sec_ui():
         "Zeige Zwillingsobjekte mit ihrem Titel, nie mit der URN. Hat die",
         "App keine solchen Objekte, deklariert sie nichts — ein leeres",
         "Datenmodell erfüllt keine Pflicht.",
+    ])
+
+
+def _sec_operations():
+    """Betrieb: Tempo, Beobachtung, Webseite (Studio 0.9.1).
+
+    Seit Ende November hat die Plattform für jede Instanz eine Seiten-
+    statistik ohne Cookie (I-81), den Seiten-Check (RFC-0141), die
+    Grundhärtung am Gateway (RFC-0140), einen Verlauf von CPU, Speicher
+    und Daten (RFC-0108) und einen Neustart-Verlauf. Immer mehr Apps sind
+    KI-gebaute Webseiten; deren KI baut sonst nach, was sie von woanders
+    kennt: eigene Kompression, eigenes noindex, Google Analytics, eine
+    fest eingetragene Domain. Der Abschnitt sagt, was die Plattform
+    schon tut, und was die Seite selbst tun muss -- in den Worten des
+    Seiten-Checks, damit dessen Karte nach dem ersten Lauf grün ist.
+    """
+    return ("Betrieb: Tempo, Beobachtung, Webseite", [
+        "Die Plattform beobachtet jede Instanz von außen und nimmt Dir",
+        "dabei einiges ab. Baue das **nicht** selbst nach — und erfülle",
+        "den Rest, den nur die App kann.",
+        "",
+        "### Was das Gateway schon tut",
+        "",
+        "- **Kompression** (zstd/gzip) für Text, JSON, JS, CSS und SVG ab",
+        "  512 Byte. Komprimierst Du selbst, bleibt Deine Antwort",
+        "  unberührt; nötig ist es nicht. Bilder komprimiert niemand —",
+        "  die müssen schon klein ankommen.",
+        "- **Grundkopfzeilen** `Strict-Transport-Security`,",
+        "  `X-Content-Type-Options: nosniff`, `Referrer-Policy` — jeweils",
+        "  nur, wenn die App keine eigene setzt. Setzt Du eine, nimm keinen",
+        "  schwächeren Wert.",
+        "- **Test bleibt unsichtbar:** Jede Test-Instanz und jede",
+        "  Generalprobe sendet `X-Robots-Tag: noindex, nofollow`; eine",
+        "  Produktiv-Instanz nie. **Kein eigener noindex-Schalter**, kein",
+        "  `<meta name=\"robots\" content=\"noindex\">` — er ginge sonst mit",
+        "  in die Produktion.",
+        "- **KI-Abrufer:** Ob Trainings-Crawler (oder alle KI-Abrufer)",
+        "  draußen bleiben, ist ein Schalter des Mandanten im Portal. Dann",
+        "  beantwortet das Gateway `/robots.txt` selbst und weist diese",
+        "  Abrufer mit 403 ab. Schreibe keine eigenen KI-Regeln.",
+        "- **Weiterleitung von Zweitnamen:** Ein Alias (`www.…`) kann per",
+        "  301 auf den kanonischen Namen zeigen — auch ein Schalter.",
+        "- **Statistik ohne Cookie:** Aufrufe, Besuche, Seiten, Herkunft,",
+        "  Geräteklassen, 404 und Suchmaschinen zählt die Plattform aus",
+        "  ihrem Zugriffsprotokoll (Portal → Instanz → *Seitenstatistik*).",
+        "  **Kein Google Analytics, kein Zählpixel, kein Tracker** — und",
+        "  damit auch kein Cookie-Banner nötig.",
+        "- **Beobachtung:** CPU, Arbeitsspeicher und Datengröße je Instanz",
+        "  als Verlauf (*Diagnose*), jeder Neustart mit Ursache, und die",
+        "  Lage am Handy. Dafür braucht es von Dir nur zwei Dinge: einen",
+        "  **Health-Pfad**, der schnell und ohne Anmeldung antwortet, und",
+        "  **Logs nach stdout**, eine Zeile je Ereignis, nie Geheimnisse.",
+        "",
+        "### Was nur die App kann",
+        "",
+        "Die Liste entspricht dem **Seiten-Check**, den der Mandant für",
+        "eine Produktiv-Instanz einschalten kann (wöchentlich, von außen,",
+        "nur lesend). Was hier steht, ist dort gelb oder rot:",
+        "",
+        "- **Adressen nur aus `OAAP_INSTANCE_NAMES`** (erste =",
+        "  kanonisch): `<link rel=\"canonical\">`, `og:url`, `og:image`",
+        "  (absolut, auf dem kanonischen Namen), Sitemap. Nie eine fest",
+        "  eingetragene Domain, nie `http://`.",
+        "- **Eigene `Content-Security-Policy`** — das Gateway setzt keine,",
+        "  weil es nicht weiß, was Du lädst. Sie muss `'self'` für",
+        "  `style-src` und `script-src` erlauben, sonst blockiert der",
+        "  Browser Kit und Rahmenskript unter `/platform/` still (das",
+        "  Starter-Paket zeigt eine passende). Dazu `frame-ancestors`.",
+        "- **Auffindbarkeit** (für Webseiten): `<title>` (≤ 70 Zeichen),",
+        "  `meta description` (≤ 160), `<html lang=\"de\">`, eine",
+        "  `robots.txt` (nie `Disallow: /` für alle), eine Sitemap auf dem",
+        "  kanonischen Namen, gern strukturierte Daten",
+        "  (`application/ld+json`).",
+        "- **Tempo:** erste Antwort von `/` unter 1 s, Startseite samt",
+        "  Bildern, Skripten und Stilen unter 2 MB, kein Bild über 500 KB.",
+        "  AVIF/WebP nur mit Rückfall in `<picture>`. Dateien mit",
+        "  Prüfsumme im Namen (`app.3f9c.js`) mit langem",
+        "  `Cache-Control: public, max-age=31536000, immutable`, HTML mit",
+        "  kurzem oder `no-cache`.",
+        "- **Recht** (Hinweise, keine Rechtsberatung): ein Link",
+        "  *Impressum* und *Datenschutz* auf der Startseite, **keine",
+        "  fremden Ressourcen** (Google Fonts, eingebettete Karten oder",
+        "  Videos geben die Adresse des Besuchers weiter — Schriften selbst",
+        "  ausliefern), Cookies nur, wo technisch nötig.",
+        "- Keine Versionsnummer in `Server` oder `X-Powered-By`.",
+        "",
+        "**Mehr Last als üblich?** Öffentliche Routen bremst das Gateway",
+        "bei 300 Anfragen je Minute und Adresse (`429` mit `Retry-After`).",
+        "Braucht Deine App mehr, sag es im Postkasten, statt es zu",
+        "umgehen.",
+        "",
+        "**Schlanke Abbilder:** Der Knoten baut Dein Image selbst und",
+        "räumt alte nach sieben Tagen. Halte es klein: Bau-Werkzeuge in",
+        "einer eigenen Stufe (multi-stage), keine Testdaten, keine Caches",
+        "im Image.",
     ])
 
 
@@ -2079,6 +2193,7 @@ def platform_briefing():
         _sec_users(),
         _sec_access(),
         _sec_capabilities(),
+        _sec_operations(),
         ("Was Du abgibst: das Paket", [
             "Ein OAAP-Paket ist eine **ZIP** mit dem Manifest",
             "`oaap-app.yaml` im Wurzelverzeichnis (ein einzelner",
@@ -2252,6 +2367,7 @@ def briefing(p):
         _sec_users(),
         _sec_access(),
         _sec_capabilities(),
+        _sec_operations(),
         ("Test-Deployment (Deploy-Hook)", deploy),
         _sec_collab(repo_line),
         _sec_unclear(),
@@ -2403,8 +2519,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         # The app renders only its own data, never third-party content.
-        self.send_header("Content-Security-Policy",
-                         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'")
+        self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
         for k, v in extra_headers:

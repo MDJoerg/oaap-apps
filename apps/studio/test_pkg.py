@@ -287,7 +287,7 @@ ok("und ohne jeden Befund", sum(r_starter["counts"].values()) == 0,
    str([f["text"] for f in r_starter["findings"]]))
 ok("sein Manifest nennt Kennung, Version, Typ und Klasse",
    r_starter["summary"]["id"] == "starter"
-   and r_starter["summary"]["version"] == "0.4.0"
+   and r_starter["summary"]["version"] == "0.5.0"
    and r_starter["summary"]["type"] == "native"
    and r_starter["summary"]["class"] == "frontend")
 ok("es deklariert einen Speicher und einen Gesundheitspfad",
@@ -352,6 +352,26 @@ ok("0.9.0: mcp_store ohne MCP-Tür ist ein Fehler",
 ok("0.9.0: events nennt die Fähigkeit in der Zusammenfassung",
    "sendet/empfängt Ereignisse" in pkg.summary(dict(base, oaap_manifest="0.23",
                                                     events={"publishes": []}))["capabilities"])
+
+# Studio 0.9.1: Manifest 0.24 (Kurzlinks) und 0.25 (open) wie am Knoten.
+ok("0.9.1: Format 0.25 bekommt keinen Hinweis „unbekannt“",
+   not any("0.25" in f["text"] for f in pkg.validate(dict(base, oaap_manifest="0.25"))))
+ok("0.9.1: shortlinks und open sind bekannte Abschnitte",
+   not any(f["level"] == pkg.FEHLER for f in pkg.validate(dict(
+       base, oaap_manifest="0.25", shortlinks={"create": True}, provides=["shortlinks"],
+       open=[{"path": "/admin", "roles": ["admin"]}, {"path": "/verwalten"}]))))
+ok("0.9.1: shortlinks.create muss true/false sein",
+   any(f["level"] == pkg.FEHLER and "shortlinks" in f["text"] for f in pkg.validate(
+       dict(base, oaap_manifest="0.24", shortlinks={"create": "ja"}))))
+ok("0.9.1: open mit Host ist ein Fehler",
+   any(f["level"] == pkg.FEHLER and "open" in f["text"] for f in pkg.validate(
+       dict(base, oaap_manifest="0.25", open=[{"path": "https://x.de/admin"}]))))
+ok("0.9.1: open mit Rolle guest ist ein Fehler",
+   any(f["level"] == pkg.FEHLER and "open" in f["text"] for f in pkg.validate(
+       dict(base, oaap_manifest="0.25", open=[{"path": "/a", "roles": ["guest"]}]))))
+ok("0.9.1: Kurzlinks stehen in der Zusammenfassung",
+   "legt Kurzlinks an" in pkg.summary(dict(base, oaap_manifest="0.24",
+                                           shortlinks={"create": True}))["capabilities"])
 
 for f in (good, nested, absolute, travers, link, plain, nomani, broken):
     try:

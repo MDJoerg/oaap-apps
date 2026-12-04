@@ -233,6 +233,36 @@ meldete „ohne Befund“. Jetzt:
 
 Dazu in `oaap-spec`: Contract v0.10 und das JSON-Schema bis 0.23.
 
+### Seiten mit Gestalt, Manifest 0.25, Betrieb im Briefing (0.9.1)
+
+Jörg, 04.12.: „Die App hat Layout-Probleme.“ Jede Seite stand ohne
+Schrift, Farben und Kopfleiste da. Ursache: die CSP aus 0.1
+(`style-src 'unsafe-inline'`, kein `'self'`, kein `script-src`). Seit 0.7
+lädt jede Seite Kit und Rahmenskript unter `/platform/` — der Browser
+blockierte beide still. Jetzt dieselbe CSP wie `help` und `recherche`.
+Zweiter Fehler: In zweispaltigen Bereichen war der Hinweis eines Feldes
+eine eigene Rasterzelle und rutschte in die Nachbarspalte; `field()` gibt
+jetzt eine Zelle (`<div class="field">`) zurück.
+
+Abgleich mit dem Knoten (0.1.423): Studio kannte Manifest 0.23, der Knoten
+0.25. Und das Briefing zeigte im `docs:`-Beispiel noch `readers: [user]`.
+
+- **Briefing:** Kurzlinks (`shortlinks`, 0.24) und `open` (0.25) in der
+  Tabelle, `OAAP_INSTANCE_NAMES` als vierte Tatsache, `readers` korrigiert,
+  neuer Abschnitt **„Betrieb: Tempo, Beobachtung, Webseite“** — was das
+  Gateway schon tut (Kompression, Grundkopfzeilen, `noindex` auf Test,
+  KI-Abrufer, Seitenstatistik ohne Cookie, Verlauf und Neustarts) und was
+  nur die App kann, in den Punkten des Seiten-Checks (RFC-0141).
+- **Starter-Paket 0.5.0:** Manifest 0.25, `shortlinks` und `open`
+  auskommentiert, eine eigene CSP mit `'self'`, die Startseite zeigt die
+  Kurzlink-Tür und `OAAP_INSTANCE_NAMES`. Mit `appctl.validate_manifest`
+  geprüft, aktiv und mit den neuen Blöcken.
+- **Paketprüfer:** kennt 0.25, prüft `shortlinks`, `provides` und `open`
+  wie der Knoten (`open_errors`).
+
+Dazu in `oaap-spec`: Contract v0.11 (Manifest 0.24/0.25, Abschnitt
+„Operating on OAAP“).
+
 ## Bewusste Entscheidungen
 
 - **Keine Deploy-Token im Studio.** Diese Entscheidung aus 0.1 gilt

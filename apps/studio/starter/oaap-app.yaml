@@ -1,4 +1,4 @@
-oaap_manifest: "0.23"
+oaap_manifest: "0.25"
 
 # ---------------------------------------------------------------------
 # Starter-Paket: das kleinste Manifest, das durch die Prüfung geht —
@@ -28,7 +28,7 @@ app:
   # Muss bei JEDEM Deployment steigen (1.2.3). Unveränderte Version =
   # harte Ablehnung. Einzige Ausnahme: das erneute Anmelden desselben
   # Pakets, nachdem ein Mensch den erweiterten Rahmen bestätigt hat.
-  version: 0.4.0
+  version: 0.5.0
   # native = Quellcode, die Plattform baut das Image auf dem Zielknoten
   # (also auf amd64 UND arm64 — keine architekturgebundenen Basisimages).
   type: native
@@ -296,3 +296,24 @@ docs:
 #   oidc_client:
 #     redirect_paths: [/oauth2/callback]
 #     groups_claim: false
+
+# --- Kurzlinks (Manifest 0.24, RFC-0144) -----------------------------
+# Die App legt Kurzlinks beim Kurzlink-Dienst des Mandanten an (QR-Codes,
+# Kampagnen). Sie bekommt OAAP_SHORTLINKS_URL und OAAP_SHORTLINKS_KEY und
+# sieht dort nur ihre eigenen Links. Hat der Mandant keinen Dienst, kommt
+# 404 -- dann den Knopf nicht anbieten. Wer selbst ein Kurzlink-Dienst
+# ist, schreibt zusätzlich `provides: [shortlinks]`.
+#
+# shortlinks:
+#   create: true
+
+# --- Wo man hineinkommt (Manifest 0.25) ------------------------------
+# Nur für Apps, deren Startseite öffentlich ist und den Betreibern nichts
+# zeigt (eine Webseite, ein Weiterleiter): Kachel und Instanzliste im
+# Portal öffnen den ersten Eintrag, dessen Rollen passen. Reine Anzeige --
+# wer hinein darf, entscheiden weiterhin die Routen oben.
+#
+# open:
+#   - path: /admin
+#     roles: [admin]
+#   - path: /verwalten        # ohne Rollen: alle

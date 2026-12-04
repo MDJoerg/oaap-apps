@@ -40,8 +40,11 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 APP_NAME = "Starter"   # derselbe Name wie app.name im Manifest
+CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+       "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
+       "frame-ancestors 'self'")
 PORT = 8000
 
 # Regel 3: nur dieser Pfad überlebt ein Deployment und wird gesichert.
@@ -130,6 +133,7 @@ DOORS = [
     ("Ereignisse senden und lesen", "events", ("OAAP_EVENTS_URL", "OAAP_EVENTS_KEY")),
     ("Personen einladen", "people.invite", ("OAAP_PEOPLE_URL", "OAAP_PEOPLE_KEY")),
     ("Einrichtungstür", "setup", ("OAAP_SETUP_KEY",)),
+    ("Kurzlinks anlegen", "shortlinks.create", ("OAAP_SHORTLINKS_URL", "OAAP_SHORTLINKS_KEY")),
     ("Eigene Anmeldung über den Realm", "identity.oidc_client",
      ("OAAP_OIDC_ISSUER", "OAAP_OIDC_CLIENT_ID", "OAAP_OIDC_CLIENT_SECRET")),
     ("Eigenes Geheimnis der Instanz", "(immer)", ("OAAP_APP_SECRET",)),
@@ -149,6 +153,12 @@ def doors():
     egress = os.environ.get("OAAP_EGRESS", "")
     rows.append(("Netz nach außen", "(immer, OAAP_EGRESS)",
                  {"closed": "geschlossen", "open": "offen"}.get(egress, False)))
+    # Die öffentlichen Adressen der Instanz, die erste ist die kanonische
+    # (immer https) -- daraus baut eine Webseite canonical, og:url und die
+    # Sitemap, nie aus einer fest eingetragenen Domain.
+    names = [n.strip() for n in os.environ.get("OAAP_INSTANCE_NAMES", "").split(",") if n.strip()]
+    rows.append(("Adressen der Instanz", "(immer, OAAP_INSTANCE_NAMES)",
+                 ", ".join(names) or False))
     return rows
 
 
@@ -170,6 +180,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        # Eine eigene CSP -- die Plattform setzt bewusst keine (sie weiß
+        # nicht, was die App lädt), der Seiten-Check fragt danach. 'self'
+        # MUSS drinstehen: Kit und Rahmenskript kommen von
+        # /platform/... unter dem Namen der Instanz. Ohne 'self' blockiert
+        # der Browser beide still und die Seite steht ohne Gestalt da.
+        self.send_header("Content-Security-Policy", CSP)
         self.end_headers()
         self.wfile.write(raw)
 
