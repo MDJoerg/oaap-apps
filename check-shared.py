@@ -65,8 +65,17 @@ def compare(source, copy):
     out = [("fehlt", p) for p in sorted(want - have)]
     out += [("nur in der Kopie", p) for p in sorted(have - want)]
     out += [("verändert", p) for p in sorted(want & have)
-            if not filecmp.cmp(os.path.join(source, p), os.path.join(copy, p), shallow=False)]
+            if not same(os.path.join(source, p), os.path.join(copy, p))]
     return out
+
+
+def same(a, b):
+    """Gleich bis auf Zeilenenden: ein Windows-Checkout mit autocrlf schreibt
+    CRLF in die Arbeitskopie, Git speichert trotzdem LF (Fund CS 787)."""
+    if filecmp.cmp(a, b, shallow=False):
+        return True
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        return fa.read().replace(b"\r\n", b"\n") == fb.read().replace(b"\r\n", b"\n")
 
 
 def main(argv):

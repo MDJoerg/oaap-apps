@@ -63,13 +63,14 @@ import urllib.request
 import appframe as af
 import authz_client
 # 0.21.0 (RFC-0135): Feldliste und Pruefung eines Tors -- Kopie aus oaap-reference
+import desk
 import gates
 import mcp_door
-from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, KIND_LABEL, KINDS, MANUAL_EXCLUDED,
+from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, KINDS, MANUAL_EXCLUDED,
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.23.1"
+VERSION = "0.24.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -732,6 +733,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.feedback_session()
         if p == "/platform/feedback/mine":
             return self.feedback_mine(parse_qs(u.query))
+        if p == "/platform/cases/desk" or p.startswith("/platform/cases/desk/"):
+            return self.desk_get(p[len("/platform/cases/desk"):].strip("/"), parse_qs(u.query))
         if p == "/platform/cases/gate" or p.startswith("/platform/cases/gate/"):
             return self.gate_read(p[len("/platform/cases/gate"):].strip("/"), u.query)
         if p == "/mcp":
@@ -772,6 +775,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.feedback_post()
         if p.startswith("/platform/feedback/mine/"):
             return self.feedback_mine_post(p[len("/platform/feedback/mine/"):])
+        if p.startswith("/platform/cases/desk/"):
+            return self.desk_post(p[len("/platform/cases/desk/"):])
         if p == "/platform/cases/submit":
             return self.backend_submit()
         if p == "/platform/cases/node":
@@ -2203,6 +2208,15 @@ Betreff und Text.</p>
         c = self.store.get(number)
         if not c or not can_see(who, c):
             return self.send(404, page("Nicht gefunden", ""))
+        anchor = self.case_act(who, c, action, f)
+        if anchor is None:
+            return self.send(404, "")
+        return self.redirect(f"/v/{quote(c['number'])}" + (f"#{anchor}" if anchor else ""))
+
+    def case_act(self, who, c, action, f):
+        """Eine Aktion an einem Vorgang, den die Person sieht -- die eine Regel für die
+        Seite und den Schreibtisch im Chat (RFC-0138 §5). -> Anker der Seite ('' ohne),
+        None für eine unbekannte Aktion; Refused, wenn die Person es nicht darf."""
         if action == "comment":
             if not can_comment(who, c):
                 raise Refused("Kommentieren dürfen hier nur die Meldende und der Bereich.")
@@ -2210,7 +2224,7 @@ Betreff und Text.</p>
             if internal and not can_read_internal(who, c):
                 raise Refused("Intern kommentieren können nur die Bearbeitenden.")
             self.store.comment(c, who.id, who.name, f.get("text"), internal)
-            return self.redirect(f"/v/{quote(c['number'])}#{'intern' if internal else 'verlauf'}")
+            return "intern" if internal else "verlauf"
         elif action == "rolle":
             if not can_set_roles(who, c):
                 raise Refused("Verantwortlich und zugewiesen setzen die Zuständigen des Bereichs "
@@ -2273,8 +2287,119 @@ Betreff und Text.</p>
             self.store.answer(c, who.id, who.name, f.get("text", ""))
             self.kick.set()
         else:
-            return self.send(404, "")
-        return self.redirect(f"/v/{quote(c['number'])}")
+            return None
+        return ""
+
+    # --- 0.24.0 (RFC-0138): der Schreibtisch im Chat. Über das Gateway auf dem Ursprung
+    # des Chats, mit der Identität der Person (wie /platform/feedback); jede Zahl und jede
+    # Aktion über dieselben Regeln wie die Seiten.
+    def desk_who(self):
+        if not self.attested():
+            return None
+        return self.who()
+
+    def desk_cases(self, who):
+        queues = self.store.queues()
+        readable = who.readable(queues)
+        rows = self.store.listing(queues=readable, reporter=who.id, person=who.id,
+                                  involved=who.id, open_only=True)
+        full = [self.store.get(r["number"]) for r in rows]
+        return queues, [c for c in full if c]
+
+    def desk_row(self, c, queues):
+        qt = {q["id"]: q["title"] for q in queues}
+        return {"number": c["number"], "title": c["title"], "status": c["status"],
+                "status_label": STATUS_LABEL.get(c["status"], c["status"]),
+                "queue": c["queue"], "queue_title": qt.get(c["queue"], c["queue"]),
+                "kind": desk_kind(c), "kind_label": desk_kind_label(desk_kind(c)),
+                "updated": c.get("updated") or ""}
+
+    def desk_card(self, who, c, queues):
+        ents = visible_entries(who, c)[-desk.ENTRIES_MAX:]
+        name = self.store.person_name
+        return dict(self.desk_row(c, queues),
+                    reporter=c.get("reporter_name") or "",
+                    responsible=name(c["responsible"]) if c.get("responsible") else "",
+                    assignee=name(c["assignee"]) if c.get("assignee") else "",
+                    created=c.get("created") or "", url=case_url(c["number"]),
+                    entries=[{"seq": e["seq"], "at": e["at"], "by": e.get("actor_name") or "",
+                              "type": e["type"], "text": (e.get("text") or "")[:2000],
+                              "internal": bool(e.get("internal"))} for e in ents],
+                    actions=desk.actions(who, c, DESK_RULES))
+
+    def desk_get(self, rest, q):
+        who = self.desk_who()
+        if not who:
+            return self.json(404, {"ok": False})
+        queues, cases = self.desk_cases(who)
+        may_all = who.tenant_admin or who.admin
+        all_areas = (q.get("all") or [""])[0] == "1" and may_all
+        own = desk.own_queues(who, queues, all_areas)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        stale = desk_stale_days()
+        if rest == "":
+            fig = desk.figures(who, cases, now, own, DESK_RULES, desk_kind, stale)
+            qt = {x["id"]: x["title"] for x in queues}
+            base = case_url("x")[:-len("/v/x")] if case_url("x") else ""
+            return self.json(200, {
+                "ok": True, "works": bool(who.members) or may_all, "all": all_areas,
+                "may_all": may_all, "stale_days": stale,
+                "tiles": [{"tile": t, "label": desk.TILE_LABEL[t], "n": fig["tiles"][t]}
+                          for t in desk.TILES],
+                "by_queue": [{"queue": k, "title": qt.get(k, k), "n": n} for k, n in
+                             sorted(fig["by_queue"].items(), key=lambda kv: (-kv[1], kv[0]))],
+                "by_kind": [{"kind": k, "label": desk_kind_label(k), "n": n} for k, n in
+                            sorted(fig["by_kind"].items(), key=lambda kv: (-kv[1], kv[0]))],
+                "overview_url": f"{base}/" if base else ""})
+        if rest == "list":
+            tile = (q.get("tile") or [""])[0]
+            if tile and tile not in desk.TILES:
+                return self.json(400, {"error": "Unbekannte Kachel."})
+            rows = desk.listing(who, cases, now, own, DESK_RULES, desk_kind, tile=tile,
+                                queue=(q.get("queue") or [""])[0], kind=(q.get("kind") or [""])[0],
+                                stale_days=stale)
+            return self.json(200, {"ok": True, "cases": [self.desk_row(c, queues) for c in rows]})
+        c = self.store.get(unquote(rest))
+        if not c or not can_see(who, c):
+            return self.json(404, {"error": "Diesen Vorgang gibt es hier nicht."})
+        return self.json(200, {"ok": True, "case": self.desk_card(who, c, queues)})
+
+    def desk_post(self, rest):
+        who = self.desk_who()
+        if not who:
+            return self.json(404, {"ok": False})
+        if not self.same_origin():
+            return self.json(403, {"error": "Das kam nicht von der Seite der App."})
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self.json(415, {"error": "JSON erwartet."})
+        number, _, action = unquote(rest).rpartition("/")
+        if action not in DESK_ACTIONS:
+            return self.json(404, {"error": "Diese Aktion gibt es am Schreibtisch nicht."})
+        c = self.store.get(number)
+        if not c or not can_see(who, c):
+            return self.json(404, {"error": "Diesen Vorgang gibt es hier nicht."})
+        try:
+            doc = json.loads(self.body().decode("utf-8") or "{}")
+            if not isinstance(doc, dict):
+                raise Refused("JSON-Objekt erwartet.")
+            f = {"text": str(doc.get("text") or "")}
+            if action == "comment":
+                f["internal"] = "1" if doc.get("internal") else ""
+            elif action == "status":
+                f["status"] = str(doc.get("status") or "")
+            elif action == "rolle":
+                # am Schreibtisch nur „Übernehmen“: verantwortlich wird die Person selbst
+                f.update(role="responsible", uid=who.id)
+            else:                       # freigabe, rat
+                f["seq"] = str(doc.get("seq") or "")
+                f["ok"] = "1" if doc.get("ok") else ""
+            self.case_act(who, c, action, f)
+        except Refused as e:
+            return self.json(409, {"error": str(e)})
+        except ValueError:
+            return self.json(400, {"error": "Ungültig."})
+        return self.json(200, {"ok": True,
+                               "case": self.desk_card(who, self.store.get(number), self.store.queues())})
 
 
 SPEC_END = {"done": "fertig", "gave_back": "zurückgegeben", "limit": "Grenze erreicht",
@@ -2282,12 +2407,68 @@ SPEC_END = {"done": "fertig", "gave_back": "zurückgegeben", "limit": "Grenze er
             "closed": "abgeschlossen durch die Leitung"}
 
 
+class _DeskRules:
+    """Die Regeln der Seiten, für desk.py (RFC-0138: zwei Wege, eine Regel)."""
+    can_see = staticmethod(lambda who, c: can_see(who, c))
+    can_comment = staticmethod(lambda who, c: can_comment(who, c))
+    can_read_internal = staticmethod(lambda who, c: can_read_internal(who, c))
+    can_set_roles = staticmethod(lambda who, c: can_set_roles(who, c))
+    next_statuses = staticmethod(lambda who, c: next_statuses(who, c))
+    open_statuses = OPEN
+    ended = ENDED
+    status_label = STATUS_LABEL
+
+
+DESK_RULES = _DeskRules()
+# was der Schreibtisch annimmt (§5); alles andere auf der Seite der App
+DESK_ACTIONS = ("comment", "status", "rolle", "freigabe", "rat")
+
+
+def desk_kind(c):
+    """Die Art für die Aufteilung -- bei einem Vorgang aus einem Tor sein Zielprozess."""
+    tech = c.get("tech") if isinstance(c.get("tech"), dict) else {}
+    proc = str((tech.get("attested") or {}).get("process") or "")
+    return f"process:{proc}" if proc else str(c.get("kind") or "")
+
+
+def desk_kind_label(k):
+    return f"Prozess {k[8:]}" if k.startswith("process:") else KIND_LABEL.get(k, k)
+
+
+def desk_stale_days():
+    """D5: „ohne Bewegung“ nach N Tagen -- die Einstellung des Mandanten."""
+    try:
+        n = int(os.environ.get("VORGAENGE_DESK_STALE_DAYS") or desk.STALE_DAYS)
+    except ValueError:
+        n = desk.STALE_DAYS
+    return min(max(n, 1), 60)
+
+
+def desk_summary(store, who, all_areas=False):
+    """my_desk (MCP) -- dieselben Zahlen wie GET /platform/cases/desk."""
+    queues = store.queues()
+    readable = who.readable(queues)
+    rows = store.listing(queues=readable, reporter=who.id, person=who.id, involved=who.id,
+                         open_only=True)
+    cases = [c for c in (store.get(r["number"]) for r in rows) if c]
+    may_all = who.tenant_admin or who.admin
+    own = desk.own_queues(who, queues, all_areas and may_all)
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    fig = desk.figures(who, cases, now, own, DESK_RULES, desk_kind, desk_stale_days())
+    qt = {q["id"]: q["title"] for q in queues}
+    return {"kacheln": {desk.TILE_LABEL[t]: fig["tiles"][t] for t in desk.TILES},
+            "nach_bereich": {qt.get(k, k): n for k, n in fig["by_queue"].items()},
+            "nach_art": {desk_kind_label(k): n for k, n in fig["by_kind"].items()},
+            "alle_bereiche": bool(all_areas and may_all)}
+
+
 MCP_RULES = mcp_door.Rules(
     can_see=can_see, can_comment=can_comment, can_read_internal=can_read_internal,
     refused=Refused, kinds=KINDS,
     kind_label=KIND_LABEL, status_label=STATUS_LABEL, default_queue=DEFAULT_QUEUE,
     open_statuses=OPEN,
-    attest=lambda who: {"app": APP_ID, "version": VERSION, "user_id": who.id, "via": "mcp"})
+    attest=lambda who: {"app": APP_ID, "version": VERSION, "user_id": who.id, "via": "mcp"},
+    my_desk=lambda store, who, all_areas: desk_summary(store, who, all_areas))
 
 
 def main():

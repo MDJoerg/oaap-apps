@@ -320,8 +320,8 @@
       "id": "chat",
       "name": "Chat",
       "type": "native",
-      "version": "0.30.0",
-      "released": "2026-11-25",
+      "version": "0.31.0",
+      "released": "2026-12-05",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/chat"
@@ -995,8 +995,8 @@
       "id": "vorgaenge",
       "name": "Vorgänge",
       "type": "native",
-      "version": "0.23.1",
-      "released": "2026-11-26",
+      "version": "0.24.0",
+      "released": "2026-12-05",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/vorgaenge"

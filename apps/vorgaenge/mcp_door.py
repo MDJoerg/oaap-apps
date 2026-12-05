@@ -50,6 +50,15 @@ TOOLS = [
                      "properties": {"number": {"type": "string"}}},
      "annotations": {"readOnlyHint": True},
      "_meta": {"ui": {"resourceUri": CASE_VIEW}}},
+    # 0.24.0 (RFC-0138 §5, Stufe 3): der Schreibtisch -- dieselben Zahlen wie im Chat
+    {"name": "my_desk",
+     "description": "Was bei dir liegt: zur Entscheidung, dir zugeordnet, neu heute und diese "
+                    "Woche, ohne Bewegung, eigene Meldungen mit Rückfrage -- als Zahlen, mit "
+                    "Aufteilung nach Bereich und Art. Für „Was liegt heute bei mir?“.",
+     "inputSchema": {"type": "object", "properties": {
+         "all_areas": {"type": "boolean",
+                       "description": "alle Bereiche statt der eigenen (nur Mandanten-Administratoren)"}}},
+     "annotations": {"readOnlyHint": True}},
     {"name": "list_queues",
      "description": "Die Bereiche des Mandanten (für create_case).",
      "inputSchema": {"type": "object", "properties": {}},
@@ -82,12 +91,14 @@ class Rules:
     """Was die Seite weiß, gebündelt: Prüfungen, Bezeichnungen, Konstanten."""
 
     def __init__(self, can_see, can_comment, refused, kinds, kind_label, status_label,
-                 default_queue, open_statuses, attest, can_read_internal=lambda who, c: False):
+                 default_queue, open_statuses, attest, can_read_internal=lambda who, c: False,
+                 my_desk=None):
         self.can_see, self.can_comment, self.refused = can_see, can_comment, refused
         self.can_read_internal = can_read_internal
         self.kinds, self.kind_label, self.status_label = kinds, kind_label, status_label
         self.default_queue, self.open = default_queue, open_statuses
         self.attest = attest
+        self.my_desk = my_desk
 
 
 def case_number(raw):
@@ -111,6 +122,10 @@ def _tool(store, who, rules, name, args):
     qt = {q["id"]: q["title"] for q in queues}
     if name == "list_queues":
         return [{"id": q["id"], "title": q["title"]} for q in queues]
+    if name == "my_desk":
+        if rules.my_desk is None:
+            raise rules.refused("Der Schreibtisch ist hier nicht eingerichtet.")
+        return rules.my_desk(store, who, bool(args.get("all_areas")))
     if name == "search_cases":
         words = str(args.get("query") or "").lower().split()[:20]
         if not words:

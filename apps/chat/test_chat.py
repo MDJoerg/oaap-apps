@@ -1112,6 +1112,27 @@ _pg = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html")
 check("0.14.0: die Seite fragt einmal alle eigenen Vorgänge (Punkte), nimmt über /platform/feedback/mine/…/accept ab",
       'fetch("/platform/feedback/mine", ' in _pg and '"/platform/feedback/mine/" + encodeURIComponent(number)' in _pg
       and "a.target = \"_blank\"" in _pg and "waiting_reporter" in _pg, None)
+# 0.31.0 (RFC-0138): der Schreibtisch „Vorgänge“, die eigenen Meldungen heißen „Feedback“
+check("0.31.0: #vorgaenge ist der Schreibtisch, #feedback die eigenen Meldungen",
+      'cases: "#feedback", desk: "#vorgaenge"' in _pg and 'id="deskbtn"' in _pg
+      and ">Feedback <span" in _pg, None)
+check("0.31.0: Zahlen, Listen, Karten und Aktionen nur von /platform/cases/desk (JSON, gleiche Herkunft)",
+      'fetch("/platform/cases/desk" + path, o)' in _pg and '"Content-Type": "application/json"' in _pg
+      and 'credentials: "same-origin"' in _pg, None)
+check("0.31.0: eine Freigabe zeigt den Plan und fragt noch einmal",
+      "Geplanter Aufruf" in _pg and "if (!confirm(" in _pg and 'deskDo("freigabe", {seq: p.seq, ok: true})' in _pg, None)
+check("0.31.0: wer nur meldet, landet unter #vorgaenge beim Feedback",
+      'if (VIEW === "desk" && !(DESK && DESK.works)) { showView(FEEDBACK ? "cases" : "chat"); return; }' in _pg, None)
+import re as _re  # noqa: E402
+import subprocess as _sp  # noqa: E402
+_js = "\n".join(_re.findall(r"<script>(.*?)</script>", _pg, _re.S))
+_jsf = os.path.join(DATA, "page-check.js")
+open(_jsf, "w", encoding="utf-8").write(_js)
+try:
+    _r = _sp.run(["node", "--check", _jsf], capture_output=True, text=True, timeout=60)
+    check("0.31.0: das Skript der Seite ist gültiges JavaScript (node --check)", _r.returncode == 0, _r.stderr[:400])
+except (OSError, _sp.SubprocessError):
+    print("SKIP  node fehlt -- Syntax der Seite nicht geprüft")
 GWA["gets"].clear()
 st, r = req("GET", "/api/assistants/alt-privat/evaluation")
 check("0.12.0: die Auswertung je Revision kommt vom Gateway, als die Person",

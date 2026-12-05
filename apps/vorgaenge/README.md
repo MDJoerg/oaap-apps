@@ -149,6 +149,13 @@ beendeten Vorgang in Ruhe. Was der Vorgang **nicht** trägt: Kernel-Versionen;
 die stehen in `oaap status` und im Flottenstatus. Begründungen trägt er nur
 in den Worten des Betreibers (Plan von Hand).
 
+## Schreibtisch im Chat (seit 0.24.0, RFC-0138)
+
+Schreibtisch im Chat (RFC-0138): `/platform/cases/desk` mit Kacheln, Listen, Karte und
+Aktionen; MCP-Werkzeug `my_desk`. Über das Gateway mit beglaubigter Herkunft, jede Zahl
+und jede Aktion über dieselben Regeln wie die Seiten. „Ohne Bewegung“ nach
+`VORGAENGE_DESK_STALE_DAYS` Tagen (1–60, Standard 5).
+
 ## Aufträge eines Leiters (seit 0.22.0, RFC-0134 Stufe 2)
 
 Ein leitender Spezialist (App Spezialisten ab 0.7.0) gibt anderen Spezialisten Aufträge.
@@ -532,6 +539,7 @@ python3 apps/vorgaenge/test_stage2.py   # zwei Mandanten, Übergabe und Antwort,
 python3 apps/vorgaenge/test_gate.py     # Lieferungen durch ein Tor (RFC-0135)
 python3 apps/vorgaenge/test_tasks.py    # Aufträge eines Leiters (RFC-0134 Stufe 2)
 python3 apps/vorgaenge/test_close_review.py   # Schließen durch den Leiter, Prüfung (Stufe 3)
+python3 apps/vorgaenge/test_desk.py      # Schreibtisch im Chat (RFC-0138)
 ```
 
 Der Test startet einen echten Server und setzt die Gateway-Kopfzeilen

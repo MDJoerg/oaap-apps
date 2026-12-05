@@ -103,9 +103,9 @@ ok("initialize: Version und Name", st == 200 and d["result"]["serverInfo"]["name
    and d["result"]["protocolVersion"] == "2025-11-25", d)
 st, d = rpc("anna", "tools/list")
 tools = {t["name"]: t for t in d["result"]["tools"]}
-ok("sechs Werkzeuge; lesende mit readOnlyHint, schreibende ohne",
-   set(tools) == {"list_cases", "search_cases", "get_case", "list_queues", "create_case", "comment_case"}
-   and all(tools[n]["annotations"]["readOnlyHint"] for n in ("list_cases", "search_cases", "get_case", "list_queues"))
+ok("sieben Werkzeuge (0.24.0: my_desk); lesende mit readOnlyHint, schreibende ohne",
+   set(tools) == {"list_cases", "search_cases", "get_case", "list_queues", "create_case", "comment_case", "my_desk"}
+   and all(tools[n]["annotations"]["readOnlyHint"] for n in ("list_cases", "search_cases", "get_case", "list_queues", "my_desk"))
    and not any(tools[n]["annotations"]["readOnlyHint"] for n in ("create_case", "comment_case")), tools)
 st, _ = raw("POST", person("anna"), {"jsonrpc": "2.0", "method": "notifications/initialized"})
 ok("Benachrichtigung: 202 ohne Rumpf", st == 202, st)

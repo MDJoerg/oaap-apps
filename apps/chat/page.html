@@ -283,6 +283,22 @@ dialog .rate{margin:.6rem 0 0}
 .ctable tr.go{cursor:pointer} .ctable tr.go:hover td{background:var(--me)}
 .ctable a{color:var(--accent)}
 .atool .cnote{font-size:.85rem;color:var(--muted)}
+/* 0.31.0 (RFC-0138): der Schreibtisch -- Kacheln, Aufteilung, Liste, Karte */
+.dbox{flex:1;min-height:0;overflow:auto;padding:1rem}
+.dbox h3{font-size:.95rem;margin:1.1rem 0 .5rem}
+.dtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr));gap:.6rem}
+.dtile{display:flex;flex-direction:column;align-items:flex-start;gap:.15rem;padding:.7rem .8rem;border:1px solid var(--line);border-radius:.5rem;background:var(--panel);color:var(--ink);cursor:pointer;text-align:left;font:inherit}
+.dtile b{font-size:1.5rem;line-height:1} .dtile span{font-size:.82rem;color:var(--muted)}
+.dtile.hot{border-color:#dc2626} .dtile.hot b{color:#dc2626}
+.dchips{display:flex;flex-wrap:wrap;gap:.4rem}
+.dchip{border:1px solid var(--line);border-radius:1rem;padding:.2rem .7rem;background:var(--panel);color:var(--ink);font:inherit;font-size:.85rem;cursor:pointer}
+.dcard{border:1px solid var(--line);border-radius:.5rem;padding:.8rem 1rem;background:var(--panel)}
+.dcard .dent{border-top:1px solid var(--line);padding:.45rem 0;font-size:.88rem;white-space:pre-wrap}
+.dcard .dent.int{border-left:3px solid #eab308;padding-left:.5rem}
+.dact{margin-top:.9rem;display:flex;flex-direction:column;gap:.5rem}
+.dact textarea{min-height:4rem}
+.dplan{border:1px solid var(--line);border-radius:.4rem;padding:.5rem .7rem}
+.dplan pre{max-height:10rem;overflow:auto;font-size:.78rem;white-space:pre-wrap;margin:.3rem 0}
 .tcard{border:1px solid var(--line);border-radius:.4rem;padding:.35rem .55rem;margin:.3rem 0;font-size:.85rem}
 .tcard label,dialog .tcard label{display:inline-flex;align-items:center;gap:.3rem;margin:.2rem 0 0;font-size:.78rem}
 .tcard input,dialog .tcard input{width:auto;margin:0}
@@ -421,7 +437,8 @@ dialog input,dialog textarea,dialog select{width:100%}
     <button id="calbtn" type="button">Kalender</button>
     <button id="wsbtn" type="button">Arbeitsräume</button>
     <button id="manage" type="button">Assistenten</button>
-    <button id="casesbtn" type="button" hidden>Vorgänge <span class="n" id="casesn"></span></button>
+    <button id="deskbtn" type="button" hidden>Vorgänge <span class="n" id="deskn"></span></button>
+    <button id="casesbtn" type="button" hidden>Feedback <span class="n" id="casesn"></span></button>
     <button id="nset" type="button">Einstellungen</button>
     <div class="sme" id="sme"></div>
     <div class="muted" id="who"></div>
@@ -518,6 +535,15 @@ dialog input,dialog textarea,dialog select{width:100%}
       <a id="cassigned" target="_blank" rel="noopener" hidden></a>
     </div>
     <div class="ctable" id="clist"></div>
+  </section>
+  <!-- 0.31.0 (RFC-0138): der Schreibtisch -->
+  <section class="view" id="deskview" hidden>
+    <div class="atool">
+      <label id="deskall" hidden class="inl"><input type="checkbox" id="deskallc" style="width:auto"> alle Bereiche</label>
+      <span class="cnote" id="desknote"></span>
+      <a id="deskapp" target="_blank" rel="noopener" hidden>Alle Vorgänge in der App</a>
+    </div>
+    <div class="dbox" id="desklist"></div>
   </section>
 </main>
 
@@ -996,8 +1022,164 @@ async function loadFeedback(){
   try { const r = await fetch("/platform/feedback/session", {credentials: "same-origin"}); FEEDBACK = r.ok; }
   catch (e) { FEEDBACK = false; }
   if (FEEDBACK && C) { SHOWN = {id: null, n: 0}; render(); loadCaseStatus(); }
-  if (FEEDBACK) loadAllCases();
+  if (FEEDBACK) { loadAllCases(); loadDesk(); }
+  else if (VIEW === "desk") showView("chat");
 }
+
+// ---- 0.31.0 (RFC-0138): der Schreibtisch. Zahlen, Listen und Karten kommen von der App
+// Vorgänge (/platform/cases/desk dieser Seite, die Plattform bezeugt dich); jede Aktion
+// nimmt dieselbe Regel wie die Seite des Vorgangs. Der Chat entscheidet nichts selbst.
+let DESK = null, DESKALL = false, DESKLIST = null, DESKCARD = null, DESKMSG = "";
+async function deskApi(path, body){
+  const o = {credentials: "same-origin"};
+  if (body) { o.method = "POST"; o.headers = {"Content-Type": "application/json"}; o.body = JSON.stringify(body); }
+  const r = await fetch("/platform/cases/desk" + path, o);
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(d.error || ("Antwort " + r.status));
+  return d;
+}
+async function loadDesk(){
+  try { DESK = await deskApi(DESKALL ? "?all=1" : ""); } catch (e) { DESK = null; }
+  deskCount();
+  // D3/D6: wer nur meldet, landet unter der alten Adresse bei seinem Feedback
+  if (VIEW === "desk" && !(DESK && DESK.works)) { showView(FEEDBACK ? "cases" : "chat"); return; }
+  if (VIEW === "desk") renderDesk();
+}
+function deskCount(){
+  const on = !!(DESK && DESK.works);
+  $("deskbtn").hidden = !on;
+  const n = on ? (((DESK.tiles || []).find(t => t.tile === "decide") || {}).n || 0) : 0;
+  $("deskn").textContent = n ? String(n) : "";
+  $("deskbtn").title = n ? n + " bei dir zur Entscheidung" : "Vorgänge, die bei dir liegen";
+}
+async function openDeskList(q, title){
+  DESKCARD = null; DESKMSG = "";
+  const qs = new URLSearchParams(q); if (DESKALL) qs.set("all", "1");
+  try { const d = await deskApi("/list?" + qs.toString()); DESKLIST = {title, rows: d.cases || []}; }
+  catch (e) { DESKLIST = {title, rows: [], error: e.message}; }
+  renderDesk();
+}
+async function openDeskCard(number){
+  DESKMSG = "";
+  try { DESKCARD = (await deskApi("/" + encodeURIComponent(number))).case; }
+  catch (e) { DESKCARD = null; toast(e.message); }
+  renderDesk();
+}
+async function deskDo(action, body){
+  try {
+    const d = await deskApi("/" + encodeURIComponent(DESKCARD.number) + "/" + action, body);
+    DESKCARD = d.case; DESKMSG = "Gespeichert.";
+  } catch (e) { DESKMSG = e.message; }
+  renderDesk(); loadDesk();
+}
+function renderDesk(){
+  const box = $("desklist"); box.textContent = "";
+  $("deskall").hidden = !(DESK && DESK.may_all); $("deskallc").checked = DESKALL;
+  $("deskapp").hidden = !(DESK && DESK.overview_url); if (DESK && DESK.overview_url) $("deskapp").href = DESK.overview_url;
+  $("desknote").textContent = DESK ? ("„Ohne Bewegung“ nach " + DESK.stale_days + " Tagen") : "";
+  if (!DESK) { box.appendChild(el("div", "muted", "Lade die Vorgänge …")); return; }
+  if (DESKCARD) return renderDeskCard(box);
+  const tiles = el("div", "dtiles");
+  for (const t of DESK.tiles || []) {
+    const b = el("button", "dtile" + (t.tile === "decide" && t.n ? " hot" : "")); b.type = "button";
+    b.appendChild(el("b", "", String(t.n))); b.appendChild(el("span", "", t.label));
+    b.onclick = () => openDeskList({tile: t.tile}, t.label); tiles.appendChild(b);
+  }
+  box.appendChild(tiles);
+  const part = (title, rows, key) => {
+    if (!rows.length) return;
+    box.appendChild(el("h3", "", title)); const w = el("div", "dchips");
+    for (const r of rows) {
+      const name = r.title || r.label || r[key];
+      const b = el("button", "dchip", name + " · " + r.n); b.type = "button";
+      b.onclick = () => openDeskList({[key]: r[key]}, name); w.appendChild(b);
+    }
+    box.appendChild(w);
+  };
+  part("Offen nach Bereich", DESK.by_queue || [], "queue");
+  part("Offen nach Art", DESK.by_kind || [], "kind");
+  if (!DESKLIST) return;
+  box.appendChild(el("h3", "", DESKLIST.title));
+  if (DESKLIST.error) { box.appendChild(el("div", "err", DESKLIST.error)); return; }
+  if (!DESKLIST.rows.length) { box.appendChild(el("div", "muted", "Nichts.")); return; }
+  const t = el("table"), w = el("div", "ctable"); w.style.padding = "0";
+  const hr = el("tr"); for (const h of ["Nummer", "Betreff", "Bereich", "Status", "Zuletzt"]) hr.appendChild(el("th", "", h)); t.appendChild(hr);
+  for (const r of DESKLIST.rows) {
+    const tr = el("tr", "go"); tr.onclick = () => openDeskCard(r.number);
+    for (const v of [r.number, r.title, r.queue_title, r.status_label, when(r.updated)]) tr.appendChild(el("td", "", v));
+    t.appendChild(tr);
+  }
+  w.appendChild(t); box.appendChild(w);
+}
+function renderDeskCard(box){
+  const c = DESKCARD, a = c.actions || {};
+  const back = el("button", "hbtn", "← Zurück"); back.type = "button";
+  back.onclick = () => { DESKCARD = null; DESKMSG = ""; renderDesk(); };
+  box.appendChild(back);
+  const card = el("div", "dcard"); card.style.marginTop = ".6rem";
+  card.appendChild(el("b", "", c.number + " · " + c.title));
+  card.appendChild(el("div", "muted", [c.status_label, c.queue_title, c.kind_label,
+    c.responsible ? "verantwortlich " + c.responsible : "", c.assignee ? "zugewiesen " + c.assignee : "",
+    c.reporter ? "gemeldet von " + c.reporter : ""].filter(Boolean).join(" · ")));
+  for (const e of c.entries || []) {
+    if (!e.text) continue;
+    const d = el("div", "dent" + (e.internal ? " int" : ""));
+    d.appendChild(el("div", "muted", (e.by || "") + " · " + when(e.at) + (e.internal ? " · intern" : "")));
+    d.appendChild(el("div", "", e.text)); card.appendChild(d);
+  }
+  const act = el("div", "dact");
+  if (DESKMSG) act.appendChild(el("div", DESKMSG === "Gespeichert." ? "muted" : "err", DESKMSG));
+  for (const p of (a.freigabe || {}).plans || []) {
+    // §4: erst zeigen, was freigegeben wird -- dann noch einmal fragen
+    const d = el("div", "dplan");
+    d.appendChild(el("b", "", (p.kind === "draft" ? "Entwurf" : "Geplanter Aufruf") + (p.by ? " von " + p.by : "")));
+    if (p.text) d.appendChild(el("div", "", p.text));
+    if (p.tool) d.appendChild(el("div", "muted", "Werkzeug: " + p.tool + (p.target ? " · Ziel: " + p.target : "")));
+    if (p.arguments && Object.keys(p.arguments).length) d.appendChild(el("pre", "", JSON.stringify(p.arguments, null, 2)));
+    const row = el("div", "row"), ok = el("button", "", "Freigeben"), no = el("button", "hbtn", "Ablehnen");
+    ok.type = no.type = "button";
+    ok.onclick = () => {
+      const where = p.target || p.tool;
+      if (!confirm(p.kind === "draft" ? "Entwurf freigeben? Er geht danach an die Meldende."
+                   : "Plan freigeben? Der Spezialist schreibt danach" + (where ? " in " + where : "") + ".")) return;
+      deskDo("freigabe", {seq: p.seq, ok: true});
+    };
+    no.onclick = () => { const why = prompt("Ablehnen -- kurz warum (optional):", ""); if (why === null) return; deskDo("freigabe", {seq: p.seq, ok: false, text: why}); };
+    row.appendChild(ok); row.appendChild(no); d.appendChild(row); act.appendChild(d);
+  }
+  for (const k of (a.rat || {}).consults || []) {
+    const d = el("div", "dplan"); d.appendChild(el("b", "", "Rückfrage" + (k.by ? " von " + k.by : "")));
+    d.appendChild(el("div", "", k.text));
+    const ta = el("textarea"); ta.placeholder = "Deine Antwort"; d.appendChild(ta);
+    const b = el("button", "", "Antworten"); b.type = "button";
+    b.onclick = () => { if (ta.value.trim()) deskDo("rat", {seq: k.seq, text: ta.value}); };
+    d.appendChild(b); act.appendChild(d);
+  }
+  if (a.status) {
+    const row = el("div", "row"), sel = el("select");
+    for (const s of a.status.to) { const o = el("option", "", s.label || s.status); o.value = s.status; sel.appendChild(o); }
+    const b = el("button", "hbtn", "Status setzen"); b.type = "button";
+    b.onclick = () => deskDo("status", {status: sel.value});
+    row.appendChild(sel); row.appendChild(b); act.appendChild(row);
+  }
+  if (a.take) { const b = el("button", "hbtn", "Übernehmen (ich bin verantwortlich)"); b.type = "button"; b.onclick = () => deskDo("rolle", {}); act.appendChild(b); }
+  if (a.comment) {
+    const ta = el("textarea"); ta.placeholder = "Kommentar"; act.appendChild(ta);
+    const row = el("div", "row");
+    let cb = null;
+    if (a.comment.internal) {
+      const l = el("label", "inl"); cb = el("input"); cb.type = "checkbox"; cb.checked = true; cb.style.width = "auto";
+      l.appendChild(cb); l.appendChild(document.createTextNode(" intern (nicht an die Meldende)")); row.appendChild(l);
+    }
+    const b = el("button", "", "Kommentieren"); b.type = "button";
+    b.onclick = () => { if (ta.value.trim()) deskDo("comment", {text: ta.value, internal: !!(cb && cb.checked)}); };
+    row.appendChild(b); act.appendChild(row);
+  }
+  if (c.url) { const l = el("a", "", "In der App öffnen"); l.href = c.url; l.target = "_blank"; l.rel = "noopener"; act.appendChild(l); }
+  card.appendChild(act); box.appendChild(card);
+}
+$("deskbtn").onclick = () => { closeDrawer(); DESKLIST = null; DESKCARD = null; showView("desk"); };
+$("deskallc").onchange = () => { DESKALL = $("deskallc").checked; DESKLIST = null; DESK = null; renderDesk(); loadDesk(); };
 
 // ---- 0.11.0 (RFC-0101 Stufe 3): „Nicht zufrieden“ wird ein Vorgang. Der Chat baut ihn
 // (api/conv/…/unhappy), der Browser schickt ihn an /platform/feedback dieser Seite --
@@ -1821,9 +2003,10 @@ function startDraft(aid, wsid){
 
 // ---- Ansichten der Seite: Gespräch oder Assistenten (#assistenten; die Zurück-Taste geht)
 let VIEW = "chat";
-const VIEWHASH = {asst: "#assistenten", cases: "#vorgaenge", ws: "#arbeitsraeume", start: "#start", kan: "#kanban", cal: "#kalender"};
-const VIEWSEC = {chat: "chatview", asst: "asstview", cases: "caseview", ws: "wsview", start: "startview", kan: "kanview", cal: "calview"};
-const VIEWBTN = {asst: "manage", cases: "casesbtn", ws: "wsbtn", start: "startbtn", kan: "kanbtn", cal: "calbtn"};
+// 0.31.0 (RFC-0138 D3): #vorgaenge ist der Schreibtisch, die eigenen Meldungen heißen „Feedback“
+const VIEWHASH = {asst: "#assistenten", cases: "#feedback", desk: "#vorgaenge", ws: "#arbeitsraeume", start: "#start", kan: "#kanban", cal: "#kalender"};
+const VIEWSEC = {chat: "chatview", asst: "asstview", cases: "caseview", desk: "deskview", ws: "wsview", start: "startview", kan: "kanview", cal: "calview"};
+const VIEWBTN = {asst: "manage", cases: "casesbtn", desk: "deskbtn", ws: "wsbtn", start: "startbtn", kan: "kanbtn", cal: "calbtn"};
 function showView(v){
   VIEW = v;
   for (const [k, id] of Object.entries(VIEWSEC)) $(id).hidden = v !== k;
@@ -1831,7 +2014,8 @@ function showView(v){
   $("menu").hidden = v !== "chat";
   if (v === "asst") { $("ctitle").textContent = "Assistenten"; $("cassist").textContent = ""; if (S) { renderAssistants(); loadReadiness(); } }
   else if (v === "ws") { $("ctitle").textContent = "Arbeitsräume"; $("cassist").textContent = ""; renderWorkspaces(); }
-  else if (v === "cases") { $("ctitle").textContent = "Vorgänge"; $("cassist").textContent = " · deine Meldungen an den Support"; renderCases(); }
+  else if (v === "cases") { $("ctitle").textContent = "Feedback"; $("cassist").textContent = " · deine Meldungen an den Support"; renderCases(); }
+  else if (v === "desk") { $("ctitle").textContent = "Vorgänge"; $("cassist").textContent = " · was bei dir liegt"; renderDesk(); loadDesk(); }
   else if (v === "start") { $("ctitle").textContent = "Start"; $("cassist").textContent = ""; renderStart(); }
   else if (v === "kan") { $("ctitle").textContent = "Kanban"; $("cassist").textContent = " · Status setzt nur du"; renderKanban(); }
   else if (v === "cal") { $("ctitle").textContent = "Kalender"; $("cassist").textContent = " · an jedem Tag, an dem du geschrieben hast"; renderCalendar(); }
