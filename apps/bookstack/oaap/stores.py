@@ -33,6 +33,8 @@ ABOUT = {
     "move": False,
     "remove": False,
     "create_store": True,
+    "create_area": True,        # 0.3.0 (RFC-0131 Stufe 3): Regale über die Einrichtungstür
+    "area_word": "Regal",
     "binary": "none",           # Bilder und Anhänge zeigt Stufe 1 nicht
     "propose": False,
     "sections": False,          # die Ablagetür des Gateways schneidet Abschnitte
@@ -388,9 +390,35 @@ class Connector:
             raise Refused(f"Buch anlegen ging nicht: BookStack antwortet {st}.")
         if area:
             shelf = self.get(who, f"/api/shelves/{int(area)}", f"Regal {area}")
+            self.follow_shelf(shelf, doc["id"])
             ids = [b["id"] for b in shelf.get("books") or []] + [doc["id"]]
             self.call(who, "PUT", f"/api/shelves/{int(area)}", {"books": ids})
         return {"id": str(doc["id"]), "title": doc.get("name"), "slug": doc.get("slug")}
+
+    def follow_shelf(self, shelf, book_id):
+        """Ein Buch erbt in BookStack NICHT die Rechte seines Regals (gemessen 05.12.2026:
+        ein Buch im privaten Team-Regal sah jeder). Hat das Regal eigene Rechte, bekommt das
+        neue Buch dieselben -- das, was „Rechte auf Bücher kopieren“ im Wiki tut, nur für
+        dieses eine Buch. Das macht der Dienst, nicht die Person: sie darf die Rechte ihres
+        Buchs oft nicht setzen. Er kopiert nur, er erweitert nie; geht es nicht, wird das
+        Buch wieder entfernt, statt offen im privaten Regal zu liegen."""
+        st, cp = self.wiki.api("GET", f"/api/content-permissions/bookshelf/{shelf['id']}")
+        if st != 200:
+            self.wiki.api("DELETE", f"/api/books/{book_id}")
+            raise Refused(f"Die Rechte des Regals ließen sich nicht lesen ({st}); "
+                          "das Buch wurde nicht angelegt.")
+        fb = (cp or {}).get("fallback_permissions") or {}
+        if fb.get("inheriting", True):
+            return
+        keep = ("view", "create", "update", "delete")
+        body = {"role_permissions": [dict({"role_id": r["role_id"]}, **{k: bool(r.get(k)) for k in keep})
+                                     for r in cp.get("role_permissions") or []],
+                "fallback_permissions": dict({"inheriting": False}, **{k: bool(fb.get(k)) for k in keep})}
+        st, d = self.wiki.api("PUT", f"/api/content-permissions/book/{book_id}", body)
+        if st != 200:
+            self.wiki.api("DELETE", f"/api/books/{book_id}")
+            raise Refused(f"Das Regal hat eigene Rechte, und das Buch bekam sie nicht ({st}); "
+                          "es wurde wieder entfernt, statt offen im Regal zu liegen.")
 
 
 def _qs(d):

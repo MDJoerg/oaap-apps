@@ -81,6 +81,69 @@ def who(sub, iss=ISS):
     return {"user": sub, "idp": f"{iss} {sub}" if sub else ""}
 
 
+class ShelfWiki(FakeWiki):
+    """Dazu Regale: 7 mit eigenen Rechten (nur Rolle 5), 8 erbt. Die Person legt Bücher an,
+    der Dienst (api) liest und setzt Rechte."""
+
+    def __init__(self):
+        super().__init__()
+        self.shelf_perms = {7: {"owner": {"id": 1}, "role_permissions": [
+            {"role_id": 5, "view": True, "create": True, "update": True, "delete": False,
+             "role": {"id": 5, "display_name": "Team"}}],
+            "fallback_permissions": {"inheriting": False, "view": False, "create": False,
+                                     "update": False, "delete": False}},
+            8: {"owner": {"id": 1}, "role_permissions": [], "fallback_permissions": {"inheriting": True}}}
+        self.book_perms, self.deleted, self.fail_put = {}, [], False
+
+    def api(self, method, path, body=None):
+        if path.startswith("/api/content-permissions/bookshelf/"):
+            return 200, json.loads(json.dumps(self.shelf_perms[int(path.rsplit("/", 1)[1])]))
+        if path.startswith("/api/content-permissions/book/") and method == "PUT":
+            if self.fail_put:
+                return 500, {}
+            self.book_perms[int(path.rsplit("/", 1)[1])] = body
+            return 200, body
+        if path.startswith("/api/books/") and method == "DELETE":
+            self.deleted.append(int(path.rsplit("/", 1)[1]))
+            return 204, None
+        return super().api(method, path, body)
+
+    def _call(self, method, path, body=None, token=None):
+        if path == "/api/books" and method == "POST":
+            self.calls.append((self.tokens[token], method, path, body))
+            return 200, {"id": 30, "name": body["name"], "slug": stores.slugify(body["name"])}
+        if path.startswith("/api/shelves/"):
+            self.calls.append((self.tokens[token], method, path, body))
+            return 200, {"id": int(path.rsplit("/", 1)[1]), "books": []}
+        return super()._call(method, path, body, token)
+
+
+class Shelf(unittest.TestCase):
+    def test_book_in_private_shelf_gets_its_rights(self):
+        w = ShelfWiki()
+        c = stores.Connector(w, {"OAAP_OIDC_ISSUER": ISS})
+        c.create_store(who("sub-anna"), "Handbuch", area="7")
+        self.assertEqual(w.book_perms[30], {
+            "role_permissions": [{"role_id": 5, "view": True, "create": True, "update": True,
+                                  "delete": False}],
+            "fallback_permissions": {"inheriting": False, "view": False, "create": False,
+                                     "update": False, "delete": False}})
+        self.assertIn((1, "PUT", "/api/shelves/7", {"books": [30]}), w.calls)
+
+    def test_book_in_open_shelf_inherits(self):
+        w = ShelfWiki()
+        stores.Connector(w, {"OAAP_OIDC_ISSUER": ISS}).create_store(who("sub-anna"), "Offen", area="8")
+        self.assertEqual(w.book_perms, {})
+
+    def test_no_open_book_in_private_shelf(self):
+        w = ShelfWiki()
+        w.fail_put = True
+        with self.assertRaises(stores.Refused):
+            stores.Connector(w, {"OAAP_OIDC_ISSUER": ISS}).create_store(who("sub-anna"), "X", area="7")
+        self.assertEqual(w.deleted, [30])
+        self.assertFalse([c for c in w.calls if c[2] == "/api/shelves/7" and c[1] == "PUT"])
+
+
 class Tests(unittest.TestCase):
     def setUp(self):
         self.w = FakeWiki()

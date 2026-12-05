@@ -21,6 +21,27 @@ suchen. Das MCP-Gateway nimmt die Wiki-Instanz von selbst als Quelle auf.
 Ein Pfad ist `/kapitel/seite`, mit den Namen, die das Wiki in seinen
 Adressen zeigt.
 
+## Regale für das Unternehmen und seine Teams (ab 0.3.0)
+
+Auf der Portalseite **Organisation** legt die Mandanten-Verwaltung Teams an.
+Hat der Mandant ein Wiki, steht es dort als eigene Spalte mit dem Knopf
+**In wiki anlegen**. Dabei entsteht ein Regal:
+
+- **für ein Team:** Das Regal sehen und ändern nur die Mitglieder der
+  Realm-Gruppe `/Teams/<kurzname>` und die Wiki-Verwaltung. Die Rolle dafür
+  legt das Wiki selbst an, mit den Rechten von „Editor“. Den ersten Owner hat
+  die Plattform beim Anlegen des Teams in die Gruppe aufgenommen. Weitere
+  Mitglieder nimmt die Mandanten-Verwaltung im Anmeldedienst in die Gruppe
+  auf; das gilt im Wiki ab ihrer nächsten Anmeldung.
+- **für das Unternehmen:** Das Regal gilt für alle im Wiki, nach ihren
+  üblichen Rollen.
+
+Der Owner muss sich vorher einmal im Wiki angemeldet haben, sonst lehnt das
+Wiki mit diesem Satz ab. Ein Buch, das jemand über die KI („Neu…“) in ein
+Team-Regal legt, bekommt dieselben Rechte wie das Regal. Ein Buch, das man im
+Wiki von Hand in das Regal schiebt, behält seine eigenen Rechte. Dafür gibt es
+am Regal „Rechte auf Bücher kopieren“.
+
 ## Als die Person
 
 Der Konnektor findet das Wiki-Konto der Person an ihrer Anmeldung beim

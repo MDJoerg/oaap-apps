@@ -201,7 +201,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(n)
         actor = setup_door.actor_of(self.headers)
         try:
-            code, doc = setup_door.post(wiki, memory, body, actor)
+            code, doc = setup_door.post(wiki, memory, body, actor,
+                                        issuer=(ENV.get("OAAP_OIDC_ISSUER") or "").rstrip("/"))
         except setup_door.Malformed as e:
             code, doc = 400, {"v": 1, "error": str(e)}
         log(f"setup by {actor}: {json.dumps(doc, ensure_ascii=False)[:500]}")

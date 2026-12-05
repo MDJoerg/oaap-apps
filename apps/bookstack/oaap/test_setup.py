@@ -116,7 +116,7 @@ class Door(unittest.TestCase):
                 sd.post(self.w, self.mem, body, "t")
 
     def test_get(self):
-        self.assertEqual(sd.get(self.w, "", "")[1]["kinds"], ["role"])
+        self.assertEqual(sd.get(self.w, "", "")[1]["kinds"], ["role", "area"])
         self.assertEqual(sd.get(self.w, "x", "")[0], 400)
         post(self.w, self.mem, {"v": 1, "items": [{"kind": "role", "id": "/a"}]})
         self.assertTrue(sd.get(self.w, "role", "/A")[1]["ready"])

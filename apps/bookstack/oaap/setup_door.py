@@ -20,6 +20,26 @@ Gibt es schon eine Rolle für die Gruppe, ist das `present`, wer immer sie
 angelegt hat -- die Tür ändert nie eine bestehende Rolle. `remove` nimmt eine
 Rolle nur weg, solange sie noch so ist, wie die Tür sie angelegt hat.
 
+Zweite Art (0.3.0, RFC-0131 Stufe 3): `area` -- ein Regal als Bereich des
+Unternehmens oder eines Teams.
+
+    {"kind": "area", "id": "pxx-vertrieb", "title": "Vertrieb", "owner": "anna",
+     "owner_idp": "<issuer> <sub>", "group": "/Teams/vertrieb"}
+
+- `id` ist der Name des Bereichs (Mandant oder `<mandant>-<kurzname>`); er
+  steht als Schlagwort `oaap-area` am Regal, der Titel ist der Name, den
+  Menschen sehen.
+- BookStack kennt Rechte nur je Rolle, Besitz allein gibt keine (gemessen
+  05.12.2026). Darum: mit `group` sieht und ändert das Regal nur die Rolle
+  dieser Realm-Gruppe (die Tür legt sie wie „Editor“ an, wenn es sie noch
+  nicht gibt), dazu die Wiki-Admins; ohne `group` (das Unternehmen selbst)
+  gelten die üblichen Rollen des Wikis.
+- `owner_idp` ("<issuer> <sub>") nennt die Person: das Konto mit diesem
+  `sub` wird Besitzer. Zugeordnet wird nie über Namen; wer sich noch nie im
+  Wiki angemeldet hat, wird mit einem Satz abgewiesen.
+- Ein Regal mit dem Schlagwort ist `present` und wird nie geändert; die Tür
+  entfernt keine Bereiche.
+
 Geprüft wird nur der Schlüssel (`Authorization: Bearer <OAAP_SETUP_KEY>`);
 Identitäts-Kopfzeilen liest diese Tür nie.
 """
@@ -32,11 +52,18 @@ import re
 
 from wiki import WikiError
 
-KINDS = ["role"]
+KINDS = ["role", "area"]
 LIKE = {"viewer": "Viewer", "editor": "Editor"}
 API_PERMISSION = "access-api"
 SECRET_FIELDS = ("key", "token", "secret", "password", "credentials")
-ITEM_FIELDS = {"kind", "id", "title", "like"}
+ITEM_FIELDS = {"role": {"kind", "id", "title", "like"},
+               "area": {"kind", "id", "title", "owner", "owner_idp", "group", "visibility"}}
+# Was diese Tür über einen Bereich zusätzlich braucht (die Plattform schickt nur das).
+AREA_FIELDS = ["group", "owner_idp"]
+AREA_TAG = "oaap-area"
+AREA_ID = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
+TEAM_GROUP = re.compile(r"^/Teams/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+VISIBILITY = ("private", "limited")
 MAX_ITEMS = 50
 
 
@@ -177,9 +204,11 @@ def _invalid(it):
         return f"Geheimnisse nie über die Einrichtungstür ({', '.join(bad)})"
     if it["kind"] not in KINDS:
         return f"unbekannte Art {it['kind']!r} (diese App kennt {', '.join(KINDS)})"
-    extra = sorted(set(it) - ITEM_FIELDS)
+    extra = sorted(set(it) - ITEM_FIELDS[it["kind"]])
     if extra:
         return f"unbekannte Felder: {', '.join(extra)}"
+    if it["kind"] == "area":
+        return _invalid_area(it)
     g = it["id"].strip()
     if not g or len(g) > 180 or "," in g or re.search(r"[\x00-\x1f\x7f]", g):
         return "id ist der Gruppenpfad des Realms (1–180 Zeichen, ohne Komma)"
@@ -190,12 +219,138 @@ def _invalid(it):
     return None
 
 
+def _invalid_area(it):
+    if not AREA_ID.match(it["id"]):
+        return ("id ist der Name des Bereichs: Kleinbuchstaben, Ziffern, Bindestrich, "
+                "höchstens 40 Zeichen")
+    if "title" in it and (not isinstance(it["title"], str) or not 1 <= len(it["title"].strip()) <= 120):
+        return "title ist ein Text mit 1–120 Zeichen"
+    if not isinstance(it.get("owner"), str) or not it["owner"].strip():
+        return "owner fehlt (der Login der Person)"
+    oi = it.get("owner_idp")
+    if not isinstance(oi, str) or " " not in oi.strip():
+        return ("owner_idp fehlt: das Wiki kennt Personen nur über ihre Anmeldung am Realm "
+                "(\"<issuer> <sub>\"), nie über einen Namen")
+    if "group" in it and (not isinstance(it["group"], str) or not TEAM_GROUP.match(it["group"])):
+        return "group ist die Gruppe eines Teams im Realm (/Teams/<kurzname>)"
+    if it.get("visibility", "private") not in VISIBILITY:
+        return f"visibility ist {' oder '.join(VISIBILITY)}"
+    return None
+
+
+# --- Regale als Bereiche (RFC-0131 Stufe 3) ---------------------------------------------
+def _tag_of(shelf):
+    for tg in shelf.get("tags") or []:
+        if tg.get("name") == AREA_TAG:
+            return str(tg.get("value") or "")
+    return ""
+
+
+def _area_shelves(wiki):
+    """[(regal, name)] aller Regale mit dem Schlagwort (der Dienst ist Admin und sieht alle)."""
+    out, page = [], 1
+    while True:
+        st, doc = wiki.api("GET", f"/api/search?query=%5B{AREA_TAG}%5D+%7Btype:bookshelf%7D"
+                                  f"&count=100&page={page}")
+        if st != 200:
+            raise WikiError(f"Regale suchen ging nicht ({st})")
+        hits = [h for h in doc.get("data") or [] if h.get("type") == "bookshelf"]
+        for h in hits:
+            st2, shelf = wiki.api("GET", f"/api/shelves/{h['id']}")
+            if st2 == 200 and _tag_of(shelf):
+                out.append((shelf, _tag_of(shelf)))
+        if len(doc.get("data") or []) < 100 or page >= 20:
+            return out
+        page += 1
+
+
+def _area_shelf(wiki, name):
+    return next((s for s, n in _area_shelves(wiki) if n == name), None)
+
+
+def _area_row(wiki, shelf, name):
+    st, cp = wiki.api("GET", f"/api/content-permissions/bookshelf/{shelf['id']}")
+    owner = ((cp or {}).get("owner") or {}).get("name") if st == 200 else None
+    fb = (cp or {}).get("fallback_permissions") or {}
+    private = st == 200 and fb.get("inheriting") is False and not fb.get("view")
+    return {"id": name, "title": shelf.get("name"), "owners": [owner] if owner else [],
+            "visibility": "private" if private else "limited", "shelf": shelf.get("id")}
+
+
+def _owner_uid(wiki, owner_idp, issuer):
+    iss, _, sub = owner_idp.strip().rpartition(" ")
+    if issuer and iss.rstrip("/") != issuer.rstrip("/"):
+        return None, "Der Owner ist an einem anderen Realm angemeldet als das Wiki."
+    uid = wiki.user_id_by_external(sub)
+    if not uid:
+        return None, "Der Owner muss sich einmal im Wiki angemeldet haben."
+    return uid, ""
+
+
+def _make_area(wiki, mem, it, dry, actor, issuer):
+    name = it["id"]
+    found = _area_shelf(wiki, name)
+    if found:
+        return "present", f"Regal „{found.get('name')}“ (id {found['id']}) ist der Bereich {name}"
+    uid, why = _owner_uid(wiki, it["owner_idp"], issuer)
+    if not uid:
+        return "refused", why
+    group = it.get("group") or ""
+    private = it.get("visibility", "private") == "private" and bool(group)
+    title = (it.get("title") or name).strip()
+    if dry:
+        return "would_make", (f"würde Regal „{title}“ für {it['owner']} anlegen"
+                              + (f", nur für {group}" if private else ""))
+    role_note = ""
+    role_id = None
+    if private:
+        res, role_note = _make(wiki, mem, {"kind": "role", "id": group, "title": title,
+                                           "like": "editor"}, False, actor)
+        if res not in ("made", "present"):
+            return "refused", f"Rolle für {group}: {role_note}"
+        r = _role_for(wiki, group)
+        if not r:
+            return "refused", f"Rolle für {group} ist nicht auffindbar"
+        role_id = r["id"]
+    st, shelf = wiki.api("POST", "/api/shelves", {
+        "name": title[:255], "tags": [{"name": AREA_TAG, "value": name}],
+        "description": f"Angelegt über OAAP von {actor} für {it['owner']}"})
+    if st != 200:
+        return "refused", f"BookStack legte das Regal nicht an ({st}: {shelf})"
+    perms = {"owner_id": uid}
+    if private:
+        perms["role_permissions"] = [{"role_id": role_id, "view": True, "create": True,
+                                      "update": True, "delete": True}]
+        perms["fallback_permissions"] = {"inheriting": False, "view": False, "create": False,
+                                         "update": False, "delete": False}
+    st, doc = wiki.api("PUT", f"/api/content-permissions/bookshelf/{shelf['id']}", perms)
+    if st != 200:
+        # Ohne Rechte wäre ein „privates“ Regal offen: lieber keins.
+        wiki.api("DELETE", f"/api/shelves/{shelf['id']}")
+        return "refused", f"BookStack setzte Besitzer und Rechte nicht ({st}: {doc}); Regal wieder entfernt"
+    mem.put(f"area:{name}", {"shelf": shelf["id"], "actor": actor, "at": now(),
+                             "group": group, "owner": it["owner"]})
+    return "made", (f"Regal „{title}“ (id {shelf['id']}), Owner {it['owner']}, "
+                    + (f"nur für {group} ({role_note})" if private else
+                       "für alle im Wiki nach ihren Rollen (das Unternehmen ist der Mandant)"))
+
+
 # --- die Tür --------------------------------------------------------------------------
 def get(wiki, kind, id_):
     if not kind:
-        return 200, {"v": 1, "kinds": KINDS}
+        return 200, {"v": 1, "kinds": KINDS, "area_fields": AREA_FIELDS}
     if kind not in KINDS:
         return 400, {"v": 1, "error": f"unbekannte Art {kind!r}", "kinds": KINDS}
+    if kind == "area":
+        if not id_:
+            return 200, {"v": 1, "kind": kind,
+                         "items": [_area_row(wiki, s, n) for s, n in _area_shelves(wiki)]}
+        s = _area_shelf(wiki, id_)
+        if s:
+            return 200, {"v": 1, "kind": kind, "id": id_, "state": "present", "ready": True,
+                         "note": f"Regal „{s.get('name')}“ (id {s['id']})"}
+        return 200, {"v": 1, "kind": kind, "id": id_, "state": "absent", "ready": False,
+                     "note": "kein Regal für diesen Bereich"}
     if not id_:
         items = [{"id": r.get("external_auth_id"), "title": r.get("display_name")}
                  for r in _roles(wiki) if _ids(r)]
@@ -255,7 +410,7 @@ def _remove(wiki, mem, it, dry):
     return "removed", f"Rolle „{r.get('display_name')}“ entfernt"
 
 
-def post(wiki, mem, body, actor):
+def post(wiki, mem, body, actor, issuer=""):
     lst, is_remove, dry = parse(body)
     results = []
     for it in lst:
@@ -264,6 +419,10 @@ def post(wiki, mem, body, actor):
         try:
             if bad:
                 res, note = "refused", bad
+            elif kind == "area" and is_remove:
+                res, note = "refused", "Bereiche entfernt die Tür nie -- das geschieht im Wiki"
+            elif kind == "area":
+                res, note = _make_area(wiki, mem, it, dry, actor, issuer)
             elif is_remove:
                 res, note = _remove(wiki, mem, it, dry)
             else:
