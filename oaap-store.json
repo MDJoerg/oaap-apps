@@ -1176,6 +1176,41 @@
           "label": "RFC-0110 — Ein Wiki im Mandanten"
         }
       ]
+    },
+    {
+      "id": "portainer",
+      "name": "Portainer (Gast-Stacks)",
+      "type": "wrapped",
+      "version": "0.1.0",
+      "released": "2026-12-05",
+      "package": {
+        "git": "https://github.com/MDJoerg/oaap-apps",
+        "path": "apps/portainer"
+      },
+      "roles": [
+        "admin"
+      ],
+      "categories": [
+        "infrastructure"
+      ],
+      "audience": [
+        "operator"
+      ],
+      "maturity": "alpha",
+      "status": "active",
+      "profiles": [
+        "stacks"
+      ],
+      "tags": [
+        "portainer",
+        "docker",
+        "compose",
+        "gast-stacks",
+        "betreiber"
+      ],
+      "summary": "Werkzeug des Betreibers für fremde Compose-Stacks — Portainer CE, nur für den server_admin, nur mit Profil stacks.",
+      "description": "Portainer CE 2.45.4 als Paket (RFC-0122 §8): Sie pflegen fremde Compose-Stacks selbst, OAAP gibt ihnen Namen, Zertifikat und Anmeldung und liest, was Portainer weiß (Nummer, Git, Namen der Variablen -- nie Werte). Hält den Docker-Socket: Installation nur mit dem Profil stacks und --confirm-docker-socket an der Kommandozeile, die Tür nur für den server_admin. Der erste Admin wird ohne Einrichtungsfenster aus einem erzeugten Kennwort angelegt; oaap stacks portainer connect schaltet die Telemetrie aus. Plattform ab 0.1.442.",
+      "app_class": "frontend"
     }
   ]
 }

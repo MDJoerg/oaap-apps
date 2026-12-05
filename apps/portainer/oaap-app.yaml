@@ -1,0 +1,58 @@
+oaap_manifest: "0.26"
+
+# Ein Knoten vor Manifest 0.26 kennt den Docker-Socket nicht. Er würde das
+# Paket ohne Socket und mit den Routen unten installieren -- darum lehnt er
+# es ab (RFC-0012 §8.2).
+must_understand: [docker_socket]
+
+app:
+  id: portainer
+  name: Portainer (Gast-Stacks)
+  version: 0.1.0
+  type: wrapped
+  class: frontend
+  description: "Portainer CE 2.45.4 als Werkzeug des Betreibers für Gast-Stacks (RFC-0122 §8): fremde Compose-Stacks auf diesem Knoten selbst pflegen. Hält den Docker-Socket -- wer Portainer bedient, ist Root auf dem Knoten. Darum nur mit dem Profil 'stacks', nur nach Bestätigung an der Kommandozeile, und die Tür nur für den server_admin."
+
+care:
+  rebuild: self
+
+services:
+  portainer:
+    build: portainer
+    port: 9000
+    # Laufzeit 2.46 (Manifest 0.26): der Docker-Socket für genau diesen
+    # Container. Bestätigen kann das nur der Betreiber an der Kommandozeile:
+    #   sudo oaap app install <paket> --name portainer --confirm-docker-socket
+    docker_socket: true
+
+storage:
+  - name: data
+    mount: /data
+    service: portainer
+
+routes:
+  # Die Plattform schreibt jede Route einer App mit Docker-Socket auf den
+  # server_admin um, gleich was hier steht (RFC-0122 §5.3) -- `admin` steht
+  # hier nur, weil ein Manifest server_admin nicht nennen darf.
+  - path: /
+    roles: [admin]
+
+health:
+  path: /api/system/status
+
+config:
+  - key: PORTAINER_ADMIN_PASSWORD
+    label: "Kennwort des lokalen Portainer-Admins 'admin' (wird erzeugt; gilt nur beim ersten Start, danach in Portainer ändern; anzeigen an der Maschine: sudo oaap stacks portainer password)"
+    secret: true
+    generate: token
+
+docs:
+  - product: portainer
+    title: "Portainer (Gast-Stacks)"
+    path: docs/
+    entry: index.md
+    lang: de
+    audience: [admin]
+    readers: [admin, operator]
+    kinds:
+      index.md: overview

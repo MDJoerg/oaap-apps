@@ -105,6 +105,7 @@ Die Struktur ist absichtlich dieselbe wie in `oaap-store`: kompatibel zu
 | [Projekt-App](apps/projekt/)       | Referenz-App digitaler Zwilling: definiert Projekt, Partnerverwaltung legt eigene Instanzen an -- ein Typ, zwei Owner (RFC-0031) | 0.3.2   |
 | [OAAP-Hilfe](apps/help/)           | Die Doku für jede KI (RFC-0078): Suche über MCP, API und Seite, nach Rolle gefiltert; holt über die Destination `docs-origin`, Kopie im Paket; zentral zusätzlich öffentlich (`HELP_PUBLIC`); fehlende Anleitungen anfordern (`HELP_REQUESTS`) | 0.9.0   |
 | [Wiki (BookStack)](apps/bookstack/) | Wiki für den Mandanten (wrapped, drei Container): Anmeldung über den Realm, Gruppen werden Rollen, Bilder geschützt wie ihre Seite — RFC-0110 Stufe 1 | 0.2.1   |
+| [Portainer (Gast-Stacks)](apps/portainer/) | Werkzeug des Betreibers für fremde Compose-Stacks (RFC-0122 §8): Portainer CE 2.45.4, hält den Docker-Socket — nur mit Profil `stacks` und `--confirm-docker-socket`, Tür nur für den server_admin; OAAP liest Nummer, Git und Namen der Variablen; Plattform ab 0.1.442 | 0.1.0   |
 | [Kundenzufriedenheit](data_models/kundenzufriedenheit/) | `data_models`-Artefakt (kein App-Dienst): dritte Herkunftsgruppe auf Firma, gepflegt im Zwillings-Browser (RFC-0031) | 0.1.0   |
 
 ## Installation
