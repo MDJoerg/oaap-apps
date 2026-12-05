@@ -46,7 +46,7 @@ import appframe as af
 import door
 import mcpdoor
 
-VERSION = "0.4.2"
+VERSION = "0.5.0"
 PORT = 8000
 
 esc = html.escape
@@ -598,13 +598,51 @@ MAPPING_NOTE = ("<p class='oaap-muted'>Die Gruppen selbst pflegt der Anmeldedien
                 "auszufüllen ist, lassen sich nicht über eine Gruppe geben.</p>")
 
 
-def render_mappings(mappings, collections=None, params=None):
+TEAMS_OLD = ("<p class='oaap-muted'>Die Teams des Mandanten nennt erst eine neuere Plattform "
+             "(ab 0.1.457); bis dahin den Pfad der Gruppe von Hand eintragen, z. B. "
+             "<code>Teams/vertrieb</code>.</p>")
+
+
+def team_titles(teams):
+    """{Pfad der Gruppe: Titel des Teams} -- für die Spalte „Team“."""
+    return {t["group"]: t.get("title") or t.get("slug") or "" for t in teams or []}
+
+
+def render_teams(teams):
+    """Die Teams des Mandanten (RFC-0131 §12): angelegt auf der Seite
+    „Organisation“ im Portal, jedes mit seiner Gruppe /Teams/<kurzname>.
+    Nur Links, kein Formular in einer Zeile."""
+    if teams is None:
+        return af.card("Teams des Mandanten", TEAMS_OLD)
+    if not teams:
+        return af.card("Teams des Mandanten", af.empty(
+            "Dieser Mandant hat noch keine Teams. Teams legt die Mandantenverwaltung im "
+            "Portal auf der Seite „Organisation“ an."))
+    rows = "".join(
+        f"<tr><td>{esc(t.get('title') or t['slug'])}</td><td><code>{esc(t['group'])}</code>"
+        + ("" if t.get("group_state") in ("made", "present")
+           else " <span class='oaap-muted'>(im Realm nicht angelegt)</span>")
+        + f"</td><td>{esc(', '.join(t.get('collections') or [])) or '–'}</td>"
+        f"<td><a href='/mappings/new?group={quote(t['group'])}'>Paket zuordnen</a></td></tr>"
+        for t in teams)
+    return af.card("Teams des Mandanten",
+                   "<p class='oaap-muted'>Jedes Team hat im Anmeldedienst die Gruppe "
+                   "<code>Teams/&lt;kurzname&gt;</code>. Wer darin ist, pflegt die "
+                   "Mandantenverwaltung im Realm; hier legen Sie fest, welches Paket die Gruppe "
+                   "gibt.</p><div class='oaap-tablewrap'><table class='oaap-table'><thead><tr><th>Team</th><th>Gruppe</th>"
+                   "<th>gibt</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div>")
+
+
+def render_mappings(mappings, collections=None, params=None, teams=None):
     q = af.Query(params or {}, default_sort="gruppe")
+    titles = team_titles(teams)
 
     def row(m):
         return (f"<tr><td><a href='/mapping?id={quote(m['id'])}'><code>{esc(m['group'])}</code></a></td>"
+                f"<td>{esc(titles.get(m['group'], ''))}</td>"
                 f"<td>{esc(m.get('collection_name') or '')}</td></tr>")
     cols = [("Gruppe", "gruppe", lambda m: m["group"], ""),
+            ("Team", "team", lambda m: titles.get(m["group"], ""), ""),
             ("gibt Berechtigungspaket", "paket", lambda m: m.get("collection_name") or "", "")]
     report = af.list_report(q, mappings, cols, row, base="/mappings?", noun="Abbildungen",
                             empty_text="Noch keine Abbildung. <a href='/mappings/new'>Neue "
@@ -612,18 +650,25 @@ def render_mappings(mappings, collections=None, params=None):
                             placeholder="Gruppe, Paket …")
     return (af.pagehead("Automatisch über Gruppen des Anmeldedienstes",
                         "<a class='oaap-btn primary' href='/mappings/new'>Neue Abbildung</a>")
-            + MAPPING_NOTE + report)
+            + MAPPING_NOTE + report + render_teams(teams))
 
 
-def render_mappings_new(collections):
+def render_mappings_new(collections, teams=None, group=""):
     opts = "".join(f"<option value='{esc(c['id'])}'>{esc(c['name'])}</option>"
                    for c in collections if not c.get("retired"))
+    group = str(group or "").strip().lstrip("/")[:128]
+    choices = "".join(f"<option value='{esc(t['group'])}'>{esc(t.get('title') or '')}</option>"
+                      for t in teams or [])
+    hint = ("<p class='oaap-muted'>Die Gruppen der Teams stehen zur Auswahl; jede andere "
+            "Gruppe des Anmeldedienstes lässt sich eintragen.</p>" if teams
+            else TEAMS_OLD if teams is None else "")
     return (af.back("/mappings", "Zu den Gruppen") + af.pagehead("Neue Abbildung")
-            + MAPPING_NOTE
+            + MAPPING_NOTE + hint
             + af.card("", post_form(
                 "/do/map-add",
-                "<label>Pfad der Gruppe<input type='text' name='group' "
-                "required placeholder='Verein/Hallenwart'></label>"
+                "<label>Pfad der Gruppe<input type='text' name='group' list='teamgroups' "
+                f"value='{esc(group)}' required placeholder='Teams/vertrieb'></label>"
+                f"<datalist id='teamgroups'>{choices}</datalist>"
                 "<label>Berechtigungspaket<select name='collection'>" + opts + "</select></label>",
                 "Zuordnen", "/mappings")))
 
@@ -895,6 +940,16 @@ class Handler(BaseHTTPRequestHandler):
 
         def get(what, **p):
             return door.call("GET", what, who, params=p or None)[what]
+
+        def teams():
+            """Die Teams des Mandanten, oder None bei einer Plattform, deren
+            Tür sie noch nicht kennt (404) -- eine Ablehnung bleibt eine."""
+            try:
+                return door.call("GET", "teams", who)["teams"]
+            except door.DoorError as exc:
+                if exc.denied:
+                    raise
+                return None
         try:
             if path == "/":
                 body = render_people(get("users"), params)
@@ -945,9 +1000,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = (render_collection(c, get("roles"))
                         if c else card("Dieses Berechtigungspaket gibt es nicht."))
             elif path == "/mappings":
-                body = render_mappings(get("mappings"), None, params)
+                body = render_mappings(get("mappings"), None, params, teams())
             elif path == "/mappings/new":
-                body = render_mappings_new(get("collections"))
+                body = render_mappings_new(get("collections"), teams(),
+                                           (qs.get("group") or [""])[0])
             elif path == "/mapping":
                 mid = (qs.get("id") or [""])[0]
                 mp = next((x for x in get("mappings") if x["id"] == mid), None)

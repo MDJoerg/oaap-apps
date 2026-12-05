@@ -66,7 +66,15 @@ ASSIGN = [{"id": "a1", "subject": "u-001", "collection": "c1", "context": {},
            "valid_from": None, "valid_to": "2026-12-31", "source": "manual", "live": True,
            "orphaned": False, "granted_by": "chef", "granted_at": "2026-11-02"}]
 MAPS = [{"id": "m1", "group": "Verein/Redaktion", "collection": "c1",
+         "collection_name": "Paket Redaktion"},
+        {"id": "m2", "group": "Teams/vertrieb", "collection": "c1",
          "collection_name": "Paket Redaktion"}]
+TEAMS = [{"slug": "vertrieb", "title": "Vertrieb", "group": "Teams/vertrieb",
+          "group_state": "made", "collections": ["Paket Redaktion"]},
+         {"slug": "lager", "title": "<b>Lager</b>", "group": "Teams/lager",
+          "group_state": "failed", "collections": []}]
+OLD_PLATFORM = []
+TEAMS_DENIED = []
 LOG = [{"when": f"2026-11-{d:02d}T10:00:00", "who": "chef", "action": "authz.assign",
         "subject": "u-001", "detail": ""} for d in range(1, 21)]
 CALLS = []
@@ -79,6 +87,12 @@ def fake_call(method, path, person, body=None, params=None):
     if method != "GET":
         return {}
     p = params or {}
+    if path == "teams":
+        if TEAMS_DENIED:
+            raise door.DoorError(403, "not a tenant admin")
+        if OLD_PLATFORM:
+            raise door.DoorError(404, "Das gibt es an dieser Tuer nicht.")
+        return {"teams": TEAMS}
     if path == "users":
         return {"users": AGENTS if p.get("kind") == "machine" else USERS}
     if path == "effective":
@@ -196,6 +210,34 @@ s, b = req("GET", "/assign?user=u-001&collection=c1")
 ok("Zuordnen: eine Dialogseite mit dem Formular", 'action="/do/assign"' in b)
 s, b = req("GET", "/assign?user=u-001&collection=c2")
 ok("ein ausgeblendetes Paket wird nicht angeboten", 'action="/do/assign"' not in b)
+
+print("Teams des Mandanten (RFC-0131 §12)")
+s, b = req("GET", "/mappings")
+ok("Gruppen: die Teams mit Gruppe, Paket und Link „Paket zuordnen“",
+   "Teams des Mandanten" in b and "<code>Teams/vertrieb</code>" in b
+   and "/mappings/new?group=Teams/vertrieb" in b and "Paket zuordnen" in b, b[-2500:])
+ok("... ein Team ohne Gruppe im Realm ist so markiert, der Titel maskiert",
+   "im Realm nicht angelegt" in b and "&lt;b&gt;Lager&lt;/b&gt;" in b and "<b>Lager</b>" not in b)
+ok("... die Abbildung einer Team-Gruppe nennt das Team",
+   re.search(r"Teams/vertrieb</code></a></td><td>Vertrieb</td>", b) is not None, b[-3000:])
+s, b = req("GET", "/mappings/new?group=Teams/vertrieb")
+ok("Neue Abbildung: Gruppe aus dem Link vorbelegt, Teams zur Auswahl",
+   "value='Teams/vertrieb'" in b and "<datalist id='teamgroups'>" in b
+   and "<option value='Teams/lager'>" in b)
+s, b = req("GET", "/mappings/new?group=%27%3E%3Cscript%3E")
+ok("... eine fremde Vorbelegung wird maskiert", "<script>" not in b and "&#x27;&gt;&lt;script&gt;" in b)
+OLD_PLATFORM.append(1)
+s, b = req("GET", "/mappings")
+ok("ältere Plattform (Tür ohne teams): Seite geht, Satz statt Liste",
+   s == 200 and "ab 0.1.457" in b and "Paket zuordnen" not in b, b[-1500:])
+s, b = req("GET", "/mappings/new")
+ok("... auch das Formular", s == 200 and "ab 0.1.457" in b and 'action="/do/map-add"' in b)
+OLD_PLATFORM.clear()
+TEAMS_DENIED.append(1)
+s, b = req("GET", "/mappings")
+ok("eine Ablehnung bei teams bleibt eine (kein „ältere Plattform“)",
+   "ab 0.1.457" not in b and "Teams des Mandanten" not in b, b[-1500:])
+TEAMS_DENIED.clear()
 
 print("Wer nicht Admin ist")
 s, b = req("GET", "/", who="u-001")

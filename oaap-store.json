@@ -784,8 +784,8 @@
       "id": "rollen-rechte",
       "name": "Rollen & Rechte",
       "type": "native",
-      "version": "0.4.2",
-      "released": "2026-11-22",
+      "version": "0.5.0",
+      "released": "2026-12-05",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/rollen-rechte"
