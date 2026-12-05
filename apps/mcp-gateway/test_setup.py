@@ -51,13 +51,18 @@ HELP = {"name": "ws-hilfe", "app": "help", "version": "0.4.0", "channel": "produ
         "path": "/mcp", "address": "http://oaap-gateway-1:8140/mcp",
         "door": "http://oaap-gateway-1:8128/platform/mcp/to/ws-hilfe"}
 
+# 0.54.0 (RFC-0119 3c, D15): eine zweite Quelle, damit eine Sicht aus zwei Apps liest
+VORG = {"name": "ws-vorgaenge", "app": "vorgaenge", "version": "0.18.0", "channel": "production",
+        "path": "/mcp", "address": "http://oaap-gateway-1:8141/mcp",
+        "door": "http://oaap-gateway-1:8128/platform/mcp/to/ws-vorgaenge"}
+
 
 class Plattform(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
     def do_GET(self):
-        body = json.dumps({"v": 1, "sources": [HELP]}).encode()
+        body = json.dumps({"v": 1, "sources": [HELP, VORG]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -244,7 +249,9 @@ for kind in ("refresh", "server_light", "view", "profile", "assistant"):
 ok("jede Art antwortet mit einer Liste",
    all(d.get("kind") == k and isinstance(d.get("items"), list) for k, d in lists.items()), lists)
 ok("Server: Name und Ampel", lists["server_light"]["items"] == [
-    {"id": "ws-hilfe", "title": "ws-hilfe", "light": "green"}], lists["server_light"])
+    {"id": "ws-hilfe", "title": "ws-hilfe", "light": "green"},
+    # die zweite Quelle (0.54.0-Test unten) steht da wie jede neue: rot
+    {"id": "ws-vorgaenge", "title": "ws-vorgaenge", "light": "red"}], lists["server_light"])
 ok("Sicht, Profil (Obergrenze als Ampel), Assistent (Titel, Revision)",
    [i["id"] for i in lists["view"]["items"]] == ["hilfe"]
    and [(i["id"], i["light"]) for i in lists["profile"]["items"]] == [("ws-chat", "yellow")]
@@ -689,6 +696,32 @@ st, doc = call("POST", body={"v": 1, "items": [dict(P3, id="st-key")]})
 ok("KÖDER stores auf einem Schlüssel-Etikett: conflict, die Tür des Schlüssels bleibt aus",
    results(doc) == ["conflict"] and app.DB.execute(
        "SELECT stores FROM keys WHERE label='st-key'").fetchone()[0] == key_row[0] == 0, doc)
+
+print("--- 0.54.0: eine Sicht aus mehreren Apps (RFC-0119 3c, D15)")
+QUER = [{"kind": "refresh", "id": "ws-vorgaenge"},
+        {"kind": "view", "id": "quer", "accesses": ["platform"],
+         "tools": [{"server": "ws-hilfe", "effect": "read"},
+                   {"server": "ws-vorgaenge", "effect": "read"}]}]
+st, doc = call("POST", body={"v": 1, "items": QUER})
+quer = {(i["server"], i["name"]) for i in books.items(app.DB, "quer")} if books.view_row(
+    app.DB, "quer") else set()
+ok("Liste aus {server, effect: read} je App: die Sicht liest beide Server, nur lesende Tools",
+   results(doc) == ["made", "made"] and quer == {
+       ("ws-hilfe", "help_search"), ("ws-hilfe", "help_products"),
+       # gleiche Namen der zweiten Quelle bekommen ihr Präfix (eindeutig je Sicht)
+       ("ws-vorgaenge", "ws-vorgaenge_help_search"),
+       ("ws-vorgaenge", "ws-vorgaenge_help_products")}, (doc, quer))
+st, doc = call("POST", body={"v": 1, "items": QUER})
+ok("... ein zweiter Lauf: present, nichts doppelt", results(doc) == ["present", "present"], doc)
+st, doc = call("POST", body={"v": 1, "items": [
+    {"kind": "view", "id": "quer2", "accesses": ["platform"],
+     "tools": [{"server": "ws-hilfe", "effect": "write"}]}]})
+ok("KÖDER {server, effect: write} ohne tool: refused -- schreibend nie pauschal",
+   results(doc) == ["refused"] and books.view_row(app.DB, "quer2") is None, doc)
+st, doc = call("POST", body={"v": 1, "items": [
+    {"kind": "view", "id": "quer3", "accesses": ["platform"],
+     "tools": [{"server": "gibts-nicht", "effect": "read"}]}]})
+ok("KÖDER ein Server, den es nicht gibt: refused", results(doc) == ["refused"], doc)
 
 gw.shutdown()
 plat.shutdown()

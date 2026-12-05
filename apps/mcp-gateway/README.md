@@ -1,5 +1,10 @@
 # MCP-Gateway
 
+**0.54.0:** Eine Sicht liest aus mehreren Apps: In der Liste `tools` der Einrichtungstür
+steht `{"server", "effect": "read"}` ohne `tool` für alle lesenden Tools dieses Servers
+(RFC-0119 3c, D15 -- Plattformvorlagen über mehrere Quellen). Schreibende Tools kommen so nie
+hinein.
+
 **0.53.1:** Ein Agent, der über Verfahren P liest, steht in der Messzeile mit seiner
 Benutzerkennung (`user_sub`, Aussteller `platform`), wie eine Person aus dem Chat
 (Befund RFC-0134 M2).

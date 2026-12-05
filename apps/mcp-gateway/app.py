@@ -67,7 +67,7 @@ from gwcore import report as greport
 from gwcore.vault import Vault, VaultError
 from authz_client import Authz
 
-VERSION = "0.53.1"
+VERSION = "0.54.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("MCPGW_DATA_DIR", "/data")
@@ -5369,7 +5369,8 @@ def setup_wish(kind, sid, item, planned, actor):
             raise SetupRefused("accesses: eine Liste aus key, signin und platform.")
         ways = ",".join(p for p in books.WAY_PARTS if p in acc)
         tools, wanted, pending = item.get("tools"), set(), False
-        shape = 'tools: {"server": <s>, "effect": "read"} oder eine Liste von {"server", "tool"}.'
+        shape = ('tools: {"server": <s>, "effect": "read"} oder eine Liste von {"server", "tool"} '
+                 'bzw. {"server", "effect": "read"}.')
         if isinstance(tools, dict):
             if set(tools) - {"server", "effect"} or tools.get("effect") != "read" \
                     or not isinstance(tools.get("server"), str):
@@ -5387,6 +5388,24 @@ def setup_wish(kind, sid, item, planned, actor):
                                    "(erst refresh; lesend heißt readOnlyHint: true).")
         elif isinstance(tools, list) and tools:
             for t in tools:
+                # 0.54.0 (RFC-0119 3c, D15): {"server", "effect": "read"} ohne "tool" in der
+                # Liste = alle lesenden Tools DIESES Servers -- so liest eine Sicht aus
+                # mehreren Apps (eine Plattformvorlage über mehrere Quellen); schreibende
+                # Tools kommen so nie hinein
+                if isinstance(t, dict) and "tool" not in t and set(t) == {"server", "effect"} \
+                        and t.get("effect") == "read" and isinstance(t.get("server"), str):
+                    srow = setup_server(t["server"])
+                    rows = reading_tools(srow["name"]) if srow else []
+                    if rows:
+                        wanted |= {(srow["name"], r["name"], "read") for r in rows}
+                    elif ("refresh", t["server"]) in planned:
+                        pending = True
+                    elif not srow:
+                        raise SetupRefused(f"Einen Server „{t['server']}“ gibt es nicht (erst refresh).")
+                    else:
+                        raise SetupRefused(f"Der Katalog von „{srow['name']}“ hat keine lesenden "
+                                           "Tools (erst refresh; lesend heißt readOnlyHint: true).")
+                    continue
                 if not isinstance(t, dict) or set(t) - {"server", "tool", "effect"} \
                         or not isinstance(t.get("server"), str) or not isinstance(t.get("tool"), str):
                     raise SetupRefused(shape)
