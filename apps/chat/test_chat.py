@@ -1123,6 +1123,10 @@ check("0.31.0: eine Freigabe zeigt den Plan und fragt noch einmal",
       "Geplanter Aufruf" in _pg and "if (!confirm(" in _pg and 'deskDo("freigabe", {seq: p.seq, ok: true})' in _pg, None)
 check("0.31.0: wer nur meldet, landet unter #vorgaenge beim Feedback",
       'if (VIEW === "desk" && !(DESK && DESK.works)) { showView(FEEDBACK ? "cases" : "chat"); return; }' in _pg, None)
+# 0.32.0 (RFC-0131 Stufe 2): „Neu…“ wählt, wo -- unter dir oder ein Bereich (Organisation)
+check("0.32.0: „Neu…“ fragt die Bereiche der Person (what=areas) und schickt area nur bei Wahl",
+      'api/workspaces/pick?what=areas&system=' in _pg and 'if (where.value) body.area = where.value;' in _pg
+      and 'unter dir (' in _pg and 'prompt("Name der neuen Ablage:")' not in _pg, None)
 import re as _re  # noqa: E402
 import subprocess as _sp  # noqa: E402
 _js = "\n".join(_re.findall(r"<script>(.*?)</script>", _pg, _re.S))

@@ -2885,15 +2885,46 @@ function wsMountRow(first, pre){
   };
   sys.onchange = () => { folder = "/"; showFolder(); fp.hidden = true; fillStores(); };
   store.onchange = () => { alias.value = slugAlias(store.options[store.selectedIndex].textContent); folder = "/"; showFolder(); fp.hidden = true; };
-  // 0.23.0 (RFC-0121 §5.1): eine neue Ablage anlegen, als du -- das Ablagesystem entscheidet
+  // 0.23.0 (RFC-0121 §5.1): eine neue Ablage anlegen, als du -- das Ablagesystem entscheidet.
+  // 0.32.0 (RFC-0131 Stufe 2): wo -- unter dir oder in einem Bereich, den du siehst (bei Forgejo
+  // eine Organisation); ob du dort anlegen darfst, entscheidet das Produkt.
   const mk = el("button", "", "Neu…"); mk.type = "button"; mk.title = "Neue Ablage in diesem System anlegen (z. B. ein privates Repository)";
   mk.onclick = async () => {
-    const title = (prompt("Name der neuen Ablage:") || "").trim();
-    if (!title) return;
-    mk.disabled = true;
-    const r = await api("POST", "api/workspaces/pick", {system: sys.value, title});
-    mk.disabled = false;
-    if (r.error) { $("wserr").textContent = r.error; return; }
+    fp.textContent = ""; fp.hidden = false;
+    const head = el("div", "row"); head.appendChild(el("b", "", "Neue Ablage")); fp.appendChild(head);
+    const ln = el("div", "row");
+    const where = el("select"); where.setAttribute("aria-label", "Wo anlegen");
+    where.appendChild(el("option", "", "… lädt"));
+    const name = el("input"); name.placeholder = "Name der neuen Ablage"; name.maxLength = 100;
+    name.setAttribute("aria-label", "Name der neuen Ablage");
+    const go = el("button", "primary", "Anlegen"); go.type = "button";
+    const no = el("button", "", "Abbrechen"); no.type = "button"; no.onclick = () => { fp.hidden = true; };
+    ln.append(where, name, go, no); fp.appendChild(ln);
+    name.focus();
+    const ar = await api("GET", "api/workspaces/pick?what=areas&system=" + encodeURIComponent(sys.value));
+    where.textContent = "";
+    const areas = ar.error ? [] : (ar.areas || []);
+    const me = areas.find(a => a.kind === "account");
+    const o0 = el("option", "", me ? "unter dir (" + me.title + ")" : "unter dir"); o0.value = ""; where.appendChild(o0);
+    for (const a of areas.filter(a => a !== me)) {
+      const o = el("option", "", a.title + (a.kind === "organisation" ? " (Organisation)" : "")); o.value = a.id; where.appendChild(o); }
+    where.hidden = where.options.length < 2;
+    const create = async () => {
+      const title = name.value.trim();
+      if (!title) { name.focus(); return; }
+      go.disabled = true;
+      const body = {system: sys.value, title};
+      if (where.value) body.area = where.value;
+      const r = await api("POST", "api/workspaces/pick", body);
+      go.disabled = false;
+      if (r.error) { $("wserr").textContent = r.error; return; }
+      fp.hidden = true;
+      await made(r);
+    };
+    go.onclick = create;
+    name.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); create(); } };
+  };
+  const made = async r => {
     await fillStores();
     const id = (r.store || {}).id;
     if (id && [...store.options].some(o => o.value === id)) store.value = id;
