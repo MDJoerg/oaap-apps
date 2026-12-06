@@ -40,7 +40,7 @@ import twinv1 as tw
 
 APP_NAME = "Bestand"
 APP_ID = "bestand"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 PORT = 8000
 DATA_DIR = os.environ.get("BESTAND_DATA_DIR", "/data")
 STORE = os.path.join(DATA_DIR, "bestand.json")
@@ -380,11 +380,11 @@ def create_account(doc, who, title, name, email):
     aid = secrets.token_hex(4)          # nicht erratbar, keine Reihenfolge (§10 Nr. 2)
     root_key, contact_key = f"{aid}/root", f"{aid}/W-000000/0010"
     ops = [{"op": "upsert", "key": root_key, "type": "StockNode", "title": title,
-            "groups": {"bestand.node": {"attributes": {"stockArticle": st.ACCOUNT,
+            "groups": {"bestand.node": {"attributes": {"stockArticleKey": st.ACCOUNT,
                                                        "stockKey": "Konto"}}}},
            {"op": "upsert", "key": contact_key, "type": "StockNode", "title": name,
             "groups": {"bestand.node": {"attributes": {
-                "stockArticle": "ansprechpartner", "stockKey": "W-000000/0010",
+                "stockArticleKey": "ansprechpartner", "stockKey": "W-000000/0010",
                 "stockData": json.dumps({"name": name, "rolle": "account_admin"}, ensure_ascii=False)},
                 "relations": [{"key": "stockPartOf", "target_key": root_key}]},
                 "bestand.contact": {"attributes": {"stockEmail": email}, "relations": [

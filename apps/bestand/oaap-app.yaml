@@ -3,7 +3,7 @@ oaap_manifest: "0.22"
 app:
   id: bestand
   name: Bestand
-  version: 0.1.0
+  version: 0.1.1
   type: native
   class: frontend
   description: "Kunden bauen ihren Bestand, indem sie hineinbestellen -- drei Spalten, Warenkorb, Übernehmen in einem Sammelschreiben, Ansprechpartner mit Einladung und Zuständigkeit (RFC-0123 Stufe 1)"
@@ -58,7 +58,7 @@ data_model:
           - {from: offered, to: cancelled, by: [owner]}
           - {from: ordered, to: cancelled, by: [owner]}
   attribute_types:
-    - key: stockArticle
+    - key: stockArticleKey
       title: Artikel
       value_type: text
     - key: stockArticleVersion
@@ -81,7 +81,7 @@ data_model:
   group_types:
     - key: bestand.node
       "on": StockNode
-      attributes: [stockArticle, stockArticleVersion, stockKey, stockData]
+      attributes: [stockArticleKey, stockArticleVersion, stockKey, stockData]
       relations: [stockPartOf]
       activities: []
     - key: bestand.contact
