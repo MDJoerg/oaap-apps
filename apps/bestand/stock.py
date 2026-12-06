@@ -292,7 +292,7 @@ def batch_ops(doc, aid, cart, specs, urn):
             rel = {"key": "stockPartOf", "target": urn(p["parent"])}
         plain = {k: v for k, v in p["data"].items() if k != "email"}
         groups = {"bestand.node": {"attributes": {
-            "stockArticleKey": spec["key"], "stockArticleVersion": spec["version"],
+            "stockArticle": spec["key"], "stockArticleVersion": spec["version"],
             "stockKey": f"{cart['number']}/{p['pos']}",
             "stockData": json.dumps(plain, ensure_ascii=False, sort_keys=True)},
             "relations": [rel]}}

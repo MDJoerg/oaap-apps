@@ -58,7 +58,7 @@ data_model:
           - {from: offered, to: cancelled, by: [owner]}
           - {from: ordered, to: cancelled, by: [owner]}
   attribute_types:
-    - key: stockArticleKey
+    - key: stockArticle
       title: Artikel
       value_type: text
     - key: stockArticleVersion
@@ -81,7 +81,7 @@ data_model:
   group_types:
     - key: bestand.node
       "on": StockNode
-      attributes: [stockArticleKey, stockArticleVersion, stockKey, stockData]
+      attributes: [stockArticle, stockArticleVersion, stockKey, stockData]
       relations: [stockPartOf]
       activities: []
     - key: bestand.contact
