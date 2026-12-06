@@ -38,12 +38,13 @@ SHARED = {
     "appframe": ["vorgaenge", "spezialisten", "studio", "wegweiser", "partnerverwaltung",
                  "mitarbeiterverwaltung", "projekt", "raci", "ai-gateway", "mcp-gateway",
                  "help", "fleetview", "store-editor", "package-catalog", "marketplace",
-                 "ollama-models", "rollen-rechte", "vpn-client", "recherche"],
+                 "ollama-models", "rollen-rechte", "vpn-client", "recherche",
+                 "sortiment", "bestand"],
     # RFC-0118 P7: die MCP-Tür der Apps, die keine eigene haben.
     "mcpdoor": ["spezialisten", "studio", "wegweiser", "partnerverwaltung",
                 "mitarbeiterverwaltung", "projekt", "raci", "ai-gateway", "fleetview",
                 "store-editor", "package-catalog", "marketplace", "ollama-models",
-                "rollen-rechte", "vpn-client", "bookstack:oaap/mcpdoor"],
+                "rollen-rechte", "vpn-client", "bookstack:oaap/mcpdoor", "sortiment", "bestand"],
 }
 
 

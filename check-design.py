@@ -36,6 +36,7 @@ TYPES = {
     "chat": "A",
     "vorgaenge": "B", "spezialisten": "B", "studio": "B", "wegweiser": "B",
     "partnerverwaltung": "B", "mitarbeiterverwaltung": "B", "projekt": "B", "raci": "B",
+    "sortiment": "B", "bestand": "B",
     "ai-gateway": "C", "mcp-gateway": "C", "help": "C", "fleetview": "C",
     "store-editor": "C", "package-catalog": "C", "marketplace": "C",
     "ollama-models": "C", "rollen-rechte": "C", "vpn-client": "C", "recherche": "C",

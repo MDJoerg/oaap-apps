@@ -1,0 +1,135 @@
+oaap_manifest: "0.22"
+
+app:
+  id: bestand
+  name: Bestand
+  version: 0.1.0
+  type: native
+  class: frontend
+  description: "Kunden bauen ihren Bestand, indem sie hineinbestellen -- drei Spalten, Warenkorb, Übernehmen in einem Sammelschreiben, Ansprechpartner mit Einladung und Zuständigkeit (RFC-0123 Stufe 1)"
+
+care:
+  # Nur Standardbibliothek, beim Bau wird nichts nachgeladen (RFC-0071 §15).
+  rebuild: self
+
+services:
+  web:
+    build: .
+    port: 8000
+
+routes:
+  # Ansprechpartner der Kunden haben die Rolle partner (RFC-0126); was sie
+  # sehen, prüft die App an ihren Zuständigkeiten (RFC-0123 §9.4, §10).
+  # Der Dienstleister arbeitet mit admin oder keyuser in jedem Konto.
+  - path: /
+    roles: [partner, user, keyuser, admin]
+
+mcp:
+  path: /mcp
+assistant_templates:
+  path: assistants/
+
+storage:
+  - name: data
+    mount: /data
+
+# RFC-0123 §4-§7: ein Knoten des Bestands ist ein StockNode mit dem
+# Lebenszyklus aus §5.1; die Zuständigkeit ist eine Beziehung mit der Rolle als
+# Annotation (D13, D24, RFC-0125 §8; oaap.data.twin 0.24).
+data_model:
+  object_types:
+    - key: StockNode
+      title: Bestandsposition
+      title_plural: Bestandspositionen
+      identifying: [stockKey]
+      status:
+        values: [configured, offered, ordered, in_work, handed_over, dismantling, dismantled, cancelled]
+        initial: configured
+        transitions:
+          - {from: configured, to: offered, by: [owner]}
+          - {from: configured, to: ordered, by: [owner]}
+          - {from: offered, to: ordered, by: [owner]}
+          - {from: ordered, to: in_work, by: [owner]}
+          - {from: ordered, to: handed_over, by: [owner]}
+          - {from: in_work, to: handed_over, by: [owner]}
+          - {from: handed_over, to: dismantling, by: [owner]}
+          - {from: dismantling, to: dismantled, by: [owner]}
+          - {from: configured, to: cancelled, by: [owner]}
+          - {from: offered, to: cancelled, by: [owner]}
+          - {from: ordered, to: cancelled, by: [owner]}
+  attribute_types:
+    - key: stockArticle
+      title: Artikel
+      value_type: text
+    - key: stockArticleVersion
+      title: Artikelversion
+      value_type: int
+    - key: stockKey
+      title: Positionskennung
+      value_type: text
+    - key: stockData
+      title: Angaben aus der Bestellung
+      value_type: text
+    - key: stockEmail
+      title: E-Mail des Ansprechpartners
+      value_type: text
+      personal: true
+    - key: stockRole
+      title: Rolle der Zuständigkeit
+      value_type: enum
+      values: [account_admin, responsible]
+  group_types:
+    - key: bestand.node
+      "on": StockNode
+      attributes: [stockArticle, stockArticleVersion, stockKey, stockData]
+      relations: [stockPartOf]
+      activities: []
+    - key: bestand.contact
+      "on": StockNode
+      attributes: [stockEmail]
+      relations: [stockResponsibleFor]
+      activities: []
+  relation_types:
+    - key: stockPartOf
+      title: "liegt in"
+      title_inverse: "enthält"
+      from: StockNode
+      to: StockNode
+    - key: stockResponsibleFor
+      title: "ist zuständig für"
+      title_inverse: "hat als Zuständige"
+      from: StockNode
+      to: StockNode
+      valid: true
+      annotations: [stockRole]
+
+contributes:
+  - type: StockNode
+    role: owner
+
+consumes:
+  - type: StockArticle
+    as: Artikel
+    fields: [reference, articleKey, articleVersion, articleState, articleSpec]
+
+# RFC-0126: Ansprechpartner werden über die Plattform eingeladen (Rolle partner,
+# Bestätigung per E-Mail). Der Schalter des Mandanten entscheidet.
+people:
+  invite: true
+
+docs:
+  - product: bestand
+    title: "Bestand"
+    path: docs/
+    entry: index.md
+    lang: de
+    audience: [user]
+    readers: [end-user]
+    kinds:
+      index.md: overview
+      bestellen.md: howto
+      konto-anlegen.md: howto
+
+health:
+  path: /healthz
+  startup_grace_seconds: 10

@@ -1,0 +1,83 @@
+oaap_manifest: "0.22"
+
+app:
+  id: sortiment
+  name: Sortiment
+  version: 0.1.0
+  type: native
+  class: frontend
+  description: "Artikel eines Dienstleisters pflegen -- Versionen, Formularfelder und unter welchem Knoten des Bestands sie bestellt werden dürfen (RFC-0123)"
+
+care:
+  # Nur Standardbibliothek, beim Bau wird nichts nachgeladen (RFC-0071 §15).
+  rebuild: self
+
+services:
+  web:
+    build: .
+    port: 8000
+
+routes:
+  # Das Sortiment pflegt der Dienstleister; Ansprechpartner der Kunden
+  # (Rolle partner) sehen es nur über die App bestand.
+  - path: /
+    roles: [admin, keyuser]
+
+mcp:
+  path: /mcp
+assistant_templates:
+  path: assistants/
+
+storage:
+  - name: data
+    mount: /data
+
+# RFC-0123 D3/D23: die Artikel liegen im eigenen Speicher; jede freigegebene
+# Version wird als StockArticle in den Zwilling gespiegelt, damit bestand sie
+# liest, ohne diese App zu kennen. Feste Typen im Manifest (D23).
+data_model:
+  object_types:
+    - key: StockArticle
+      title: Artikel
+      title_plural: Artikel
+      identifying: [articleKey]
+  attribute_types:
+    - key: articleKey
+      title: Artikelkennung
+      value_type: text
+    - key: articleVersion
+      title: Version
+      value_type: int
+    - key: articleState
+      title: Stand
+      value_type: enum
+      values: [released, withdrawn]
+    - key: articleSpec
+      title: Beschreibung für die Bestellung
+      value_type: text
+  group_types:
+    - key: sortiment.article
+      "on": StockArticle
+      attributes: [articleKey, articleVersion, articleState, articleSpec]
+      relations: []
+      activities: []
+
+contributes:
+  - type: StockArticle
+    role: owner
+
+docs:
+  - product: sortiment
+    title: "Sortiment"
+    path: docs/
+    entry: index.md
+    lang: de
+    audience: [admin]
+    readers: [admin]
+    kinds:
+      index.md: overview
+      artikel-pflegen.md: howto
+
+health:
+  path: /healthz
+  startup_grace_seconds: 10

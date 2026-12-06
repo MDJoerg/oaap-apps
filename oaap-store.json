@@ -1211,6 +1211,92 @@
       "summary": "Werkzeug des Betreibers für fremde Compose-Stacks — Portainer CE, nur für den server_admin, nur mit Profil stacks.",
       "description": "Portainer CE 2.45.4 als Paket (RFC-0122 §8): Sie pflegen fremde Compose-Stacks selbst, OAAP gibt ihnen Namen, Zertifikat und Anmeldung und liest, was Portainer weiß (Nummer, Git, Namen der Variablen -- nie Werte). Hält den Docker-Socket: Installation nur mit dem Profil stacks und --confirm-docker-socket an der Kommandozeile, die Tür nur für den server_admin. Der erste Admin wird ohne Einrichtungsfenster aus einem erzeugten Kennwort angelegt; oaap stacks portainer connect schaltet die Telemetrie aus. Plattform ab 0.1.442.",
       "app_class": "frontend"
+    },
+    {
+      "id": "sortiment",
+      "name": "Sortiment",
+      "type": "native",
+      "version": "0.1.0",
+      "released": "2026-12-06",
+      "package": {
+        "git": "https://github.com/MDJoerg/oaap-apps",
+        "path": "apps/sortiment"
+      },
+      "roles": [
+        "admin",
+        "keyuser"
+      ],
+      "categories": [
+        "business"
+      ],
+      "app_class": "frontend",
+      "audience": [
+        "developer"
+      ],
+      "maturity": "alpha",
+      "status": "active",
+      "tags": [
+        "zwilling",
+        "bestand",
+        "bestellung"
+      ],
+      "summary": "Artikel eines Dienstleisters mit Versionen und Bestellregeln.",
+      "description": "Der Dienstleister pflegt Artikel mit Versionen, Formularfeldern und der Regel, unter welchem Knoten des Bestands sie bestellt werden dürfen (RFC-0123 §3). Jede freigegebene Version wird in den digitalen Zwilling gespiegelt; die App Bestand liest sie dort. Stufe 1: Datenartikel (Standort, Gebäude, Etage, Raum, Arbeitsplatz, Ansprechpartner).",
+      "links": [
+        {
+          "rel": "source",
+          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/sortiment"
+        },
+        {
+          "rel": "docs",
+          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0123-stock-oriented-ordering.md",
+          "label": "RFC-0123 — Bestandsorientierte Bestellung"
+        }
+      ]
+    },
+    {
+      "id": "bestand",
+      "name": "Bestand",
+      "type": "native",
+      "version": "0.1.0",
+      "released": "2026-12-06",
+      "package": {
+        "git": "https://github.com/MDJoerg/oaap-apps",
+        "path": "apps/bestand"
+      },
+      "roles": [
+        "admin",
+        "keyuser",
+        "partner",
+        "user"
+      ],
+      "categories": [
+        "business"
+      ],
+      "app_class": "frontend",
+      "audience": [
+        "developer"
+      ],
+      "maturity": "alpha",
+      "status": "active",
+      "tags": [
+        "zwilling",
+        "bestand",
+        "bestellung"
+      ],
+      "summary": "Kunden bauen ihren Bestand, indem sie hineinbestellen.",
+      "description": "Drei Spalten (Bestand, Fokus, Artikel), ein privater Warenkorb je Person und Konto, Übernehmen in einem Sammelschreiben in den digitalen Zwilling (RFC-0123 Stufe 1). Ansprechpartner der Kunden werden über die Plattform eingeladen (Rolle partner, RFC-0126) und sehen nur, wofür sie zuständig sind; die Zuständigkeit ist eine Beziehung mit Rolle im Zwilling.",
+      "links": [
+        {
+          "rel": "source",
+          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/bestand"
+        },
+        {
+          "rel": "docs",
+          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0123-stock-oriented-ordering.md",
+          "label": "RFC-0123 — Bestandsorientierte Bestellung"
+        }
+      ]
     }
   ]
 }
