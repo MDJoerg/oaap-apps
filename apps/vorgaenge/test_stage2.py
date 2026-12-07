@@ -307,6 +307,21 @@ st, b, _ = call(URL_A, "POST", "/platform/cases/submit", APPKEY,
 sub2 = A.get(json.loads(b)["number"]) if st == 201 else {}
 ok("ohne on_behalf_of meldet die App selbst",
    st == 201 and sub2["reporter"] == "app:hbvp-portal-test" and "asserted" not in sub2["tech"], b)
+st, b, _ = call(URL_A, "GET", "/platform/cases/submit", APPKEY)
+ok("0.25.0: die App liest die Eingänge", st == 200 and json.loads(b)["default"] == "eingang"
+   and any(q["id"] == "eingang" for q in json.loads(b)["queues"]), (st, b))
+st, b, _ = call(URL_A, "GET", "/platform/cases/submit", {**SOURCE, **user(anna)})
+ok("0.25.0: eine Person liest die Eingänge nicht (403)", st == 403, st)
+st, b, _ = call(URL_A, "POST", "/platform/cases/submit", APPKEY,
+                {"title": "falscher Eingang", "queue": "gibtsnicht"}, "application/json")
+r = json.loads(b) if st == 201 else {}
+ok("0.25.0: unbekannter Eingang wird gemeldet, nicht still ersetzt",
+   st == 201 and r.get("queue") == "eingang" and r.get("queue_fallback") is True
+   and r.get("queue_asked") == "gibtsnicht", (st, b))
+st, b, _ = call(URL_A, "POST", "/platform/cases/submit", APPKEY,
+                {"title": "Standardeingang"}, "application/json")
+ok("0.25.0: ohne Eingang kein Rückfall-Hinweis",
+   st == 201 and "queue_fallback" not in json.loads(b), (st, b))
 app.SUBMISSIONS_PER_HOUR = 2
 st, b, _ = call(URL_A, "POST", "/platform/cases/submit", APPKEY, {"title": "zu viel"},
                 "application/json")

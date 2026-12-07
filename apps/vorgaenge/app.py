@@ -70,7 +70,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -737,6 +737,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.desk_get(p[len("/platform/cases/desk"):].strip("/"), parse_qs(u.query))
         if p == "/platform/cases/gate" or p.startswith("/platform/cases/gate/"):
             return self.gate_read(p[len("/platform/cases/gate"):].strip("/"), u.query)
+        if p == "/platform/cases/submit":
+            return self.backend_queues()
         if p == "/mcp":
             return self.send(405, "", "text/plain")
         if self.is_partner():
@@ -1140,6 +1142,26 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(201, {"ok": True, "number": made["number"], "id": made["id"]})
 
     # --- Vorgaenge aus dem Backend einer App (RFC-0061 §3.2)
+    def backend_app(self):
+        """Die beglaubigte Instanz, deren eigener Schlüssel an dieser Tür steht,
+        oder None."""
+        src = self.attested()
+        principal = self.headers.get("X-OAAP-User", "").strip()
+        if not src or principal != f"instance:{src['instance']}":
+            return None
+        return src
+
+    def backend_queues(self):
+        """0.25.0 (RFC-0123 §12.8, Befund): welche Eingänge es gibt -- damit eine
+        App, die Vorgänge in einen bestimmten Eingang schickt, merkt, wenn es ihn
+        nicht gibt. Nur Kennung und Titel, nichts über Vorgänge."""
+        if self.backend_app() is None:
+            return self.json(403, {"error": "Nur das Backend der App selbst, mit ihrem "
+                                            "Schlüssel (OAAP_CASES_KEY)."})
+        return self.json(200, {"default": DEFAULT_QUEUE,
+                               "queues": [{"id": q["id"], "title": q.get("title") or q["id"]}
+                                          for q in self.store.queues()]})
+
     def backend_submit(self):
         """Nur der Maschinenprinzipal DER Instanz, aus der das Gateway die
         Anfrage meldet. Das Gateway liess an dieser Tuer nur ihren Schluessel
@@ -1168,17 +1190,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise Refused("on_behalf_of.user_id ist keine Benutzer-ID (RFC-0040).")
             app_label = src.get("app") or src["instance"]
             name = (str(on.get("name") or "") or f"App {app_label}") if uid else f"App {app_label}"
+            # 0.25.0: einen unbekannten Eingang nicht still ersetzen, sondern sagen
+            asked = str(doc.get("queue") or DEFAULT_QUEUE)
+            used = asked if self.store.queue(asked) else DEFAULT_QUEUE
             made = self.store.create(
                 kind=doc.get("kind") or "internal", title=doc.get("title"),
                 body=doc.get("body") or "",
                 reporter=uid or f"app:{src['instance']}", reporter_name=name,
-                queue=str(doc.get("queue") or DEFAULT_QUEUE), obj=doc.get("object"),
+                queue=used, obj=doc.get("object"),
                 attested=dict(src, submitted_by=f"app:{src['instance']}"),
                 asserted={"on_behalf_of": uid, "name": on.get("name")} if uid else None)
         except (Refused, ValueError) as e:
             return self.json(400, {"error": str(e) if isinstance(e, Refused) else "Ungültiger Vorgang."})
         print(f"case {made['number']} from backend of {src['instance']}", flush=True)
-        return self.json(201, {"ok": True, "number": made["number"], "id": made["id"]})
+        out = {"ok": True, "number": made["number"], "id": made["id"], "queue": used}
+        if used != asked:
+            out["queue_fallback"] = True
+            out["queue_asked"] = asked
+        return self.json(201, out)
 
     # --- Vorgaenge vom Knoten selbst (RFC-0069 Stufe 2)
     def node_post(self):

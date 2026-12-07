@@ -3,7 +3,7 @@ oaap_manifest: "0.27"
 app:
   id: bestand
   name: Bestand
-  version: 0.3.0
+  version: 0.3.1
   type: native
   class: frontend
   description: "Kunden bauen ihren Bestand, indem sie hineinbestellen -- drei Spalten, Warenkorb, Übernehmen in einem Sammelschreiben, Ansprechpartner mit Einladung und Zuständigkeit (RFC-0123 Stufe 1); Angebot, Sperren, Storno und Leistungen als Bündel an einen Vorgang mit Rückmeldung (Stufe 2)"

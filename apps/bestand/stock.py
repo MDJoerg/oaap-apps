@@ -522,6 +522,8 @@ def case_event(doc, ev):
     to = str(data.get("to") or "")
     b["history"].append({"at": str(ev.get("time") or "")[:19], "case_status": to})
     changes = []
+    if to in CASE_DONE and b["state"] == "done":
+        return aid, [], f"Bündel {number}: schon erledigt (Vorgang {b['case']}, {to})."
     if to in CASE_DONE:
         b["state"] = "done"
         for oid in b["nodes"]:

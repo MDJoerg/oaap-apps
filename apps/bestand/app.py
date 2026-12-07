@@ -50,7 +50,7 @@ import twinv1 as tw
 
 APP_NAME = "Bestand"
 APP_ID = "bestand"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 PORT = 8000
 DATA_DIR = os.environ.get("BESTAND_DATA_DIR", "/data")
 STORE = os.path.join(DATA_DIR, "bestand.json")
@@ -227,6 +227,36 @@ def case_submit(body):
         raise PeopleError(str(e.reason)) from None
 
 
+_queues = {"at": 0, "ids": None}
+
+
+def case_queues():
+    """Die Eingänge von `vorgaenge` (vorgaenge 0.25.0: GET an der eigenen Tür),
+    5 Minuten zwischengespeichert; None, wenn sie nicht lesbar sind."""
+    if time.time() - _queues["at"] < 300:
+        return _queues["ids"]
+    ids = None
+    if CASES_URL and CASES_KEY:
+        req = urllib.request.Request(CASES_URL, headers={"Authorization": f"Bearer {CASES_KEY}"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                ids = {q["id"]: q.get("title") or q["id"] for q in json.loads(r.read()).get("queues") or []}
+        except (urllib.error.URLError, ValueError, OSError, KeyError, TypeError):
+            ids = None
+    _queues.update(at=time.time(), ids=ids)
+    return ids
+
+
+def queue_problems(sp):
+    """[(Artikel, Eingang)] der Leistungen, deren Eingang es in den Vorgängen
+    nicht gibt (RFC-0123 §12.8, Befund) -- leer, wenn nicht prüfbar."""
+    ids = case_queues()
+    if ids is None:
+        return []
+    return [(x.get("title") or k, x.get("queue") or "") for k, x in sorted(sp.items())
+            if x.get("route") == "service" and (x.get("queue") or "eingang") not in ids]
+
+
 def send_bundle(doc, aid, b, sp):
     """Eröffnet den Vorgang eines Bündels (§8.3 Satz 1, §8.4): Positionen mit
     Kennung, Artikel, Angaben, Kontextpfad und Termin; ein Verweis führt hierher."""
@@ -254,6 +284,11 @@ def send_bundle(doc, aid, b, sp):
         b["case"], b["state"] = res.get("number") or "", "sent"
         b.pop("error", None)
         st.log(doc, aid, "bestand", f"Bündel {b['number']} an Vorgang {b['case']}", b["number"])
+        if res.get("queue_fallback"):
+            b["warning"] = (f"Den Eingang „{res.get('queue_asked')}“ gibt es in den Vorgängen nicht; "
+                            f"der Vorgang liegt in „{res.get('queue')}“.")
+            st.log(doc, aid, "bestand", f"Bündel {b['number']}: {b['warning']}", b["number"])
+            return f"Bündel {b['number']} ist als Vorgang {b['case']} unterwegs. {b['warning']}"
         return f"Bündel {b['number']} ist als Vorgang {b['case']} unterwegs."
     except PeopleError as exc:
         b["state"], b["error"] = "unsent", str(exc)
@@ -455,7 +490,19 @@ def page_home(doc, who, notice=""):
             '<p class="oaap-muted">Der Ansprechpartner bekommt eine Einladung und die Rolle '
             'Kontoverwaltung für das ganze Konto.</p>'
             '<div><button type="submit" class="primary">Konto anlegen</button></div></form>')
-    return render("Konten", af.pagehead("Konten") + af.msg(notice) + af.card("", table)
+    try:
+        probs = queue_problems(specs())
+    except tw.TwinError:
+        probs = []
+    warn = ""
+    if probs:
+        have = ", ".join(sorted(case_queues() or {}))
+        warn = af.card("Eingang fehlt in den Vorgängen", "<ul>" + "".join(
+            f"<li>„{esc(t)}“ schickt seine Bündel an den Eingang „{esc(q or 'eingang')}“, den es in den "
+            "Vorgängen nicht gibt. Sie landen sonst in „eingang“.</li>" for t, q in probs)
+            + f"</ul><p class='oaap-muted'>Vorhanden: {esc(have)}. Legen Sie den Eingang in den Vorgängen an "
+            "oder ändern Sie ihn am Artikel im Sortiment.</p>", "oaap-warn")
+    return render("Konten", af.pagehead("Konten") + af.msg(notice) + warn + af.card("", table)
                   + af.card("Neues Konto", form))
 
 
@@ -681,7 +728,8 @@ def bundles_card(doc, who, aid):
                     f"<td>{esc(b.get('case') or '–')}</td>"
                     f"<td>{esc(st.BUNDLE_TEXT.get(b.get('state'), b.get('state')))}"
                     f"{' (' + esc(last) + ')' if last else ''}"
-                    f"{'<br><span class=oaap-minor>' + esc(b['error']) + '</span>' if b.get('error') else ''}</td>"
+                    f"{'<br><span class=oaap-minor>' + esc(b['error']) + '</span>' if b.get('error') else ''}"
+                    f"{'<br>' + af.badge(b['warning'], 'warn') if b.get('warning') and who.provider else ''}</td>"
                     f"<td>{len(b['nodes'])}</td><td>{act}</td></tr>")
     if not rows:
         return ""

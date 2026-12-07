@@ -27,7 +27,7 @@ import twinv1 as tw
 
 APP_NAME = "Sortiment"
 APP_ID = "sortiment"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 PORT = 8000
 DATA_DIR = os.environ.get("SORTIMENT_DATA_DIR", "/data")
 STORE = os.path.join(DATA_DIR, "sortiment.json")
@@ -217,7 +217,8 @@ def version_form(action, key, v, arts, notice="", new_article=False):
                       for k, t in (("None", "wie die Klasse (Leistung ja, Datenobjekt nein)"),
                                    ("True", "immer erst ein Angebot"), ("False", "ohne Angebot")))
             + '</select></label>'
-            f'<label>Eingang des Teams (nur Leistungen; Eingang in den Vorgängen)'
+            f'<label>Eingang des Teams (nur Leistungen; Kennung eines Eingangs in den Vorgängen -- '
+            f'fehlt er dort, zeigt Bestand es dem Dienstleister)'
             f'<input type="text" name="queue" pattern="[a-z0-9][a-z0-9_-]{{0,39}}" '
             f'value="{esc(v.get("queue") or "")}"></label>'
             '<div><button type="submit" class="primary">Als Entwurf speichern</button></div></form>')
