@@ -1,0 +1,99 @@
+oaap_manifest: "0.23"
+
+app:
+  id: node-red
+  name: Node-RED (Flows)
+  version: 0.1.0
+  type: wrapped
+  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufe 1): verbinden, umrechnen, Dashboards in Echtzeit. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus."
+
+care:
+  # RFC-0071 §15: Node-RED und die Zusatzknoten auf exakte Versionen
+  # festgenagelt -- ein Neubau holt nur dieselben Stände neu.
+  rebuild: self
+
+# Ein Dienst: Node-RED mit der Einstellungsdatei des Pakets (nr/settings.js)
+# und der Einrichtungstür als Plugin (nr/oaap-setup/).
+services:
+  nr:
+    build: nr
+    port: 1880
+
+storage:
+  # Flows, Projekte (Git), verschlüsselter Zugangsspeicher, was die
+  # Einrichtungstür anlegte (/data/oaap). F7: kein `service:` bei einem Dienst.
+  - name: data
+    mount: /data
+
+# F2: der Editor liegt unter /editor, weil /auth/ der Plattform gehört.
+# Hinter der Route entscheidet die Bearbeiter-Gruppe der Instanz (D2), wer
+# ändert; alle anderen dort lesen nur.
+routes:
+  - path: /editor
+    roles: [admin, keyuser]
+    service: nr
+  # D7: Dashboard 2.0. Eine öffentliche Seite je Instanz folgt mit Stufe 4.
+  - path: /dashboard
+    roles: [admin, keyuser, user]
+    service: nr
+  # HTTP-Eingänge der Flows. Die Einrichtungstür /oaap/setup liegt darunter;
+  # sie öffnet nur mit OAAP_SETUP_KEY, den allein die Plattform kennt.
+  - path: /
+    roles: [admin, keyuser, user]
+    service: nr
+
+# RFC-0091 Stufe 3: Node-RED meldet selbst über den Realm an, sobald der
+# Betreiber einen Client gibt (`oaap idp app <connector> --instance <name>`).
+# Ohne Client meldet sich niemand im Editor an.
+identity:
+  oidc_client:
+    redirect_paths: [/editor/auth/strategy/callback]
+    groups_claim: true
+
+# RFC-0104: weitere Bearbeiter-Gruppen aus einem Aufbau des Mandanten.
+setup:
+  path: /oaap/setup
+
+config:
+  - key: OAAP_NR_EDIT_GROUP
+    label: "Realm-Gruppe, deren Mitglieder Flows bearbeiten, voller Pfad (z. B. /oaap-verwalter; leer = nur Gruppen der Einrichtungstür)"
+    default: "/oaap-verwalter"
+  - key: OAAP_NR_CREDENTIAL_SECRET
+    label: "Schlüssel des Zugangsspeichers der Flows (wird erzeugt; nie ändern, sonst sind gespeicherte Zugangsdaten nicht mehr lesbar)"
+    secret: true
+    generate: token
+  # D3: off = nichts installierbar (Vorgabe); allowlist = nur die Module aus
+  # OAAP_NR_PALETTE_ALLOW; open = alles aus der Registry, nur für Test- und
+  # Demo-Systeme. Wirkt nach einem Neustart der Instanz.
+  - key: OAAP_NR_PALETTE
+    label: "Palette-Manager: off, allowlist oder open (open nur für Test und Demo)"
+    default: "off"
+  - key: OAAP_NR_PALETTE_ALLOW
+    label: "Erlaubte Module bei allowlist, durch Komma getrennt (z. B. node-red-contrib-modbus)"
+    default: ""
+  - key: OAAP_NR_LOGIN_LABEL
+    label: "Name des Anmeldeknopfs im Editor"
+    default: "Anmeldedienst"
+  - key: TZ
+    label: "Zeitzone"
+    default: "Europe/Berlin"
+
+health:
+  # F5: die eigene Prüfung des Abbilds ist ersetzt; die Anmeldeseite des
+  # Editors antwortet ohne Anmeldung.
+  path: /editor/auth/login
+  startup_grace_seconds: 120
+
+# RFC-0118 §9
+docs:
+  - product: node-red
+    title: "Node-RED (Flows)"
+    path: docs/
+    entry: index.md
+    lang: de
+    audience: [admin, keyuser, user]
+    readers: [end-user, admin, operator]
+    kinds:
+      index.md: overview
+      anmelden-und-rollen.md: concept
+      einrichten.md: admin-guide

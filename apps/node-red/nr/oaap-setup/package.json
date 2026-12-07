@@ -1,0 +1,17 @@
+{
+  "name": "@oaap/node-red-setup",
+  "version": "0.1.0",
+  "description": "OAAP setup door (RFC-0104) for Node-RED (RFC-0146)",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "index.js",
+  "node-red": {
+    "version": ">=5.0.0",
+    "plugins": {
+      "oaap-setup": "index.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

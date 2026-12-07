@@ -1178,6 +1178,52 @@
       ]
     },
     {
+      "id": "node-red",
+      "name": "Node-RED (Flows)",
+      "type": "wrapped",
+      "version": "0.1.0",
+      "released": "2026-12-07",
+      "package": {
+        "git": "https://github.com/MDJoerg/oaap-apps",
+        "path": "apps/node-red"
+      },
+      "roles": [
+        "admin",
+        "keyuser",
+        "user"
+      ],
+      "categories": [
+        "integration"
+      ],
+      "audience": [
+        "admin"
+      ],
+      "maturity": "alpha",
+      "status": "active",
+      "tags": [
+        "node-red",
+        "flows",
+        "integration",
+        "mqtt",
+        "dashboard",
+        "oidc",
+        "sso"
+      ],
+      "summary": "Flows für den Mandanten — verbinden, umrechnen, Dashboards in Echtzeit; Anmeldung über den Realm, eine Gruppe je Instanz bearbeitet.",
+      "description": "Node-RED 5.0.10 mit Dashboard 2.0 (1.39.0) als OAAP-App (RFC-0146 Stufe 1), beides Apache-2.0. Ein Container; der Editor liegt unter /editor, das Dashboard unter /dashboard, HTTP-Eingänge der Flows unter /. Node-RED meldet selbst über den Realm des Mandanten an (identity.oidc_client, oaap idp app); bearbeiten darf, wer in OAAP_NR_EDIT_GROUP (Vorgabe /oaap-verwalter) oder einer über die Einrichtungstür (RFC-0104, Art editors) hinzugefügten Gruppe ist, alle anderen lesen. Exec ist entfernt, Function ohne fremde Module, der Palette-Manager ist aus und je Instanz auf eine Positivliste oder — nur für Test und Demo — offen schaltbar. Der Zugangsspeicher der Flows ist mit einem je Instanz erzeugten Schlüssel verschlüsselt. Gemessen am 07.12.2026 auf oaap-test.",
+      "links": [
+        {
+          "rel": "source",
+          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/node-red"
+        },
+        {
+          "rel": "docs",
+          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0146-node-red-as-a-core-component.md",
+          "label": "RFC-0146 — Node-RED als Kernkomponente"
+        }
+      ]
+    },
+    {
       "id": "portainer",
       "name": "Portainer (Gast-Stacks)",
       "type": "wrapped",
