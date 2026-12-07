@@ -256,6 +256,11 @@ r = st.case_event(doc, done)
 ok("geschlossen: Leistung übergeben, Bündel erledigt", r and ("ein", "handed_over") in r[1]
    and b["state"] == "done")
 
+n_log = len(doc["log"]["A"])
+r = st.case_event(doc, dict(done, id="e5", data=dict(done["data"], to="answered")))
+ok("schon erledigt: keine Änderung, kein zweiter Protokolleintrag",
+   r is not None and r[1] == [] and len(doc["log"]["A"]) == n_log)
+
 print("\n=== Stufe 2: Sperren und Storno (§5.4) ===")
 st.set_lock(doc, resp, "A", "s1", True, "x")
 ok("gesperrter Standort: darunter wird nichts bestellt",
