@@ -3,7 +3,7 @@ oaap_manifest: "0.22"
 app:
   id: sortiment
   name: Sortiment
-  version: 0.1.0
+  version: 0.2.0
   type: native
   class: frontend
   description: "Artikel eines Dienstleisters pflegen -- Versionen, Formularfelder und unter welchem Knoten des Bestands sie bestellt werden dürfen (RFC-0123)"

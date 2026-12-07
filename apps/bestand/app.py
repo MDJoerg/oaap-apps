@@ -1,5 +1,5 @@
 """Bestand -- Kunden bauen ihren Bestand, indem sie hineinbestellen (RFC-0123 §4-§9,
-Stufe 1).
+Stufen 1 und 2).
 
 Drei Spalten: links der Bestand des Kontos, so weit die Person zuständig ist;
 in der Mitte der gewählte Knoten mit seinen Kindern und den neuen Positionen
@@ -19,7 +19,17 @@ Die Artikel liest bestand aus dem Zwilling (StockArticle der App sortiment).
 Der eigene Speicher (/data/bestand.json) hält Konten, Warenkörbe, Aufträge
 und je erzeugtem Knoten Artikel, Eltern und Status -- bestand ist in Stufe 1
 der einzige, der diese Knoten schreibt.
+
+Stufe 2: Positionen, die ein Angebot brauchen, bleiben „konfiguriert“, bis der
+Dienstleister es abgibt und der Kunde es als Ganzes annimmt (§6, D19).
+Sperren und Storno (§5.4). Eine Leistung geht als Bündel an einen Vorgang
+(`/platform/cases/submit`, §8.4); dessen Status kommt als adressiertes Ereignis
+an `/oaap/events` zurück (D15, RFC-0127), signiert mit OAAP_EVENTS_SECRET, und
+wird über den Feed nachgelesen, falls ein Push fehlte.
 """
+import datetime
+import hashlib
+import hmac
 import html
 import json
 import os
@@ -40,12 +50,18 @@ import twinv1 as tw
 
 APP_NAME = "Bestand"
 APP_ID = "bestand"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PORT = 8000
 DATA_DIR = os.environ.get("BESTAND_DATA_DIR", "/data")
 STORE = os.path.join(DATA_DIR, "bestand.json")
 PEOPLE_URL = os.environ.get("OAAP_PEOPLE_URL", "").rstrip("/")
 PEOPLE_KEY = os.environ.get("OAAP_PEOPLE_KEY", "")
+CASES_URL = os.environ.get("OAAP_CASES_URL", "")
+CASES_KEY = os.environ.get("OAAP_CASES_KEY", "")
+EVENTS_URL = os.environ.get("OAAP_EVENTS_URL", "").rstrip("/")
+EVENTS_KEY = os.environ.get("OAAP_EVENTS_KEY", "")
+EVENTS_SECRET = os.environ.get("OAAP_EVENTS_SECRET", "")
+FEED_EVERY = 120
 ARTICLE_TYPE = "StockArticle"
 
 esc = html.escape
@@ -89,7 +105,7 @@ def specs(fresh=False):
             sp = json.loads(a.get("articleSpec") or "{}")
         except ValueError:
             continue
-        if sp.get("key") and sp.get("class") == "C":
+        if sp.get("key") and sp.get("class") in ("B", "C"):
             out[sp["key"]] = sp
     _specs.update(at=time.time(), specs=out)
     return out
@@ -154,6 +170,184 @@ def refresh_contacts(doc, aid):
     return changed
 
 
+# ------------------------------------------------------------------ Status schreiben
+def node_key(aid, n):
+    return f"{aid}/{n['pos']}" if n.get("pos") else f"{aid}/root"
+
+
+def today():
+    return datetime.date.today()
+
+
+def write_changes(doc, aid, changes, purpose):
+    """Schreibt [(Knoten, neuer Status)] in EINEM Sammelschreiben in den Zwilling,
+    dazu die Termine der Gruppe bestand.lifecycle (§5.1). Der eigene Speicher
+    ist schon geändert; gespeichert wird erst nach Erfolg (wirft TwinError)."""
+    if not changes:
+        return
+    ops, dates = [], []
+    for oid, to in changes:
+        n = doc["nodes"][oid]
+        reason = purpose
+        ops.append({"op": "status", "key": node_key(aid, n), "to": to, "reason": reason[:200]})
+        life = {}
+        if to == "offered" and n.get("planned_for"):
+            life["stockPlannedFor"] = n["planned_for"]
+        if to == "handed_over":
+            n["handed_over_at"] = today().isoformat()
+            life["stockHandedOverAt"] = n["handed_over_at"]
+        if life:
+            dates.append({"op": "upsert", "key": node_key(aid, n), "type": "StockNode",
+                          "title": n.get("title") or "", "groups": {"bestand.lifecycle": {"attributes": life}}})
+    stamp = time.strftime("%Y%m%dT%H%M%S") + f"-{secrets.token_hex(2)}"
+    slug = "".join(c if c.isascii() and (c.isalnum() or c in ".:-") else "-" for c in purpose[:24])
+    tw.batch(f"{aid}-{slug}-{stamp}", dates + ops)
+
+
+def path_titles(doc, oid):
+    return " / ".join(doc["nodes"][k].get("title") or "" for k in reversed(st.path_up(doc, oid)))
+
+
+def case_submit(body):
+    if not (CASES_URL and CASES_KEY):
+        raise PeopleError("Diese Instanz darf keine Vorgänge eröffnen (Manifest cases.submit).")
+    req = urllib.request.Request(CASES_URL, method="POST", data=json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {CASES_KEY}",
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read()).get("error") or e.reason
+        except ValueError:
+            why = e.reason
+        raise PeopleError(f"{e.code}: {why}") from None
+    except urllib.error.URLError as e:
+        raise PeopleError(str(e.reason)) from None
+
+
+def send_bundle(doc, aid, b, sp):
+    """Eröffnet den Vorgang eines Bündels (§8.3 Satz 1, §8.4): Positionen mit
+    Kennung, Artikel, Angaben, Kontextpfad und Termin; ein Verweis führt hierher."""
+    acc = doc["accounts"][aid]
+    site = doc.get("site") or ""
+    lines = [f"Bündel {b['number']} aus Auftrag {b['order']} für {acc['title']}.", ""]
+    for oid in b["nodes"]:
+        n = doc["nodes"][oid]
+        art = (sp.get(n.get("article")) or {}).get("title") or n.get("article")
+        lines.append(f"- {n.get('pos')}: {art} -- {n.get('title')}")
+        lines.append(f"  unter: {path_titles(doc, n.get('parent'))}")
+        for k, v in (n.get("data") or {}).items():
+            lines.append(f"  {k}: {v}")
+        if n.get("planned_for"):
+            lines.append(f"  geplant: {n['planned_for']}")
+        if site:
+            lines.append(f"  {site}/konto?id={aid}&focus={oid}")
+    lines += ["", "Status dieses Vorgangs meldet sich in Bestand zurück: in Arbeit, "
+              "beantwortet/geschlossen = erledigt, abgelehnt = nicht erledigt."]
+    try:
+        res = case_submit({"kind": "internal", "queue": b["queue"] or "eingang",
+                           "title": f"{acc['title']}: {b['number']} ({len(b['nodes'])} Position(en))",
+                           "body": "\n".join(lines),
+                           "object": {"kind": "bundle", "id": f"{aid}/{b['number']}"}})
+        b["case"], b["state"] = res.get("number") or "", "sent"
+        b.pop("error", None)
+        st.log(doc, aid, "bestand", f"Bündel {b['number']} an Vorgang {b['case']}", b["number"])
+        return f"Bündel {b['number']} ist als Vorgang {b['case']} unterwegs."
+    except PeopleError as exc:
+        b["state"], b["error"] = "unsent", str(exc)
+        return f"Bündel {b['number']} ging nicht hinaus: {exc}"
+
+
+def send_due(doc, aid):
+    """Bildet die fälligen Bündel und schickt sie; gibt die Sätze zurück."""
+    notes = []
+    due = st.due_bundles(doc, aid)
+    if not due:
+        return notes
+    try:
+        sp = specs()
+    except tw.TwinError:
+        sp = {}
+    for (order_no, queue), oids in due.items():
+        b = st.make_bundle(doc, aid, order_no, queue, oids, now())
+        notes.append(send_bundle(doc, aid, b, sp))
+    return notes
+
+
+def take_event(ev):
+    """Ein Ereignis aus Push oder Feed; True, wenn es verarbeitet ist (auch
+    wenn es nichts zu tun gab), False, wenn der Zwilling nicht schrieb."""
+    with LOCK:
+        doc = load()
+        res = st.case_event(doc, ev)
+        if res is None:
+            save(doc)                  # gesehen ist gesehen
+            return True
+        aid, changes, note = res
+        try:
+            write_changes(doc, aid, changes, f"Vorgang {(ev.get('data') or {}).get('case')}")
+        except tw.TwinError as exc:
+            sys.stdout.write(f"event {ev.get('id')}: twin refused: {exc.sentence()}\n")
+            return False
+        send_due(doc, aid)
+        save(doc)
+        sys.stdout.write(f"event {ev.get('id')}: {note}\n")
+        return True
+
+
+def events_feed_once():
+    """Liest die adressierten Ereignisse nach, die ein Push nicht brachte
+    (RFC-0127 §7: der Feed hinter dem Push)."""
+    if not (EVENTS_URL and EVENTS_KEY):
+        return
+    with LOCK:
+        since = load().get("events_cursor") or ""
+    url = EVENTS_URL + "/feed" + (f"?since={urllib.parse.quote(since)}" if since else "")
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {EVENTS_KEY}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            page = json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        if e.code == 400 and since:
+            with LOCK:
+                doc = load()
+                doc["events_cursor"] = ""
+                save(doc)
+        return
+    except (urllib.error.URLError, ValueError, OSError):
+        return
+    for ev in page.get("events") or []:
+        if not take_event(ev):
+            return                     # später noch einmal ab hier
+        with LOCK:
+            doc = load()
+            doc["events_cursor"] = ev.get("id") or since
+            save(doc)
+
+
+def feed_loop():
+    while True:
+        try:
+            events_feed_once()
+        except Exception as exc:      # noqa: BLE001 -- der Faden soll weiterlaufen
+            sys.stdout.write(f"feed: {exc}\n")
+        time.sleep(FEED_EVERY)
+
+
+def verify_push(header, body):
+    try:
+        parts = dict(x.split("=", 1) for x in (header or "").split(","))
+        ts = int(parts["t"])
+    except (ValueError, KeyError):
+        return False
+    if abs(time.time() - ts) > 300 or not EVENTS_SECRET:
+        return False
+    mac = hmac.new(EVENTS_SECRET.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(mac, parts.get("v1", ""))
+
+
 # ------------------------------------------------------------------ wer fragt
 def duties_of(node_oid):
     """[(Knoten, Rolle)] des Ansprechpartners -- die Wahrheit liegt im Zwilling (D13)."""
@@ -207,13 +401,16 @@ def status_badge(s):
 
 
 def node_mark(n):
-    """Die vier Arten im linken Baum (§5.3) -- Zeichen und Text, nie nur Farbe."""
+    """Die Arten im linken Baum (§5.3) -- Zeichen und Text, nie nur Farbe."""
     s = n.get("status")
-    if s == "handed_over":
-        return status_badge(s)
-    if s in st.NOT_YET:
-        return status_badge(s) + " <span class='oaap-minor'>(noch kein Kontext)</span>"
-    return status_badge(s)
+    out = status_badge(s)
+    if s in st.NOT_YET and not st.reached(s, n.get("context_from")):
+        out += " <span class='oaap-minor'>(noch kein Kontext)</span>"
+    if n.get("locked"):
+        out += " " + af.badge("🔒 gesperrt", "warn")
+    if n.get("cancel_request"):
+        out += " " + af.badge("Storno erbeten", "warn")
+    return out
 
 
 def tree_html(doc, who, aid, roots, focus, depth=0):
@@ -236,12 +433,20 @@ def page_home(doc, who, notice=""):
     accs = doc.get("accounts", {})
     if not who.provider:
         return None
+    def todo(a):
+        quotes = sum(1 for o in doc.get("orders", {}).get(a) or []
+                     if (o.get("quote") or {}).get("state") == "open")
+        asks = sum(1 for n in doc["nodes"].values() if n.get("account") == a and n.get("cancel_request"))
+        unsent = sum(1 for b in doc.get("bundles", {}).get(a) or [] if b.get("state") in ("unsent", "failed"))
+        parts = ([f"{quotes} Angebot(e)"] if quotes else []) + ([f"{asks} Storno-Bitte(n)"] if asks else []) \
+            + ([f"{unsent} Bündel klemmt"] if unsent else [])
+        return af.badge(", ".join(parts), "warn") if parts else "–"
     rows = "".join(
         f'<tr><td><a href="konto?id={esc(a)}">{esc(v["title"])}</a></td>'
         f'<td class="oaap-minor">{sum(1 for n in doc["nodes"].values() if n.get("account") == a)}</td>'
-        f'<td class="oaap-minor">{len(doc.get("orders", {}).get(a) or [])}</td></tr>'
+        f'<td class="oaap-minor">{len(doc.get("orders", {}).get(a) or [])}</td><td>{todo(a)}</td></tr>'
         for a, v in sorted(accs.items(), key=lambda x: x[1]["title"].lower()))
-    table = af.table("<tr><th>Konto</th><th>Knoten</th><th>Aufträge</th></tr>", rows,
+    table = af.table("<tr><th>Konto</th><th>Knoten</th><th>Aufträge</th><th>Zu tun</th></tr>", rows,
                      "Noch keine Konten. Unten legen Sie das erste an.")
     form = ('<form class="oaap-form" method="post" action="konto-neu">'
             '<label>Name des Kunden<input type="text" name="title" required></label>'
@@ -300,6 +505,23 @@ def page_account(doc, who, aid, focus, ctx, notice="", error="", problems=()):
     pairs = [("Art", esc(art.get("title") or ("Konto" if n.get("article") == st.ACCOUNT else n.get("article") or ""))),
              ("Stand", node_mark(n)), ("Position", esc(n.get("pos") or "–"))]
     pairs += [(labels.get(k, k), esc(str(v))) for k, v in data.items() if k != "rolle"]
+    if n.get("planned_for"):
+        pairs.append(("Geplant", esc(n["planned_for"])))
+    if n.get("handed_over_at"):
+        pairs.append(("Übergeben am", esc(n["handed_over_at"])))
+    if n.get("bundle"):
+        b = st.bundle(doc, aid, n["bundle"]) or {}
+        pairs.append(("Bündel", esc(f"{n['bundle']} · {st.BUNDLE_TEXT.get(b.get('state'), b.get('state'))}"
+                                    + (f" · Vorgang {b['case']}" if b.get("case") else ""))))
+    if n.get("locked"):
+        pairs.append(("Gesperrt", esc(f"von {n['locked']['by']}, {n['locked']['at']}")))
+    if n.get("cancel_request"):
+        cr = n["cancel_request"]
+        pairs.append(("Storno erbeten", esc(f"von {cr['by']}, {cr['at']}" + (f": {cr['reason']}" if cr.get("reason") else ""))))
+    if n.get("cancel_refused"):
+        cr = n["cancel_refused"]
+        pairs.append(("Storno abgelehnt", esc(f"von {cr['decided_by']}, {cr['decided_at']}")))
+    acts = node_actions(doc, who, aid, focus, n)
     kids = st.children(doc, focus)
     kid_rows = "".join(
         f'<li><a href="?id={esc(aid)}&amp;focus={esc(k)}">{esc(doc["nodes"][k]["title"])}</a> '
@@ -324,7 +546,7 @@ def page_account(doc, who, aid, focus, ctx, notice="", error="", problems=()):
         return "<ul>" + "".join(rows) + "</ul>" if rows else ""
     in_cart = cart_tree(focus)
     cart_all = cart["positions"]
-    middle_inner = (f'<h3>{esc(n.get("title") or "")}</h3>{af.facts(pairs)}'
+    middle_inner = (f'<h3>{esc(n.get("title") or "")}</h3>{af.facts(pairs)}{acts}'
                     + (f"<h4>Darunter</h4><ul>{kid_rows}</ul>" if kid_rows else "")
                     + (f"<h4>Neu im Warenkorb</h4>{in_cart}" if in_cart else ""))
     if cart_all:
@@ -356,8 +578,126 @@ def page_account(doc, who, aid, focus, ctx, notice="", error="", problems=()):
     head = af.pagehead(acc["title"], '<a class="oaap-btn" href="./">Alle Konten</a>' if who.provider else "")
     body = (head + af.msg(notice) + af.msg(error, error=True)
             + f'<div class="be-cols">{left}{middle}{right}</div>'
-            + orders_card(doc, who, aid) + shares_card(doc, who, aid))
+            + orders_card(doc, who, aid) + bundles_card(doc, who, aid)
+            + shares_card(doc, who, aid) + log_card(doc, who, aid))
     return render(acc["title"], body, obj=f"Konto:{aid}")
+
+
+def hidden(**kw):
+    return "".join(f'<input type="hidden" name="{k}" value="{esc(str(v))}">' for k, v in kw.items())
+
+
+def node_actions(doc, who, aid, oid, n):
+    """Direkte Handlungen am Knoten (§5.4): sperren/entsperren, stornieren oder
+    um Storno bitten; der Dienstleister entscheidet eine Bitte."""
+    rights = st.rights_at(doc, who, oid)
+    out = []
+    h = hidden(id=aid, focus=oid, node=oid)
+    if "lock" in rights and n.get("status") not in st.GONE:
+        if n.get("locked"):
+            out.append(f'<form method="post" action="entsperren" style="display:inline">{h}'
+                       '<button type="submit">Entsperren</button></form>')
+        elif n.get("article") != st.ACCOUNT or who.provider or st.is_account_admin(doc, who, aid):
+            out.append(f'<form method="post" action="sperren" style="display:inline">{h}'
+                       '<button type="submit">Sperren</button></form>')
+    if "order" in rights and n.get("article") != st.ACCOUNT:
+        if n.get("status") in st.FREE_CANCEL:
+            out.append(f'<form method="post" action="storno" style="display:inline">{h}'
+                       '<button type="submit">Stornieren</button></form>')
+        elif n.get("status") in st.ASK_CANCEL and not n.get("cancel_request") and not who.provider:
+            out.append(f'<form method="post" action="storno" style="display:inline">{h}'
+                       '<input type="text" name="reason" placeholder="Grund (optional)" maxlength="300"> '
+                       '<button type="submit">Um Storno bitten</button></form>')
+    if who.provider and n.get("cancel_request"):
+        out.append(f'<form method="post" action="storno-entscheiden" style="display:inline">{h}'
+                   '<button type="submit" name="yes" value="1">Storno annehmen</button> '
+                   '<button type="submit" name="yes" value="0">Storno ablehnen</button></form>')
+    if n.get("locked") or "lock" in rights:
+        out.append('<p class="oaap-minor">Eine Sperre hält neue Bestellungen unter diesem Knoten '
+                   'auf; was läuft, läuft weiter.</p>')
+    return '<div class="be-acts">' + " ".join(out) + "</div>" if out else ""
+
+
+def quote_html(doc, who, aid, o):
+    """Das Angebot eines Auftrags: für den Dienstleister das Formular, solange
+    es offen ist; für den Kunden die Zeilen und Annehmen/Ablehnen (D19)."""
+    q = o.get("quote")
+    if not q:
+        return ""
+    state = q.get("state")
+    nodes = st.quote_nodes(doc, o)
+    titles = {p["pos"]: p["title"] for p in o["positions"]}
+    head = f'<p><strong>Angebot:</strong> {esc(st.QUOTE_TEXT.get(state, state))}'
+    if q.get("valid_until") and state == "offered":
+        head += f" · gültig bis {esc(q['valid_until'])}"
+    if q.get("total") and state in ("offered", "accepted", "declined", "expired"):
+        head += f" · Summe {esc(q['total'].replace('.', ','))} EUR"
+    head += "</p>"
+    if state == "open" and who.provider:
+        rows = []
+        for pos, oid in nodes.items():
+            nd = doc["nodes"].get(oid) or {}
+            if nd.get("status") != "configured":
+                continue
+            rows.append(f"<tr><td>{esc(pos)}</td><td>{esc(titles.get(pos, ''))}</td>"
+                        f'<td><input type="text" name="price_{esc(pos)}" inputmode="decimal" size="8" placeholder="EUR"></td>'
+                        f'<td><input type="date" name="date_{esc(pos)}"></td>'
+                        f'<td><input type="text" name="reject_{esc(pos)}" placeholder="Grund, wenn abgelehnt" maxlength="300"></td></tr>')
+        return head + (f'<form method="post" action="angebot">{hidden(id=aid, order=o["number"])}'
+                       + af.table("<tr><th>Pos.</th><th>Position</th><th>Preis</th><th>geplant</th>"
+                                  "<th>abgelehnt</th></tr>", "".join(rows))
+                       + f'<label>Gültig (Tage)<input type="number" name="days" min="1" max="90" value="{st.QUOTE_DAYS}"></label>'
+                       '<div><button type="submit" class="primary">Angebot abgeben</button></div></form>')
+    if state in ("offered", "accepted", "declined", "expired", "rejected"):
+        rows = []
+        for pos, ln in (q.get("lines") or {}).items():
+            if "reject" in ln:
+                cell = f"abgelehnt: {esc(ln['reject'])}"
+            else:
+                cell = f"{esc(ln['price'].replace('.', ','))} EUR" + (f" · geplant {esc(ln['date'])}" if ln.get("date") else "")
+            nd = doc["nodes"].get(nodes.get(pos)) or {}
+            rows.append(f"<tr><td>{esc(pos)}</td><td>{esc(titles.get(pos, ''))}</td><td>{cell}</td>"
+                        f"<td>{status_badge(nd.get('status'))}</td></tr>")
+        out = head + af.table("<tr><th>Pos.</th><th>Position</th><th>Angebot</th><th>Stand</th></tr>", "".join(rows))
+        if state == "offered" and st.can_decide(doc, who, aid, o):
+            out += (f'<form method="post" action="angebot-entscheiden">{hidden(id=aid, order=o["number"])}'
+                    '<button type="submit" name="accept" value="1" class="primary">Angebot annehmen</button> '
+                    '<button type="submit" name="accept" value="0">Ablehnen</button></form>')
+        return out
+    return head
+
+
+def bundles_card(doc, who, aid):
+    if not (who.provider or st.is_account_admin(doc, who, aid)):
+        return ""
+    rows = []
+    for b in reversed(doc.get("bundles", {}).get(aid) or []):
+        act = ""
+        if who.provider and b.get("state") == "unsent":
+            act = (f'<form method="post" action="buendel-senden" style="display:inline">'
+                   f'{hidden(id=aid, bundle=b["number"])}<button type="submit">erneut senden</button></form>')
+        last = (b.get("history") or [{}])[-1].get("case_status", "")
+        rows.append(f"<tr><td>{esc(b['number'])}</td><td>{esc(b['order'])}</td><td>{esc(b.get('queue') or '')}</td>"
+                    f"<td>{esc(b.get('case') or '–')}</td>"
+                    f"<td>{esc(st.BUNDLE_TEXT.get(b.get('state'), b.get('state')))}"
+                    f"{' (' + esc(last) + ')' if last else ''}"
+                    f"{'<br><span class=oaap-minor>' + esc(b['error']) + '</span>' if b.get('error') else ''}</td>"
+                    f"<td>{len(b['nodes'])}</td><td>{act}</td></tr>")
+    if not rows:
+        return ""
+    return af.card("Bündel (Erfüllung)", af.table(
+        "<tr><th>Bündel</th><th>Auftrag</th><th>Team</th><th>Vorgang</th><th>Stand</th><th>Pos.</th><th></th></tr>",
+        "".join(rows[:30])))
+
+
+def log_card(doc, who, aid):
+    if not who.provider:
+        return ""
+    rows = "".join(f"<tr><td class='oaap-minor'>{esc(x['at'])}</td><td>{esc(x['by'])}</td><td>{esc(x['what'])}</td></tr>"
+                   for x in reversed((doc.get("log") or {}).get(aid, [])[-15:]))
+    if not rows:
+        return ""
+    return af.card("Protokoll (die letzten 15)", af.table("<tr><th>Wann</th><th>Wer</th><th>Was</th></tr>", rows))
 
 
 def shares_card(doc, who, aid):
@@ -419,12 +759,15 @@ def page_ticket(aid, title, ticket, until):
 
 
 def orders_card(doc, who, aid):
+    """Aufträge: der Dienstleister und die Kontoverwaltung sehen alle, andere
+    ihre eigenen (§9.2). Ein Angebot steht unter seinem Auftrag."""
     rows = []
+    admin = st.is_account_admin(doc, who, aid)
     for o in reversed(doc.get("orders", {}).get(aid) or []):
-        if not who.provider and o.get("by") != who.user:
+        if not (who.provider or admin) and o.get("by") != who.user:
             continue
-        rows.append(f'<tr><td>{esc(o["number"])}</td><td class="oaap-minor">{esc(o["at"])}</td>'
-                    f'<td>{esc(", ".join(p["title"] for p in o["positions"]))}</td></tr>')
+        rows.append(f'<tr><td>{esc(o["number"])}</td><td class="oaap-minor">{esc(o["at"])}<br>{esc(o.get("by") or "")}</td>'
+                    f'<td>{esc(", ".join(p["title"] for p in o["positions"]))}{quote_html(doc, who, aid, o)}</td></tr>')
     if not rows:
         return ""
     return af.card("Aufträge", af.table("<tr><th>Auftrag</th><th>Übernommen</th><th>Positionen</th></tr>",
@@ -570,7 +913,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/") or "/"
         if path == "/healthz":
             self.send_json(200, {"status": "ok", "version": VERSION, "twin": tw.configured(),
-                                 "people": bool(PEOPLE_URL and PEOPLE_KEY)})
+                                 "people": bool(PEOPLE_URL and PEOPLE_KEY),
+                                 "cases": bool(CASES_URL and CASES_KEY),
+                                 "events": bool(EVENTS_KEY), "push": bool(EVENTS_SECRET)})
             return
         if not self.headers.get("X-OAAP-Roles"):
             self.send_html(403, render("Anmeldung nötig", af.card("", "<p>Bitte anmelden.</p>")))
@@ -605,6 +950,17 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if who.provider and refresh_contacts(doc, aid):
                     save(doc)
+                host = (self.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+                if who.provider and host and doc.get("site") != "https://" + host:
+                    doc["site"] = "https://" + host
+                    save(doc)
+                gone = st.expire_quotes(doc, aid, today())
+                if gone:
+                    try:
+                        write_changes(doc, aid, gone, "Angebot abgelaufen")
+                        save(doc)
+                    except tw.TwinError:
+                        doc = load()
                 page = page_account(doc, who, aid, g("focus"), g("ctx"))
                 if page is None:
                     self.nothing()
@@ -617,6 +973,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/mcp":
             door.serve(self)
+            return
+        if path == "/oaap/events":
+            self.events_push()
             return
         path = path.rstrip("/") or "/"
         if not self.headers.get("X-OAAP-Roles") or not tw.configured():
@@ -685,6 +1044,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/uebernehmen":
                 self.submit(doc, who, aid, focus, cart)
                 return
+            if path in ("/sperren", "/entsperren", "/storno", "/storno-entscheiden", "/angebot",
+                        "/angebot-entscheiden", "/buendel-senden"):
+                self.stage2(path, doc, who, aid, focus, form)
+                return
             if path == "/freigabe":
                 if not st.is_account_admin(doc, who, aid):
                     self.nothing()
@@ -723,6 +1086,74 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.nothing()
 
+    def events_push(self):
+        """Der Push der Plattform (RFC-0127 §7): signiert, ohne Person."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        body = self.rfile.read(max(0, min(length, 256 * 1024)))
+        if not verify_push(self.headers.get("X-OAAP-Signature"), body):
+            self.send_json(401, {"error": "Signatur fehlt oder passt nicht."})
+            return
+        try:
+            ev = json.loads(body or b"{}")
+        except ValueError:
+            self.send_json(400, {"error": "CloudEvent als JSON erwartet."})
+            return
+        if take_event(ev if isinstance(ev, dict) else {}):
+            self.send_json(200, {"ok": True})
+        else:
+            self.send_json(503, {"error": "Der Zwilling schreibt gerade nicht; bitte später."})
+
+    def stage2(self, path, doc, who, aid, focus, form):
+        """Sperren, Storno, Angebot, Bündel (RFC-0123 Stufe 2). Jede Handlung
+        ändert erst den Speicher im Arbeitsspeicher, schreibt dann den Zwilling
+        und speichert nur nach Erfolg."""
+        oid = form.get("node", "")
+        notes = []
+        try:
+            if path in ("/sperren", "/entsperren"):
+                st.set_lock(doc, who, aid, oid, path == "/sperren", now())
+                notes.append("Gesperrt: darunter wird nichts mehr bestellt." if path == "/sperren"
+                             else "Entsperrt.")
+            elif path == "/storno":
+                changes, note = st.cancel(doc, who, aid, oid, form.get("reason", ""), now())
+                write_changes(doc, aid, changes, "Storno")
+                notes.append(note)
+            elif path == "/storno-entscheiden":
+                changes = st.decide_cancel(doc, who, aid, oid, form.get("yes") == "1", now())
+                write_changes(doc, aid, changes, "Storno angenommen")
+                notes.append("Storniert." if changes else "Bitte um Storno abgelehnt.")
+            elif path == "/angebot":
+                number = form.get("order", "")
+                lines = {}
+                for k, v in form.items():
+                    for pre in ("price_", "date_", "reject_"):
+                        if k.startswith(pre):
+                            lines.setdefault(k[len(pre):], {})[pre[:-1]] = v
+                changes = st.issue_quote(doc, who, aid, number, lines, form.get("days"), today())
+                write_changes(doc, aid, changes, f"Angebot {number}")
+                notes.append(f"Angebot zu {number} abgegeben.")
+            elif path == "/angebot-entscheiden":
+                number = form.get("order", "")
+                accept = form.get("accept") == "1"
+                changes = st.decide_quote(doc, who, aid, number, accept, today())
+                write_changes(doc, aid, changes, f"Angebot {number}")
+                notes.append(f"Angebot zu {number} {'angenommen' if accept else 'abgelehnt'}.")
+                notes += send_due(doc, aid)
+            elif path == "/buendel-senden":
+                b = st.bundle(doc, aid, form.get("bundle", ""))
+                if not who.provider or b is None or b.get("state") != "unsent":
+                    raise st.Refused("Dieses Bündel wartet nicht auf das Senden.")
+                notes.append(send_bundle(doc, aid, b, specs()))
+        except (st.Refused, tw.TwinError) as exc:
+            why = exc.sentence() if isinstance(exc, tw.TwinError) else str(exc)
+            self.send_html(200, page_account(load(), who, aid, focus, "", error=why))
+            return
+        save(doc)
+        self.send_html(200, page_account(doc, who, aid, focus or oid, "", notice=" ".join(notes)))
+
     def submit(self, doc, who, aid, focus, cart):
         if not cart["positions"]:
             self.send_html(200, page_account(doc, who, aid, focus, "", error="Der Warenkorb ist leer."))
@@ -749,8 +1180,12 @@ class Handler(BaseHTTPRequestHandler):
         order, by_pos = st.apply_result(doc, who, aid, cart, sp, res["results"], now())
         save(doc)
         notes = [f"Auftrag {order['number']} übernommen: {len(positions)} Position(en)."]
+        if order.get("quote"):
+            notes.append(f"{len(order['quote']['positions'])} Position(en) warten auf ein Angebot "
+                         "des Dienstleisters.")
+        notes += send_due(doc, aid)
         for p in positions:
-            if sp[p["article"]].get("contact"):
+            if sp[p["article"]].get("contact") and doc["nodes"][by_pos[p["pos"]]]["status"] == "in_work":
                 try:
                     invite(doc, by_pos[p["pos"]], p["data"].get("name"), p["data"].get("email"))
                     notes.append(f"{p['data'].get('name')} ist eingeladen.")
@@ -764,7 +1199,11 @@ def main():
     sys.stdout.write(f"{APP_NAME} {VERSION} auf Port {PORT} -- Zwilling: "
                      f"{'konfiguriert' if tw.configured() else 'FEHLT'}, Einladungen: "
                      f"{'ja' if PEOPLE_URL and PEOPLE_KEY else 'nein'}\n")
+    sys.stdout.write(f"  Vorgänge: {'ja' if CASES_URL and CASES_KEY else 'nein'}, Ereignisse: "
+                     f"{'Push+Feed' if EVENTS_SECRET and EVENTS_KEY else ('Feed' if EVENTS_KEY else 'nein')}\n")
     sys.stdout.flush()
+    if EVENTS_KEY:
+        threading.Thread(target=feed_loop, daemon=True).start()
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()
 
 

@@ -16,6 +16,14 @@ import stock as st      # noqa: E402
 fails = 0
 
 
+def _raises(fn):
+    try:
+        fn()
+        return False
+    except st.Refused:
+        return True
+
+
 def ok(label, cond, detail=""):
     global fails
     fails += not cond
@@ -23,7 +31,9 @@ def ok(label, cond, detail=""):
 
 
 SPECS = {a["key"]: ar.spec(a, ar.current(a)) for a in ar.seed()}
-ok("Sortiment: sechs Datenartikel, alle bestellbar", len(SPECS) == 6)
+ok("Sortiment: sechs Datenartikel und eine Leistung, alle bestellbar", len(SPECS) == 7
+   and SPECS["einrichtung"]["route"] == "service" and SPECS["einrichtung"]["quote_required"]
+   and SPECS["einrichtung"]["queue"] == "service" and not SPECS["standort"]["quote_required"])
 for a in ar.seed():
     try:
         ar.check_version(a["versions"][0], {x["key"] for x in ar.seed()} - {a["key"]})
@@ -182,6 +192,95 @@ ok("der nächste Warenkorb hat eine neue Nummer (D16, je Konto)",
    st.cart_of(doc, admin, "A")["number"] == "W-000002")
 ok("der neue Standort ist sofort Kontext (Datenartikel: übergeben)",
    st.why_not(doc, admin, {"number": "", "positions": []}, "n0", SPECS["gebaeude"]) == "")
+
+print("\n=== Stufe 2: Angebot (§6) ===")
+import datetime  # noqa: E402
+today = datetime.date(2026, 12, 7)
+doc = fresh()
+doc["nodes"]["r1"] = {"account": "A", "parent": "g1", "article": "raum", "status": "handed_over",
+                      "title": "Raum 1", "data": {}}
+cart = {"number": "W-000005", "positions": [
+    {"pos": "0010", "article": "arbeitsplatz", "version": 1, "parent": "r1",
+     "data": {"bezeichnung": "AP 1"}, "title": "Arbeitsplatz AP 1"},
+    {"pos": "0020", "article": "einrichtung", "version": 1, "parent": "pos:0010",
+     "data": {"wunschtermin": "2026-12-20"}, "title": "Arbeitsplatz einrichten"},
+    {"pos": "0030", "article": "arbeitsplatz", "version": 1, "parent": "r1",
+     "data": {"bezeichnung": "AP 2"}, "title": "Arbeitsplatz AP 2"}]}
+ok("Prüfung: Leistung unter einem Arbeitsplatz im selben Warenkorb",
+   st.check_cart(doc, admin, "A", cart, SPECS) == [], st.check_cart(doc, admin, "A", cart, SPECS))
+pl = st.plan(doc, cart, SPECS)
+ok("Plan: Datenobjekte übergeben, die Leistung wartet auf ein Angebot",
+   pl == {"0010": "handed_over", "0020": "configured", "0030": "handed_over"}, pl)
+ops = st.batch_ops(doc, "A", cart, SPECS, lambda o: "urn:oaap:obj:" + o)
+ok("die Leistung bekommt keine Statusoperation (bleibt configured)",
+   not any(o["op"] == "status" and o["key"].endswith("/0020") for o in ops))
+results = [{"op": "upsert", "id": "urn:oaap:obj:" + x} for x in ("ap1", "ein", "ap2")]
+order, _ = st.apply_result(doc, admin, "A", cart, SPECS, results, "2026-12-07 10:00")
+ok("der Auftrag trägt ein offenes Angebot über Position 0020",
+   order["quote"] == {"state": "open", "positions": ["0020"], "lines": {}})
+ok("Kunde kann kein Angebot abgeben",
+   _raises(lambda: st.issue_quote(doc, admin, "A", "W-000005", {}, 14, today)))
+ok("Angebot ohne Preis: abgewiesen",
+   _raises(lambda: st.issue_quote(doc, prov, "A", "W-000005", {"0020": {}}, 14, today)))
+ch = st.issue_quote(doc, prov, "A", "W-000005", {"0020": {"price": "180,50", "date": "2026-12-22"}}, 14, today)
+ok("Angebot abgegeben: Leistung offered, Termin geplant, gültig 14 Tage",
+   ch == [("ein", "offered")] and doc["nodes"]["ein"]["planned_for"] == "2026-12-22"
+   and order["quote"]["valid_until"] == "2026-12-21" and order["quote"]["total"] == "180.50")
+ok("ein Verantwortlicher eines anderen Auftrags entscheidet nicht",
+   not st.can_decide(doc, resp, "A", order) and not st.can_decide(doc, prov, "A", order))
+ok("abgelaufen: Annehmen abgewiesen",
+   _raises(lambda: st.decide_quote(doc, admin, "A", "W-000005", True, datetime.date(2026, 12, 22))))
+ch = st.decide_quote(doc, admin, "A", "W-000005", True, today)
+ok("angenommen: Leistung beauftragt", ch == [("ein", "ordered")] and order["quote"]["state"] == "accepted")
+due = st.due_bundles(doc, "A")
+ok("fällig: ein Bündel je Auftrag und Team", due == {("W-000005", "service"): ["ein"]}, due)
+b = st.make_bundle(doc, "A", "W-000005", "service", due[("W-000005", "service")], "2026-12-07 10:05")
+ok("Bündel B-000001, Knoten kennt sein Bündel", b["number"] == "B-000001"
+   and doc["nodes"]["ein"]["bundle"] == "B-000001" and st.due_bundles(doc, "A") == {})
+
+print("\n=== Stufe 2: Rückmeldung des Vorgangs (D15) ===")
+ev = {"id": "e1", "type": "app.vorgaenge.case.statuschanged.v1",
+      "data": {"case": "V-2026-0100", "from": "new", "to": "in_progress",
+               "object": {"kind": "bundle", "id": "A/B-000001"}}}
+ok("Bündel ohne Vorgang: Ereignis wird nicht angenommen", st.case_event(doc, ev) is None)
+b["case"], b["state"] = "V-2026-0100", "sent"
+ev["id"] = "e2"
+r = st.case_event(doc, ev)
+ok("in Arbeit: Leistung in_work", r and r[1] == [("ein", "in_work")] and b["state"] == "in_work")
+ok("dasselbe Ereignis zweimal: nichts", st.case_event(doc, ev) is None)
+fake = dict(ev, id="e3", data=dict(ev["data"], case="V-2026-0999", to="closed"))
+ok("ein fremder Vorgang meldet nichts für dieses Bündel (§10 Nr. 7)", st.case_event(doc, fake) is None
+   and doc["nodes"]["ein"]["status"] == "in_work")
+done = dict(ev, id="e4", data=dict(ev["data"], to="closed"))
+r = st.case_event(doc, done)
+ok("geschlossen: Leistung übergeben, Bündel erledigt", r and ("ein", "handed_over") in r[1]
+   and b["state"] == "done")
+
+print("\n=== Stufe 2: Sperren und Storno (§5.4) ===")
+st.set_lock(doc, resp, "A", "s1", True, "x")
+ok("gesperrter Standort: darunter wird nichts bestellt",
+   "Gesperrt" in st.why_not(doc, resp, empty, "g1", SPECS["etage"]))
+ok("der Nachbarstandort bleibt offen", st.why_not(doc, admin, empty, "s2", SPECS["gebaeude"]) == "")
+ok("Max sperrt das Konto nicht", _raises(lambda: st.set_lock(doc, resp, "A", "ra", True, "x")))
+st.set_lock(doc, resp, "A", "s1", False, "x")
+ok("entsperrt: wieder bestellbar", st.why_not(doc, resp, empty, "g1", SPECS["etage"]) == "")
+doc["nodes"]["q1"] = {"account": "A", "parent": "s1", "article": "gebaeude", "status": "configured",
+                      "title": "Gebäude Q", "data": {}}
+doc["nodes"]["q2"] = {"account": "A", "parent": "q1", "article": "etage", "status": "configured",
+                      "title": "Etage Q", "data": {}}
+ch, _t = st.cancel(doc, resp, "A", "q1", "", "x")
+ok("bis angeboten: Storno sofort, mit allem darunter", sorted(ch) == [("q1", "cancelled"), ("q2", "cancelled")])
+doc["nodes"]["o1"] = {"account": "A", "parent": "s1", "article": "gebaeude", "status": "ordered",
+                      "title": "Gebäude O", "data": {}}
+ch, _t = st.cancel(doc, resp, "A", "o1", "doch nicht", "x")
+ok("ab beauftragt: eine Bitte, kein Storno", ch == [] and doc["nodes"]["o1"]["cancel_request"]["reason"] == "doch nicht")
+ok("der Kunde entscheidet seine Bitte nicht selbst",
+   _raises(lambda: st.decide_cancel(doc, admin, "A", "o1", True, "x")))
+ch = st.decide_cancel(doc, prov, "A", "o1", True, "x")
+ok("der Dienstleister nimmt die Bitte an: storniert", ch == [("o1", "cancelled")])
+ok("Übergebenes wird nicht storniert", _raises(lambda: st.cancel(doc, admin, "A", "s2", "", "x")))
+ok("Protokoll: jede Handlung mit wer und wann", len(doc["log"]["A"]) >= 8
+   and all({"at", "by", "what"} <= set(x) for x in doc["log"]["A"]))
 
 print(f"\n{'OK' if not fails else 'FEHLER'}: {fails} Fehlschläge")
 sys.exit(1 if fails else 0)

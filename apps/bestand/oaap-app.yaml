@@ -3,10 +3,10 @@ oaap_manifest: "0.27"
 app:
   id: bestand
   name: Bestand
-  version: 0.2.0
+  version: 0.3.0
   type: native
   class: frontend
-  description: "Kunden bauen ihren Bestand, indem sie hineinbestellen -- drei Spalten, Warenkorb, Übernehmen in einem Sammelschreiben, Ansprechpartner mit Einladung und Zuständigkeit (RFC-0123 Stufe 1)"
+  description: "Kunden bauen ihren Bestand, indem sie hineinbestellen -- drei Spalten, Warenkorb, Übernehmen in einem Sammelschreiben, Ansprechpartner mit Einladung und Zuständigkeit (RFC-0123 Stufe 1); Angebot, Sperren, Storno und Leistungen als Bündel an einen Vorgang mit Rückmeldung (Stufe 2)"
 
 care:
   # Nur Standardbibliothek, beim Bau wird nichts nachgeladen (RFC-0071 §15).
@@ -57,6 +57,7 @@ data_model:
           - {from: configured, to: cancelled, by: [owner]}
           - {from: offered, to: cancelled, by: [owner]}
           - {from: ordered, to: cancelled, by: [owner]}
+          - {from: in_work, to: cancelled, by: [owner]}
   attribute_types:
     - key: stockArticle
       title: Artikel
@@ -78,6 +79,12 @@ data_model:
       title: Rolle der Zuständigkeit
       value_type: enum
       values: [account_admin, responsible]
+    - key: stockPlannedFor
+      title: Geplant für
+      value_type: text
+    - key: stockHandedOverAt
+      title: Übergeben am
+      value_type: text
   group_types:
     - key: bestand.node
       "on": StockNode
@@ -88,6 +95,12 @@ data_model:
       "on": StockNode
       attributes: [stockEmail]
       relations: [stockResponsibleFor]
+      activities: []
+    # §5.1: geplante und tatsächliche Termine, die die Erfüllung schreibt
+    - key: bestand.lifecycle
+      "on": StockNode
+      attributes: [stockPlannedFor, stockHandedOverAt]
+      relations: []
       activities: []
   relation_types:
     - key: stockPartOf
@@ -124,10 +137,22 @@ shares:
   from: StockNode
   relations: ["^stockPartOf"]
   reads: [StockNode]
-  groups: [bestand.node, bestand.contact]
+  groups: [bestand.node, bestand.contact, bestand.lifecycle]
   personal:
     stockEmail: "Ansprechpartner des Kunden, für Rückfragen zur Bestellung"
   link: /konto?id={ref}
+
+# RFC-0123 §8.4 (Stufe 2): eine Leistung geht als Bündel an einen Vorgang;
+# vorgaenge meldet dessen Status als adressiertes Ereignis an genau diese
+# Instanz zurück (D15, RFC-0127 §6.2) -- ohne Freigabe des tenant_admin.
+cases:
+  submit: true
+events:
+  subscribes:
+    - type: app.vorgaenge.case.statuschanged.v1
+      why: "Leistungen eines Bündels als in Arbeit oder übergeben führen"
+      addressed_only: true
+  endpoint: /oaap/events
 
 docs:
   - product: bestand

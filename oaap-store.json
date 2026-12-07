@@ -1216,8 +1216,8 @@
       "id": "sortiment",
       "name": "Sortiment",
       "type": "native",
-      "version": "0.1.0",
-      "released": "2026-12-06",
+      "version": "0.2.0",
+      "released": "2026-12-07",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/sortiment"
@@ -1241,7 +1241,7 @@
         "bestellung"
       ],
       "summary": "Artikel eines Dienstleisters mit Versionen und Bestellregeln.",
-      "description": "Der Dienstleister pflegt Artikel mit Versionen, Formularfeldern und der Regel, unter welchem Knoten des Bestands sie bestellt werden dürfen (RFC-0123 §3). Jede freigegebene Version wird in den digitalen Zwilling gespiegelt; die App Bestand liest sie dort. Stufe 1: Datenartikel (Standort, Gebäude, Etage, Raum, Arbeitsplatz, Ansprechpartner).",
+      "description": "Der Dienstleister pflegt Artikel mit Versionen, Formularfeldern und der Regel, unter welchem Knoten des Bestands sie bestellt werden dürfen (RFC-0123 §3). Jede freigegebene Version wird in den digitalen Zwilling gespiegelt; die App Bestand liest sie dort. Stufe 1: Datenartikel (Standort, Gebäude, Etage, Raum, Arbeitsplatz, Ansprechpartner); Stufe 2: Leistungen (Klasse B) mit Angebot und dem Eingang des Teams in den Vorgängen.",
       "links": [
         {
           "rel": "source",
@@ -1258,8 +1258,8 @@
       "id": "bestand",
       "name": "Bestand",
       "type": "native",
-      "version": "0.2.0",
-      "released": "2026-12-06",
+      "version": "0.3.0",
+      "released": "2026-12-07",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/bestand"
@@ -1285,7 +1285,7 @@
         "bestellung"
       ],
       "summary": "Kunden bauen ihren Bestand, indem sie hineinbestellen.",
-      "description": "Drei Spalten (Bestand, Fokus, Artikel), ein privater Warenkorb je Person und Konto, Übernehmen in einem Sammelschreiben in den digitalen Zwilling (RFC-0123 Stufe 1). Ansprechpartner der Kunden werden über die Plattform eingeladen (Rolle partner, RFC-0126) und sehen nur, wofür sie zuständig sind; die Zuständigkeit ist eine Beziehung mit Rolle im Zwilling.",
+      "description": "Drei Spalten (Bestand, Fokus, Artikel), ein privater Warenkorb je Person und Konto, Übernehmen in einem Sammelschreiben in den digitalen Zwilling (RFC-0123 Stufe 1). Ansprechpartner der Kunden werden über die Plattform eingeladen (Rolle partner, RFC-0126) und sehen nur, wofür sie zuständig sind; die Zuständigkeit ist eine Beziehung mit Rolle im Zwilling. Stufe 2: Angebot und Annahme als Ganzes, Sperren und Storno, Leistungen als Bündel an einen Vorgang, dessen Status als Ereignis zurückkommt.",
       "links": [
         {
           "rel": "source",

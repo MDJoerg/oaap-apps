@@ -27,7 +27,7 @@ import twinv1 as tw
 
 APP_NAME = "Sortiment"
 APP_ID = "sortiment"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PORT = 8000
 DATA_DIR = os.environ.get("SORTIMENT_DATA_DIR", "/data")
 STORE = os.path.join(DATA_DIR, "sortiment.json")
@@ -60,10 +60,20 @@ def save(doc):
 
 
 def ensure_seed():
+    """Legt die mitgelieferten Artikel an -- auch die, die eine spätere Version
+    mitbringt, aber nie einen, den es schon gab (auch nicht nach Löschen)."""
     with LOCK:
         doc = load()
-        if not doc.get("articles"):
-            doc["articles"] = {a["key"]: a for a in ar.seed()}
+        arts = doc.setdefault("articles", {})
+        seeded = set(doc.get("seeded") or arts.keys())
+        changed = False
+        for a in ar.seed():
+            if a["key"] not in seeded and a["key"] not in arts:
+                arts[a["key"]] = a
+                changed = True
+            seeded.add(a["key"])
+        if changed or doc.get("seeded") is None:
+            doc["seeded"] = sorted(seeded)
             doc.setdefault("mirror", {})
             save(doc)
 
@@ -202,6 +212,14 @@ def version_form(action, key, v, arts, notice="", new_article=False):
             f'value="{esc(str(v.get("max_per_context") or ""))}"></label>'
             f'<label class="oaap-check"><input type="checkbox" name="contact" value="1"'
             f'{" checked" if v.get("contact") else ""}> Ansprechpartner (Einladung und Zuständigkeit)</label>'
+            '<label>Angebot<select name="quote_required">'
+            + "".join(f'<option value="{k}"{" selected" if str(v.get("quote_required")) == k else ""}>{t}</option>'
+                      for k, t in (("None", "wie die Klasse (Leistung ja, Datenobjekt nein)"),
+                                   ("True", "immer erst ein Angebot"), ("False", "ohne Angebot")))
+            + '</select></label>'
+            f'<label>Eingang des Teams (nur Leistungen; Eingang in den Vorgängen)'
+            f'<input type="text" name="queue" pattern="[a-z0-9][a-z0-9_-]{{0,39}}" '
+            f'value="{esc(v.get("queue") or "")}"></label>'
             '<div><button type="submit" class="primary">Als Entwurf speichern</button></div></form>')
 
 
@@ -257,7 +275,9 @@ def parse_version(form, arts, key):
     v = {"title": (form.get("title") or "").strip(), "text": (form.get("text") or "").strip(),
          "class": form.get("class") or "C", "under": form.get("under_list") or [],
          "fields": ar.field_lines(form.get("fields") or ""), "max_per_context": mpc,
-         "contact": form.get("contact") == "1"}
+         "contact": form.get("contact") == "1",
+         "quote_required": {"True": True, "False": False}.get(form.get("quote_required") or ""),
+         "queue": (form.get("queue") or "").strip()}
     ar.check_version(v, set(arts) - {key})
     return v
 

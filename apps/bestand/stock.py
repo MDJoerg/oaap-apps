@@ -9,12 +9,21 @@ Der Speicher (`doc`) ist ein dict:
     people    {user_id: {account, node}}
     carts     {"<user>|<aid>": {number, positions: [{pos, article, version,
                                  parent, data, title}]}}
-    orders    {aid: [{number, by, at, positions: [...]}]}
+    orders    {aid: [{number, by, by_id, at, positions: [...], quote}]}
+    bundles   {aid: [{number, order, queue, nodes, case, state, ...}]}
+    log       {aid: [{at, by, what, ref}]}       nur anhängen (§10 Nr. 6)
 
 `parent` einer Warenkorbposition ist eine Objektkennung des Bestands oder
 "pos:<Position>" desselben Warenkorbs (D11). Ein Knoten ist Kontext, wenn sein
-Status `handed_over` erreicht hat und nicht abgebaut wird (§5.2); gesperrt
-gibt es erst mit Stufe 2.
+Status das `context_from` seines Artikels erreicht hat, er nicht abgebaut wird
+und weder er noch ein Knoten darüber gesperrt ist (§5.2).
+
+Stufe 2 (§6, §5.4, §8): Positionen mit `quote_required` und alles, was im
+selben Warenkorb darunter hängt, bleiben `configured`, bis der Dienstleister
+ein Angebot abgibt (`offered`) und der Kunde es als Ganzes annimmt (D19). Eine
+Leistung (route service) geht, sobald sie beauftragt ist und ihr Elternknoten
+übergeben, als Bündel an einen Vorgang; dessen Status kommt als Ereignis zurück
+(D15, RFC-0127).
 """
 import json
 import re
@@ -27,8 +36,20 @@ ROLE_TEXT = {"account_admin": "Kontoverwaltung", "responsible": "Verantwortlich"
 STATUS_TEXT = {"configured": "konfiguriert", "offered": "angeboten", "ordered": "beauftragt",
                "in_work": "in Arbeit", "handed_over": "übergeben", "dismantling": "im Rückbau",
                "dismantled": "rückgebaut", "cancelled": "storniert"}
-CONTEXT_STATUS = {"handed_over"}             # context_from aller Datenartikel (§5.2)
+LIFECYCLE = ["configured", "offered", "ordered", "in_work", "handed_over"]
+GONE = {"dismantling", "dismantled", "cancelled"}
 NOT_YET = {"configured", "offered", "ordered", "in_work"}
+FREE_CANCEL = {"configured", "offered"}      # §5.4 Nr. 3: frei bis angeboten
+ASK_CANCEL = {"ordered", "in_work"}          # ab beauftragt: eine Bitte an den Dienstleister
+# Status eines Vorgangs (vorgaenge) -> was er für das Bündel heißt (§8.3)
+CASE_DONE = {"answered", "closed"}
+CASE_FAILED = {"rejected"}
+QUOTE_DAYS = 14
+BUNDLE_TEXT = {"unsent": "nicht gesendet", "sent": "gesendet", "in_work": "in Arbeit",
+               "done": "erledigt", "failed": "abgelehnt"}
+QUOTE_TEXT = {"open": "wartet auf Angebot", "offered": "Angebot liegt vor",
+              "accepted": "angenommen", "declined": "abgelehnt", "expired": "abgelaufen",
+              "rejected": "vom Dienstleister abgelehnt", "cancelled": "storniert"}
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 POS_STEP = 10
 
@@ -116,8 +137,27 @@ def children(doc, oid):
                   key=lambda k: (doc["nodes"][k].get("title") or "").lower())
 
 
-def is_context(node):
-    return node.get("status") in CONTEXT_STATUS
+def locked_at(doc, oid):
+    """Der gesperrte Knoten auf dem Pfad nach oben, oder None (§5.4 Nr. 1)."""
+    for k in path_up(doc, oid):
+        if doc["nodes"][k].get("locked"):
+            return k
+    return None
+
+
+def reached(status, ctx_from):
+    if status in GONE or status not in LIFECYCLE:
+        return False
+    return LIFECYCLE.index(status) >= LIFECYCLE.index(ctx_from if ctx_from in LIFECYCLE
+                                                      else "handed_over")
+
+
+def is_context(doc, oid):
+    """§5.2: Status hat context_from erreicht, nicht im Rückbau, nicht gesperrt."""
+    node = doc.get("nodes", {}).get(oid)
+    if node is None:
+        return False
+    return reached(node.get("status"), node.get("context_from")) and locked_at(doc, oid) is None
 
 
 # ------------------------------------------------------------------ Warenkorb
@@ -162,7 +202,9 @@ def why_not(doc, who, cart, parent, spec):
         return "Sie sind für diesen Knoten nicht zuständig."
     if spec.get("contact") and "manage_contacts" not in rights:
         return "Ansprechpartner legt nur die Kontoverwaltung an."
-    if not str(parent).startswith("pos:") and not is_context(doc["nodes"][parent]):
+    if locked_at(doc, base) is not None:
+        return "Gesperrt: hier wird nichts mehr bestellt."
+    if not str(parent).startswith("pos:") and not is_context(doc, parent):
         st = doc["nodes"][parent].get("status")
         return f"Der Knoten ist noch nicht nutzbar ({STATUS_TEXT.get(st, st)})."
     m = spec.get("max_per_context")
@@ -288,11 +330,41 @@ def node_key(aid, number, pos):
     return f"{aid}/{number}/{pos}"
 
 
+def plan(doc, cart, specs):
+    """{Position: Endstatus nach dem Übernehmen} (§6 Nr. 2):
+
+    - braucht ein Angebot (der Artikel oder eine Position darüber im selben
+      Warenkorb) -> `configured`;
+    - sonst beauftragt; ein Datenobjekt ist sofort übergeben, wenn sein
+      Elternknoten es ist (oder im selben Schreiben wird), ein Ansprechpartner
+      wartet auf die E-Mail (`in_work`), eine Leistung bleibt `ordered`, bis ihr
+      Bündel zurückmeldet."""
+    out = {}
+    for p in cart["positions"]:            # Eltern stehen immer vor den Kindern
+        spec = specs[p["article"]]
+        if p["parent"].startswith("pos:"):
+            up = out.get(p["parent"][4:])
+            parent_quote, parent_done = up == "configured", up == "handed_over"
+        else:
+            parent_quote = False
+            parent_done = (doc["nodes"].get(p["parent"]) or {}).get("status") == "handed_over"
+        if spec.get("quote_required") or parent_quote:
+            out[p["pos"]] = "configured"
+        elif spec.get("route") == "service":
+            out[p["pos"]] = "ordered"
+        elif not parent_done:
+            out[p["pos"]] = "ordered"
+        else:
+            out[p["pos"]] = "in_work" if spec.get("contact") else "handed_over"
+    return out
+
+
 def batch_ops(doc, aid, cart, specs, urn):
     """Die Operationen des einen Sammelschreibens (§7.2): je Position ein Upsert
     unter der Positionskennung, die Beziehung zum Kontext, bei Ansprechpartnern
     die Zuständigkeit mit Rolle (Annotation, D24), dann der Status."""
     ops, status = [], []
+    target = plan(doc, cart, specs)
     for p in cart["positions"]:
         spec = specs[p["article"]]
         key = node_key(aid, cart["number"], p["pos"])
@@ -314,11 +386,14 @@ def batch_ops(doc, aid, cart, specs, urn):
                                          "relations": [duty]}
         ops.append({"op": "upsert", "key": key, "type": "StockNode", "title": p["title"],
                     "groups": groups})
+        to = target[p["pos"]]
+        if to == "configured":
+            continue                         # Anfangsstatus; wartet auf das Angebot
         status.append({"op": "status", "key": key, "to": "ordered", "reason": cart["number"]})
-        status.append({"op": "status", "key": key,
-                       "to": "in_work" if spec.get("contact") else "handed_over",
-                       "reason": ("wartet auf die Bestätigung der E-Mail" if spec.get("contact")
-                                  else "Datenartikel")})
+        if to != "ordered":
+            status.append({"op": "status", "key": key, "to": to,
+                           "reason": ("wartet auf die Bestätigung der E-Mail" if to == "in_work"
+                                      else "Datenartikel")})
     return ops + status
 
 
@@ -327,7 +402,12 @@ def apply_result(doc, who, aid, cart, specs, results, at):
     Auftrag (§7.3). `results` sind die Ergebnisse der Upserts in Reihenfolge."""
     ids = [r["id"] for r in results if r.get("op") == "upsert"]
     by_pos = {}
-    order = {"number": cart["number"], "by": who.user, "at": at, "positions": []}
+    target = plan(doc, cart, specs)
+    order = {"number": cart["number"], "by": who.user, "by_id": who.user_id, "at": at,
+             "positions": []}
+    quoted = [p["pos"] for p in cart["positions"] if target[p["pos"]] == "configured"]
+    if quoted:
+        order["quote"] = {"state": "open", "positions": quoted, "lines": {}}
     for p, oid in zip(cart["positions"], ids):
         oid = oid.rsplit(":", 1)[-1]
         by_pos[p["pos"]] = oid
@@ -335,11 +415,335 @@ def apply_result(doc, who, aid, cart, specs, results, at):
         parent = by_pos.get(p["parent"][4:]) if p["parent"].startswith("pos:") else p["parent"]
         doc.setdefault("nodes", {})[oid] = {
             "account": aid, "parent": parent, "article": p["article"], "version": p["version"],
-            "status": "in_work" if spec.get("contact") else "handed_over", "title": p["title"],
+            "status": target[p["pos"]], "title": p["title"],
             "pos": f"{cart['number']}/{p['pos']}",
             "data": {k: v for k, v in p["data"].items() if k != "email"},
-            "contact": bool(spec.get("contact")), "user_id": None}
+            "contact": bool(spec.get("contact")), "user_id": None,
+            "route": spec.get("route") or "instant", "queue": spec.get("queue") or "",
+            "context_from": spec.get("context_from") or "handed_over",
+            "email": p["data"].get("email") if spec.get("contact") else None}
         order["positions"].append(dict(p, object=oid, parent=parent))
     doc.setdefault("orders", {}).setdefault(aid, []).append(order)
     doc["carts"].pop(who.key(aid), None)
+    log(doc, aid, who.user, f"Auftrag {order['number']} übernommen", order["number"])
     return order, by_pos
+
+
+# ------------------------------------------------------------------ Protokoll
+def log(doc, aid, by, what, ref=""):
+    """Wer, wann, was (§10 Nr. 6) -- nur anhängen."""
+    import time
+    doc.setdefault("log", {}).setdefault(aid, []).append(
+        {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "by": by, "what": what, "ref": ref})
+
+
+# ------------------------------------------------------------------ Folgen
+def descendants(doc, oid):
+    out, todo = [], [oid]
+    while todo:
+        cur = todo.pop()
+        kids = [k for k, n in doc.get("nodes", {}).items() if n.get("parent") == cur]
+        out += kids
+        todo += kids
+    return out
+
+
+def settle(doc, aid):
+    """Was aus übergebenen Elternknoten folgt: beauftragte Datenobjekte darunter
+    werden übergeben, Ansprechpartner gehen in die Einladung (`in_work`).
+    Gibt [(Knoten, neuer Status)] zurück, Eltern vor Kindern; der Speicher ist
+    schon geändert."""
+    out = []
+    changed = True
+    while changed:
+        changed = False
+        for oid, n in doc.get("nodes", {}).items():
+            if n.get("account") != aid or n.get("status") != "ordered" \
+                    or n.get("route") == "service":
+                continue
+            par = doc["nodes"].get(n.get("parent")) or {}
+            if par.get("status") == "handed_over":
+                n["status"] = "in_work" if n.get("contact") else "handed_over"
+                out.append((oid, n["status"]))
+                changed = True
+    return out
+
+
+def due_bundles(doc, aid):
+    """{(Auftrag, Eingang): [Knoten]} -- beauftragte Leistungen ohne Bündel,
+    deren Elternknoten übergeben ist (§8.2: je Auftrag und Team)."""
+    out = {}
+    for oid, n in sorted(doc.get("nodes", {}).items(), key=lambda x: x[1].get("pos") or ""):
+        if n.get("account") != aid or n.get("route") != "service" or n.get("bundle") \
+                or n.get("status") != "ordered":
+            continue
+        if (doc["nodes"].get(n.get("parent")) or {}).get("status") != "handed_over":
+            continue
+        out.setdefault(((n.get("pos") or "/").split("/")[0], n.get("queue") or ""), []).append(oid)
+    return out
+
+
+def make_bundle(doc, aid, order_no, queue, oids, at):
+    acc = doc["accounts"][aid]
+    acc["bcounter"] = int(acc.get("bcounter") or 0) + 1
+    b = {"number": f"B-{acc['bcounter']:06d}", "order": order_no, "queue": queue,
+         "route": "service", "nodes": list(oids), "case": "", "state": "unsent", "at": at,
+         "history": []}
+    doc.setdefault("bundles", {}).setdefault(aid, []).append(b)
+    for oid in oids:
+        doc["nodes"][oid]["bundle"] = b["number"]
+    return b
+
+
+def bundle(doc, aid, number):
+    return next((b for b in doc.get("bundles", {}).get(aid) or [] if b["number"] == number), None)
+
+
+def case_event(doc, ev):
+    """Ein Ereignis `app.vorgaenge.case.statuschanged.v1` (D15) auf das Bündel
+    anwenden, für das der Vorgang eröffnet wurde. Gibt (Konto, [(Knoten,
+    Status)], Satz) zurück, oder None, wenn es kein Bündel dieser App ist, das
+    Ereignis schon da war oder der Vorgang nicht der des Bündels ist (§10
+    Nr. 7: nur der Empfänger des Bündels meldet zurück)."""
+    eid = str(ev.get("id") or "")
+    seen = doc.setdefault("events_seen", [])
+    if not eid or eid in seen or ev.get("type") != "app.vorgaenge.case.statuschanged.v1"             or ev.get("oaaporigin", "app:vorgaenge") != "app:vorgaenge":
+        return None
+    seen.append(eid)
+    del seen[:-1000]
+    data = ev.get("data") or {}
+    obj = data.get("object") or {}
+    if obj.get("kind") != "bundle" or "/" not in str(obj.get("id") or ""):
+        return None
+    aid, number = str(obj["id"]).split("/", 1)
+    b = bundle(doc, aid, number)
+    if b is None or not b.get("case") or b["case"] != data.get("case"):
+        return None
+    to = str(data.get("to") or "")
+    b["history"].append({"at": str(ev.get("time") or "")[:19], "case_status": to})
+    changes = []
+    if to in CASE_DONE:
+        b["state"] = "done"
+        for oid in b["nodes"]:
+            n = doc["nodes"].get(oid) or {}
+            if n.get("status") in ("ordered", "in_work"):
+                n["status"] = "handed_over"
+                changes.append((oid, "handed_over"))
+        changes += settle(doc, aid)
+        note = f"Bündel {number}: erledigt (Vorgang {b['case']})."
+    elif to in CASE_FAILED:
+        b["state"] = "failed"
+        note = f"Bündel {number}: der Vorgang {b['case']} wurde abgelehnt."
+    else:
+        if b["state"] in ("sent", "failed"):
+            b["state"] = "in_work"
+        for oid in b["nodes"]:
+            n = doc["nodes"].get(oid) or {}
+            if n.get("status") == "ordered":
+                n["status"] = "in_work"
+                changes.append((oid, "in_work"))
+        note = f"Bündel {number}: in Arbeit (Vorgang {b['case']}, {to})."
+    log(doc, aid, "vorgaenge", note, number)
+    return aid, changes, note
+
+
+# ------------------------------------------------------------------ Angebot (§6)
+def order_of(doc, aid, number):
+    return next((o for o in doc.get("orders", {}).get(aid) or [] if o["number"] == number), None)
+
+
+def quote_nodes(doc, order):
+    """{Position: Knoten} der Positionen, die das Angebot betrifft."""
+    by = {p["pos"]: p.get("object") for p in order["positions"]}
+    return {pos: by.get(pos) for pos in (order.get("quote") or {}).get("positions") or []}
+
+
+def issue_quote(doc, who, aid, number, lines, days, today):
+    """Der Dienstleister gibt das Angebot ab: je Position Preis und geplanter
+    Termin, oder abgelehnt mit Grund. Abgelehnte Positionen und was im Auftrag
+    darunter hängt werden storniert, die anderen `offered`. Gibt [(Knoten,
+    Status)] zurück; wirft Refused."""
+    import datetime
+    if not who.provider:
+        raise Refused("Ein Angebot gibt nur der Dienstleister ab.")
+    order = order_of(doc, aid, number)
+    q = (order or {}).get("quote")
+    if not q or q.get("state") != "open":
+        raise Refused("Für diesen Auftrag wartet kein Angebot.")
+    nodes = quote_nodes(doc, order)
+    live = {pos: oid for pos, oid in nodes.items()
+            if (doc["nodes"].get(oid) or {}).get("status") == "configured"}
+    if not live:
+        raise Refused("Alle Positionen sind schon storniert.")
+    clean = {}
+    for pos in live:
+        ln = lines.get(pos) or {}
+        reject = str(ln.get("reject") or "").strip()
+        price = str(ln.get("price") or "").strip().replace(",", ".")
+        date = str(ln.get("date") or "").strip()
+        if reject:
+            clean[pos] = {"reject": reject[:300]}
+            continue
+        try:
+            if float(price) < 0:
+                raise ValueError
+        except ValueError:
+            raise Refused(f"Position {pos}: ein Preis (Zahl) oder ein Grund für die Ablehnung.") from None
+        clean[pos] = {"price": f"{float(price):.2f}", "date": date[:10]}
+    try:
+        days = max(1, min(int(days or QUOTE_DAYS), 90))
+    except ValueError:
+        raise Refused("Gültigkeit in Tagen: eine Zahl von 1 bis 90.") from None
+    changes = []
+    gone = set()
+    for pos, ln in clean.items():
+        if "reject" in ln:
+            for oid in [live[pos]] + descendants(doc, live[pos]):
+                if doc["nodes"][oid].get("status") in NOT_YET and oid not in gone:
+                    gone.add(oid)
+                    doc["nodes"][oid]["status"] = "cancelled"
+                    changes.append((oid, "cancelled"))
+    for pos, ln in clean.items():
+        oid = live[pos]
+        if "reject" not in ln and oid not in gone:
+            doc["nodes"][oid]["status"] = "offered"
+            if ln.get("date"):
+                doc["nodes"][oid]["planned_for"] = ln["date"]
+            changes.append((oid, "offered"))
+    q["lines"] = clean
+    q["by"], q["at"] = who.user, today.isoformat()
+    q["valid_until"] = (today + datetime.timedelta(days=days)).isoformat()
+    q["state"] = "offered" if any(s == "offered" for _o, s in changes) else "rejected"
+    total = sum(float(ln["price"]) for ln in clean.values() if "price" in ln)
+    q["total"] = f"{total:.2f}"
+    log(doc, aid, who.user, f"Angebot zu {number} abgegeben ({q['state']}, {q['total']} EUR)", number)
+    return changes
+
+
+def can_decide(doc, who, aid, order):
+    """§9.2: die Kontoverwaltung, oder wer den Auftrag übernommen hat."""
+    if who.provider or who.account != aid:
+        return False
+    return is_account_admin(doc, who, aid) or (bool(who.user_id) and order.get("by_id") == who.user_id)
+
+
+def decide_quote(doc, who, aid, number, accept, today):
+    """Der Kunde nimmt das Angebot als Ganzes an oder lehnt ab (D19). Gibt
+    [(Knoten, Status)] zurück, Folgen (settle) eingeschlossen."""
+    order = order_of(doc, aid, number)
+    q = (order or {}).get("quote")
+    if not q or q.get("state") != "offered" or not can_decide(doc, who, aid, order):
+        raise Refused("Dieses Angebot können Sie nicht entscheiden.")
+    if q.get("valid_until") and today.isoformat() > q["valid_until"]:
+        raise Refused("Das Angebot ist abgelaufen.")
+    changes = []
+    for _pos, oid in quote_nodes(doc, order).items():
+        n = doc["nodes"].get(oid) or {}
+        if n.get("status") != "offered":
+            continue
+        if accept:
+            n["status"] = "ordered"
+            changes.append((oid, "ordered"))
+        else:
+            for k in [oid] + descendants(doc, oid):
+                if doc["nodes"][k].get("status") in NOT_YET:
+                    doc["nodes"][k]["status"] = "cancelled"
+                    changes.append((k, "cancelled"))
+    if accept:
+        changes += settle(doc, aid)
+    q["state"] = "accepted" if accept else "declined"
+    q["decided_by"], q["decided_at"] = who.user, today.isoformat()
+    log(doc, aid, who.user, f"Angebot zu {number} {'angenommen' if accept else 'abgelehnt'}", number)
+    return changes
+
+
+def expire_quotes(doc, aid, today):
+    """§6 Nr. 5: nach Ablauf werden die angebotenen Positionen storniert."""
+    changes = []
+    for order in doc.get("orders", {}).get(aid) or []:
+        q = order.get("quote") or {}
+        if q.get("state") != "offered" or not q.get("valid_until") \
+                or today.isoformat() <= q["valid_until"]:
+            continue
+        for _pos, oid in quote_nodes(doc, order).items():
+            for k in [oid] + descendants(doc, oid):
+                if doc["nodes"].get(k, {}).get("status") in NOT_YET:
+                    doc["nodes"][k]["status"] = "cancelled"
+                    changes.append((k, "cancelled"))
+        q["state"] = "expired"
+        log(doc, aid, "bestand", f"Angebot zu {order['number']} abgelaufen", order["number"])
+    return changes
+
+
+# ------------------------------------------------------------------ Sperren, Storno (§5.4)
+def set_lock(doc, who, aid, oid, on, at):
+    node = doc["nodes"].get(oid)
+    if node is None or node.get("account") != aid or "lock" not in rights_at(doc, who, oid):
+        raise Refused("Sie sind für diesen Knoten nicht zuständig.")
+    if node.get("article") == ACCOUNT and not who.provider and not is_account_admin(doc, who, aid):
+        raise Refused("Das Konto sperrt nur die Kontoverwaltung.")
+    if on:
+        if node.get("locked"):
+            raise Refused("Der Knoten ist schon gesperrt.")
+        node["locked"] = {"by": who.user, "at": at}
+    else:
+        if not node.get("locked"):
+            raise Refused("Der Knoten ist nicht gesperrt.")
+        node.pop("locked")
+    log(doc, aid, who.user, f"{'gesperrt' if on else 'entsperrt'}: {node.get('title')}", oid)
+
+
+def cancel(doc, who, aid, oid, reason, at):
+    """§5.4 Nr. 3. Bis `offered` storniert der Kunde selbst (mit allem, was
+    darunter noch nicht übergeben ist); ab `ordered` ist es eine Bitte an den
+    Dienstleister. Gibt ([(Knoten, Status)], Satz) zurück."""
+    node = doc["nodes"].get(oid)
+    if node is None or node.get("account") != aid or "order" not in rights_at(doc, who, oid):
+        raise Refused("Sie sind für diesen Knoten nicht zuständig.")
+    s = node.get("status")
+    if s in FREE_CANCEL:
+        changes = []
+        for k in [oid] + descendants(doc, oid):
+            if doc["nodes"][k].get("status") in NOT_YET:
+                doc["nodes"][k]["status"] = "cancelled"
+                changes.append((k, "cancelled"))
+        log(doc, aid, who.user, f"storniert: {node.get('title')}", oid)
+        close_empty_quotes(doc, aid)
+        return changes, f"„{node.get('title')}“ ist storniert."
+    if s in ASK_CANCEL:
+        if node.get("cancel_request"):
+            raise Refused("Um Storno ist schon gebeten.")
+        node["cancel_request"] = {"by": who.user, "at": at, "reason": (reason or "").strip()[:300]}
+        log(doc, aid, who.user, f"um Storno gebeten: {node.get('title')}", oid)
+        return [], "Um Storno gebeten; der Dienstleister entscheidet."
+    raise Refused("Übergebenes wird mit einem Rückbau-Artikel beendet, nicht storniert.")
+
+
+def decide_cancel(doc, who, aid, oid, yes, at):
+    node = doc["nodes"].get(oid)
+    if not who.provider or node is None or node.get("account") != aid \
+            or not node.get("cancel_request"):
+        raise Refused("Hier wartet keine Bitte um Storno.")
+    req = node.pop("cancel_request")
+    changes = []
+    if yes and node.get("status") in ASK_CANCEL:
+        for k in [oid] + descendants(doc, oid):
+            if doc["nodes"][k].get("status") in NOT_YET:
+                doc["nodes"][k]["status"] = "cancelled"
+                changes.append((k, "cancelled"))
+    else:
+        node["cancel_refused"] = dict(req, decided_by=who.user, decided_at=at)
+    log(doc, aid, who.user, f"Storno {'angenommen' if yes else 'abgelehnt'}: {node.get('title')}", oid)
+    close_empty_quotes(doc, aid)
+    return changes
+
+
+def close_empty_quotes(doc, aid):
+    """Ein Angebot, von dem nichts mehr übrig ist, wartet nicht mehr."""
+    for order in doc.get("orders", {}).get(aid) or []:
+        q = order.get("quote") or {}
+        if q.get("state") not in ("open", "offered"):
+            continue
+        if not any((doc["nodes"].get(oid) or {}).get("status") in ("configured", "offered")
+                   for oid in quote_nodes(doc, order).values()):
+            q["state"] = "cancelled"
