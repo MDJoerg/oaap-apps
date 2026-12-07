@@ -1258,7 +1258,7 @@
       "id": "bestand",
       "name": "Bestand",
       "type": "native",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "released": "2026-12-06",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",

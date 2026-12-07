@@ -1,9 +1,9 @@
-oaap_manifest: "0.22"
+oaap_manifest: "0.27"
 
 app:
   id: bestand
   name: Bestand
-  version: 0.1.1
+  version: 0.2.0
   type: native
   class: frontend
   description: "Kunden bauen ihren Bestand, indem sie hineinbestellen -- drei Spalten, Warenkorb, Übernehmen in einem Sammelschreiben, Ansprechpartner mit Einladung und Zuständigkeit (RFC-0123 Stufe 1)"
@@ -116,6 +116,18 @@ consumes:
 # Bestätigung per E-Mail). Der Schalter des Mandanten entscheidet.
 people:
   invite: true
+
+# RFC-0145 §14.2 (D14-D18): die eine Form, in der bestand je Konto eine
+# Freigabe an die eigene Plattform des Kunden anlegen darf. Der tenant_admin
+# schaltet es ein; das Ticket sieht die Kontoverwaltung des Kunden einmal.
+shares:
+  from: StockNode
+  relations: ["^stockPartOf"]
+  reads: [StockNode]
+  groups: [bestand.node, bestand.contact]
+  personal:
+    stockEmail: "Ansprechpartner des Kunden, für Rückfragen zur Bestellung"
+  link: /konto?id={ref}
 
 docs:
   - product: bestand

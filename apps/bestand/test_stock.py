@@ -69,6 +69,10 @@ ok("Verantwortlicher hat am Nachbarstandort keine Rechte", st.rights_at(doc, res
 ok("Verantwortlicher darf keine Ansprechpartner anlegen",
    "manage_contacts" not in st.rights_at(doc, resp, "s1"))
 ok("fremdes Konto: keine Rechte, auch mit Zuständigkeit am eigenen", st.rights_at(doc, other, "s1") == set())
+ok("RFC-0145 D16: nur die Kontoverwaltung legt eine Freigabe an",
+   st.is_account_admin(doc, admin, "A") and not st.is_account_admin(doc, resp, "A")
+   and not st.is_account_admin(doc, prov, "A") and not st.is_account_admin(doc, admin, "B")
+   and not st.is_account_admin(doc, other, "A"))
 
 print("\n=== Was unter einem Kontext bestellbar ist ===")
 empty = {"number": "", "positions": []}

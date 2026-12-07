@@ -101,6 +101,16 @@ def visible_roots(doc, who, aid):
     return out
 
 
+def is_account_admin(doc, who, aid):
+    """Die Kontoverwaltung dieses Kontos: Ansprechpartner mit der Rolle
+    account_admin an der Wurzel. Nur sie bekommt das Ticket einer Freigabe
+    (RFC-0145 D16), der Dienstleister nicht."""
+    acc = doc.get("accounts", {}).get(aid)
+    if acc is None or who.provider or who.account != aid:
+        return False
+    return any(n == acc["root"] and r == "account_admin" for n, r in who.duties)
+
+
 def children(doc, oid):
     return sorted((k for k, n in doc.get("nodes", {}).items() if n.get("parent") == oid),
                   key=lambda k: (doc["nodes"][k].get("title") or "").lower())

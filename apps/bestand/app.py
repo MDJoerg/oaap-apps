@@ -40,7 +40,7 @@ import twinv1 as tw
 
 APP_NAME = "Bestand"
 APP_ID = "bestand"
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 PORT = 8000
 DATA_DIR = os.environ.get("BESTAND_DATA_DIR", "/data")
 STORE = os.path.join(DATA_DIR, "bestand.json")
@@ -356,8 +356,66 @@ def page_account(doc, who, aid, focus, ctx, notice="", error="", problems=()):
     head = af.pagehead(acc["title"], '<a class="oaap-btn" href="./">Alle Konten</a>' if who.provider else "")
     body = (head + af.msg(notice) + af.msg(error, error=True)
             + f'<div class="be-cols">{left}{middle}{right}</div>'
-            + orders_card(doc, who, aid))
+            + orders_card(doc, who, aid) + shares_card(doc, who, aid))
     return render(acc["title"], body, obj=f"Konto:{aid}")
+
+
+def shares_card(doc, who, aid):
+    """Freigabe für die eigene Plattform des Kunden (RFC-0145 §14.2): die
+    Kontoverwaltung legt sie an und sieht das Ticket einmal (D16); der
+    Dienstleister sieht, dass es sie gibt, und kann sie beenden."""
+    admin = st.is_account_admin(doc, who, aid)
+    if not (admin or who.provider):
+        return ""
+    try:
+        mine = [s for s in (tw.call("GET", "/shares") or {}).get("shares") or []
+                if s.get("ref") == aid]
+    except tw.TwinError as exc:
+        return af.card("Freigabe für Ihre Plattform", af.msg(exc.sentence(), True))
+    rows = []
+    for s in mine:
+        if s.get("ended"):
+            state = f"beendet {esc(s['ended'][:16].replace('T', ' '))}"
+            act = ""
+        else:
+            seen = ((s.get("state") or {}).get("checked_at") or "")[:16].replace("T", " ")
+            state = "läuft" + (f", zuletzt gelesen {esc(seen)}" if seen else ", noch nicht eingelöst")
+            act = (f'<form method="post" action="freigabe-beenden" style="display:inline">'
+                   f'<input type="hidden" name="id" value="{esc(aid)}">'
+                   f'<input type="hidden" name="share" value="{esc(s["id"])}">'
+                   '<button type="submit">beenden</button></form>')
+        rows.append(f"<tr><td class='oaap-minor'>{esc(s['created'][:16].replace('T', ' '))}</td>"
+                    f"<td>{state}</td><td>{act}</td></tr>")
+    table = af.table("<tr><th>Angelegt</th><th>Stand</th><th></th></tr>", "".join(rows),
+                     "Noch keine Freigabe.")
+    text = ('<p class="oaap-muted">Mit einer Freigabe bekommt Ihre eigene OAAP-Plattform eine '
+            'Kopie dieses Bestands, die sich selbst aktuell hält: Ihre Plattform holt die '
+            'Änderungen ab. Bestellt wird weiter hier. Die Kopie enthält die Knoten, ihre Formulare '
+            'und die E-Mail der Ansprechpartner (für Rückfragen zur Bestellung).</p>')
+    live = any(not s.get("ended") for s in mine)
+    form = ""
+    if admin and not live:
+        form = ('<form method="post" action="freigabe">'
+                f'<input type="hidden" name="id" value="{esc(aid)}">'
+                '<button type="submit" class="primary">Freigabe für meine Plattform anlegen</button>'
+                '</form>')
+    elif who.provider and not live:
+        form = '<p class="oaap-muted">Eine Freigabe legt die Kontoverwaltung des Kunden an.</p>'
+    return af.card("Freigabe für Ihre Plattform", text + table + form)
+
+
+def page_ticket(aid, title, ticket, until):
+    body = (af.pagehead(f"Ticket für {title}",
+                        f'<a class="oaap-btn" href="konto?id={esc(aid)}">Zurück zum Konto</a>')
+            + af.card("Nur jetzt sichtbar", (
+                "<p><strong>Geben Sie dieses Ticket Ihrem Plattform-Administrator.</strong> Er fügt "
+                "es auf Ihrer OAAP-Plattform unter <em>Integration → Eingehende Freigaben</em> ein. "
+                f"Einlösbar bis {esc((until or '')[:16].replace('T', ' '))} UTC, genau einmal. "
+                "Danach zeigt diese Seite es nie wieder; geht es verloren, beenden Sie die "
+                "Freigabe und legen eine neue an.</p>"
+                f'<textarea readonly rows="6" style="width:100%;font-family:monospace">{esc(ticket)}</textarea>'),
+                "oaap-warn"))
+    return render(f"Ticket für {title}", body)
 
 
 def orders_card(doc, who, aid):
@@ -626,6 +684,42 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/uebernehmen":
                 self.submit(doc, who, aid, focus, cart)
+                return
+            if path == "/freigabe":
+                if not st.is_account_admin(doc, who, aid):
+                    self.nothing()
+                    return
+                acc = doc["accounts"][aid]
+                host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+                try:
+                    res = tw.call("POST", "/shares", {
+                        "root": tw.urn(acc["root"]), "ref": aid, "title": acc["title"],
+                        "site": "https://" + host.split(",")[0].strip() if host else ""})
+                except tw.TwinError as exc:
+                    self.send_html(200, page_account(doc, who, aid, focus, "",
+                                                     error=f"Keine Freigabe: {exc.sentence()}"))
+                    return
+                self.send_html(200, page_ticket(aid, acc["title"], res.get("ticket") or "",
+                                                res.get("until")))
+                return
+            if path == "/freigabe-beenden":
+                sid = form.get("share", "")
+                if not (who.provider or st.is_account_admin(doc, who, aid)):
+                    self.nothing()
+                    return
+                try:
+                    mine = [s for s in (tw.call("GET", "/shares") or {}).get("shares") or []
+                            if s.get("ref") == aid and s.get("id") == sid]
+                    if not mine:
+                        raise st.Refused("Diese Freigabe gibt es in diesem Konto nicht.")
+                    tw.call("POST", f"/shares/{urllib.parse.quote(sid, safe='')}/end", {})
+                except (st.Refused, tw.TwinError) as exc:
+                    why = exc.sentence() if isinstance(exc, tw.TwinError) else str(exc)
+                    self.send_html(200, page_account(doc, who, aid, focus, "", error=why))
+                    return
+                self.send_html(200, page_account(doc, who, aid, focus, "",
+                                                 notice="Freigabe beendet. Ihre Plattform behält "
+                                                        "die Kopie, sie bekommt nichts mehr."))
                 return
         self.nothing()
 
