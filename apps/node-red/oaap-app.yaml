@@ -1,11 +1,11 @@
-oaap_manifest: "0.23"
+oaap_manifest: "0.28"
 
 app:
   id: node-red
   name: Node-RED (Flows)
-  version: 0.1.0
+  version: 0.2.1
   type: wrapped
-  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufe 1): verbinden, umrechnen, Dashboards in Echtzeit. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus."
+  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufe 2): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus."
 
 care:
   # RFC-0071 §15: Node-RED und die Zusatzknoten auf exakte Versionen
@@ -54,6 +54,32 @@ identity:
 setup:
   path: /oaap/setup
 
+# RFC-0146 Stufe 2 (§12): die Türen der Knoten @oaap/node-red-platform.
+# Vorgänge eröffnen kann jede Instanz (RFC-0061 §3.2).
+cases:
+  submit: true
+
+# D9 (Manifest 0.28, Runtime 2.47): welche Zwillings-Typen und Ereignisse
+# eine Instanz nutzt, vergibt der Mandant je Instanz -- eine Halle braucht
+# andere als der Einkauf. Ohne Vergabe nichts.
+instance_rights:
+  twin: true
+  events: true
+
+# D10: MCP und KI über die Plattform nur als die Person, die den Flow über
+# HTTP-in anstößt -- die Schlüssel öffnen ohne ihre Zusicherung nichts.
+mcp_client:
+  use: true
+ai_client:
+  use: true
+
+# D10: für Flows ohne Person ein Modell über eine Destination ki, die der
+# Betreiber der Instanz zuordnet; der Schlüssel bleibt auf der Plattform.
+destinations:
+  - name: ki
+    kind: http
+    purpose: "Optional: KI-Gateway (OpenAI-Schnittstelle bis /v1) für den Knoten „oaap ai“ in Flows ohne angemeldete Person"
+
 config:
   - key: OAAP_NR_EDIT_GROUP
     label: "Realm-Gruppe, deren Mitglieder Flows bearbeiten, voller Pfad (z. B. /oaap-verwalter; leer = nur Gruppen der Einrichtungstür)"
@@ -97,3 +123,4 @@ docs:
       index.md: overview
       anmelden-und-rollen.md: concept
       einrichten.md: admin-guide
+      plattform-knoten.md: howto

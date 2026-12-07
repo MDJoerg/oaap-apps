@@ -1,0 +1,134 @@
+<!-- RFC-0146 Stufe 2 (§12.3): die Knoten zu den Türen der Plattform. Kein Knoten
+     hat ein Schlüsselfeld: die Plattform gibt der Instanz ihre Türen. -->
+<script type="text/javascript">
+  (function () {
+    const COLOR = "#9fc4e7";
+    const base = { category: "OAAP", color: COLOR, inputs: 1, outputs: 1, icon: "white-globe.svg" };
+    function def(type, extra) {
+      RED.nodes.registerType(type, Object.assign({}, base, extra, {
+        label: extra.label || function () { return this.name || type; },
+      }));
+    }
+    def("oaap case", {
+      defaults: { name: { value: "" }, mode: { value: "submit" }, title: { value: "" }, queue: { value: "" } },
+      label: function () { return this.name || (this.mode === "queues" ? "Eingänge" : "Vorgang eröffnen"); },
+    });
+    def("oaap twin", {
+      defaults: { name: { value: "" }, operation: { value: "query" }, objectType: { value: "" },
+        fields: { value: "" }, limit: { value: 100 } },
+      label: function () { return this.name || ("Zwilling " + this.operation + (this.objectType ? " " + this.objectType : "")); },
+    });
+    def("oaap event out", {
+      outputs: 1,
+      defaults: { name: { value: "" }, eventType: { value: "" }, subject: { value: "" }, to: { value: "" } },
+      label: function () { return this.name || this.eventType || "Ereignis senden"; },
+    });
+    def("oaap event in", {
+      inputs: 0,
+      defaults: { name: { value: "" }, eventType: { value: "" }, every: { value: 30 } },
+      label: function () { return this.name || this.eventType || "Ereignisse empfangen"; },
+    });
+    def("oaap ai", {
+      defaults: { name: { value: "" }, model: { value: "", required: true }, system: { value: "" },
+        gateway: { value: "" }, temperature: { value: "" } },
+      label: function () { return this.name || ("KI " + (this.model || "")); },
+    });
+    def("oaap mcp", {
+      defaults: { name: { value: "" }, gateway: { value: "" }, view: { value: "", required: true }, tool: { value: "" } },
+      label: function () { return this.name || ("MCP " + (this.tool || this.view || "")); },
+    });
+  })();
+</script>
+
+<script type="text/html" data-template-name="oaap case">
+  <div class="form-row"><label for="node-input-name">Name</label><input type="text" id="node-input-name"></div>
+  <div class="form-row"><label for="node-input-mode">Aktion</label>
+    <select id="node-input-mode"><option value="submit">Vorgang eröffnen</option><option value="queues">Eingänge lesen</option></select></div>
+  <div class="form-row"><label for="node-input-title">Titel</label><input type="text" id="node-input-title" placeholder="sonst msg.topic oder msg.payload.title"></div>
+  <div class="form-row"><label for="node-input-queue">Eingang</label><input type="text" id="node-input-queue" placeholder="eingang"></div>
+</script>
+<script type="text/html" data-help-name="oaap case">
+  <p>Eröffnet einen Vorgang in den Vorgängen des Mandanten oder liest deren Eingänge.</p>
+  <h3>Eingang</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">object | string</span></dt>
+    <dd><code>{title, body, queue, object}</code>; ein Text wird zum Inhalt.</dd>
+    <dt class="optional">topic <span class="property-type">string</span></dt><dd>Titel, wenn payload keinen nennt.</dd>
+  </dl>
+  <h3>Ausgang</h3><p><code>msg.payload</code>: die Antwort, darin <code>number</code> des Vorgangs.</p>
+  <p>Braucht nichts Eingetragenes: die Instanz hat die Tür <code>cases.submit</code> aus ihrem Paket.</p>
+</script>
+
+<script type="text/html" data-template-name="oaap twin">
+  <div class="form-row"><label for="node-input-name">Name</label><input type="text" id="node-input-name"></div>
+  <div class="form-row"><label for="node-input-operation">Operation</label>
+    <select id="node-input-operation">
+      <option value="query">Objekte eines Typs</option><option value="get">Objekt lesen</option>
+      <option value="by-key">Objekt über Schlüssel</option><option value="batch">Schreiben (Batch)</option>
+      <option value="status">Status setzen</option><option value="types">Meine Typen</option>
+    </select></div>
+  <div class="form-row"><label for="node-input-objectType">Typ</label><input type="text" id="node-input-objectType" placeholder="z. B. StockArticle"></div>
+  <div class="form-row"><label for="node-input-fields">Felder</label><input type="text" id="node-input-fields" placeholder="a,b,c (leer: alle)"></div>
+  <div class="form-row"><label for="node-input-limit">Höchstens</label><input type="number" id="node-input-limit"></div>
+</script>
+<script type="text/html" data-help-name="oaap twin">
+  <p>Liest und schreibt im digitalen Zwilling des Mandanten, über <code>/twin/v1</code>.</p>
+  <p>Welche Typen diese Instanz lesen oder schreiben darf, vergibt der Mandant <b>je Instanz</b>
+     (<code>oaap app rights &lt;instanz&gt; grant read|write &lt;Typ&gt;</code>). Ohne Vergabe antwortet der Zwilling 403.</p>
+  <dl class="message-properties">
+    <dt>payload</dt><dd>query: <code>{type, where, fields, limit, cursor}</code> (optional) · get: Kennung · by-key: Schlüssel ·
+      batch: <code>{id, operations}</code> · status: <code>{id, to, reason}</code></dd>
+    <dt class="optional">operation</dt><dd>überschreibt die Einstellung.</dd>
+  </dl>
+</script>
+
+<script type="text/html" data-template-name="oaap event out">
+  <div class="form-row"><label for="node-input-name">Name</label><input type="text" id="node-input-name"></div>
+  <div class="form-row"><label for="node-input-eventType">Typ</label><input type="text" id="node-input-eventType" placeholder="app.nodered.&lt;instanz&gt;.alarm.raised.v1"></div>
+  <div class="form-row"><label for="node-input-subject">Subject</label><input type="text" id="node-input-subject" placeholder="sonst msg.topic"></div>
+  <div class="form-row"><label for="node-input-to">An Instanz</label><input type="text" id="node-input-to" placeholder="nur bei adressierten Typen"></div>
+</script>
+<script type="text/html" data-help-name="oaap event out">
+  <p>Veröffentlicht ein Ereignis im Format CloudEvents, mit <code>msg.payload</code> als <code>data</code>.</p>
+  <p>Ein Typ muss der Instanz vergeben sein und unter ihrem eigenen Namensraum liegen
+     (<code>oaap app rights &lt;instanz&gt; grant publish &lt;Typ&gt; --title …</code>).</p>
+</script>
+
+<script type="text/html" data-template-name="oaap event in">
+  <div class="form-row"><label for="node-input-name">Name</label><input type="text" id="node-input-name"></div>
+  <div class="form-row"><label for="node-input-eventType">Nur Typ</label><input type="text" id="node-input-eventType" placeholder="leer: alle vergebenen"></div>
+  <div class="form-row"><label for="node-input-every">Alle (s)</label><input type="number" id="node-input-every" min="5"></div>
+</script>
+<script type="text/html" data-help-name="oaap event in">
+  <p>Liest den Feed der Ereignisse, die dieser Instanz zustehen, und sendet je Ereignis eine Nachricht:
+     <code>topic</code> = Typ, <code>payload</code> = <code>data</code>, <code>event</code> = das ganze Ereignis.</p>
+  <p>Empfangen darf die Instanz, was ihr vergeben ist (<code>grant subscribe</code>); Typen anderer Apps
+     brauchen dazu deren Freigabe im Mandanten. Der Lesezeiger überlebt einen Neustart.</p>
+</script>
+
+<script type="text/html" data-template-name="oaap ai">
+  <div class="form-row"><label for="node-input-name">Name</label><input type="text" id="node-input-name"></div>
+  <div class="form-row"><label for="node-input-model">Modell</label><input type="text" id="node-input-model"></div>
+  <div class="form-row"><label for="node-input-system">Anweisung</label><input type="text" id="node-input-system"></div>
+  <div class="form-row"><label for="node-input-gateway">KI-Gateway</label><input type="text" id="node-input-gateway" placeholder="nur bei mehreren"></div>
+  <div class="form-row"><label for="node-input-temperature">Temperatur</label><input type="text" id="node-input-temperature" placeholder="0.2"></div>
+</script>
+<script type="text/html" data-help-name="oaap ai">
+  <p>Fragt ein Modell. Ist der Instanz eine <b>Destination ki</b> zugeordnet, geht die Frage dorthin –
+     auch in Flows ohne Person; der Schlüssel bleibt auf der Plattform.</p>
+  <p>Sonst nur <b>im Auftrag einer angemeldeten Person</b>: der Flow beginnt mit HTTP-in hinter der Plattform,
+     und der Knoten reicht deren Zusicherung weiter. Ohne Person hält er mit einem Satz an.</p>
+  <p><code>msg.payload</code>: Text oder eine Liste von Nachrichten. Ausgang: Antworttext, <code>msg.ai</code> die ganze Antwort.</p>
+</script>
+
+<script type="text/html" data-template-name="oaap mcp">
+  <div class="form-row"><label for="node-input-name">Name</label><input type="text" id="node-input-name"></div>
+  <div class="form-row"><label for="node-input-gateway">MCP-Gateway</label><input type="text" id="node-input-gateway" placeholder="nur bei mehreren"></div>
+  <div class="form-row"><label for="node-input-view">Sicht</label><input type="text" id="node-input-view"></div>
+  <div class="form-row"><label for="node-input-tool">Werkzeug</label><input type="text" id="node-input-tool" placeholder="leer: Werkzeuge auflisten"></div>
+</script>
+<script type="text/html" data-help-name="oaap mcp">
+  <p>Ruft ein Werkzeug an einem MCP-Gateway des Mandanten – nur <b>als die angemeldete Person</b>, die den Flow
+     über HTTP-in angestoßen hat, mit ihren Rechten. Ohne Person gibt es kein MCP.</p>
+  <p><code>msg.payload</code>: die Argumente des Werkzeugs. Ausgang: das Ergebnis.</p>
+</script>

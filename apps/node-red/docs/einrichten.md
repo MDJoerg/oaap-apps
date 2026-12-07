@@ -49,3 +49,35 @@ Alles liegt im Speicher `data`: Flows, Projekte, Zugangsspeicher. Projekte
 können zusätzlich nach Forgejo gepusht werden (Versionierung im Editor
 unter „Projekte“). Test → Produktion über einen freigegebenen Commit folgt
 mit RFC-0146 Stufe 3.
+
+## Rechte je Instanz
+
+Was eine Instanz im Zwilling und bei den Ereignissen darf, vergibst Du je
+Instanz. Bis die Seite im Portal kommt, auf dem Knoten:
+
+```
+oaap app rights <instanz>
+oaap app rights <instanz> grant read StockArticle
+oaap app rights <instanz> grant write Messwert
+oaap app rights <instanz> grant publish app.nodered.<instanz>.alarm.raised.v1 --title "Alarm ausgelöst"
+oaap app rights <instanz> grant subscribe app.vorgaenge.case.statuschanged.v1 --why "Status der eigenen Vorgänge"
+oaap app rights <instanz> revoke read StockArticle
+```
+
+- **read / write**: ein Typ des Zwillings. Schreiben heißt: Die Instanz
+  legt Objekte des Typs an und schreibt deren Gruppen, wie ein
+  Integrations-Client.
+- **publish**: ein eigener Typ der Instanz, immer unter
+  `app.nodered.<instanz ohne Bindestriche>.`.
+- **subscribe**: ein Typ, den die Instanz empfängt. Typen anderer Apps
+  brauchen zusätzlich deren Freigabe (`oaap events grant`).
+
+Die erste Vergabe startet die Instanz einmal neu, damit sie ihren Schlüssel
+bekommt. Jede Vergabe und jeder Entzug steht im Audit-Log des Mandanten.
+
+## Ein Modell für Flows ohne Person
+
+Für den Knoten „oaap ai“ in Flows ohne angemeldete Person ordnest Du der
+Instanz eine Destination `ki` zu (`oaap destination bind <instanz> <destination>`).
+Ohne sie fragt der Knoten das KI-Gateway nur im Auftrag einer Person.
+

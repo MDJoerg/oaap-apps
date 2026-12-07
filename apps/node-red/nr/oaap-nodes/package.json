@@ -1,0 +1,17 @@
+{
+  "name": "@oaap/node-red-platform",
+  "version": "0.2.1",
+  "description": "OAAP platform doors for Node-RED flows: case, twin, events, AI, MCP (RFC-0146 stage 2)",
+  "license": "Apache-2.0",
+  "private": true,
+  "keywords": ["node-red"],
+  "node-red": {
+    "version": ">=5.0.0",
+    "nodes": {
+      "oaap-platform": "platform.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

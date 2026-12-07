@@ -23,6 +23,12 @@ ohne zweite Passwortabfrage in den Editor. Ob Du bearbeiten darfst,
 entscheiden Deine **Gruppen** beim Anmeldedienst:
 [Anmelden und Rollen](anmelden-und-rollen.md).
 
+## Knoten der Plattform
+
+Die Gruppe **OAAP** in der Palette eröffnet Vorgänge, liest und schreibt im
+Zwilling, sendet und empfängt Ereignisse und fragt KI und MCP:
+[Knoten der Plattform](plattform-knoten.md).
+
 ## Was die Plattform festlegt
 
 - Der Knoten **Exec** (Befehle im Container ausführen) fehlt immer.
