@@ -53,7 +53,10 @@ mit RFC-0146 Stufe 3.
 ## Rechte je Instanz
 
 Was eine Instanz im Zwilling und bei den Ereignissen darf, vergibst Du je
-Instanz. Bis die Seite im Portal kommt, auf dem Knoten:
+Instanz: im Portal auf der Seite der Instanz, Reiter **Netz**, Karte
+**Rechte je Instanz** (ab Plattform 0.1.488). Dort steht jedes Recht mit
+„Entziehen“, darunter je Art ein Formular. Vergeben dürfen der Server-Admin
+und der Mandanten-Admin. Auf dem Knoten geht dasselbe so:
 
 ```
 oaap app rights <instanz>
@@ -67,6 +70,10 @@ oaap app rights <instanz> revoke read StockArticle
 - **read / write**: ein Typ des Zwillings. Schreiben heißt: Die Instanz
   legt Objekte des Typs an und schreibt deren Gruppen, wie ein
   Integrations-Client.
+  Noch eine Grenze: Bei einem Typ einer anderen App (etwa `StockArticle`
+  aus dem Sortiment) legt die Instanz heute kein Objekt an, weil die Gruppe
+  dieser App für sie nicht freigegeben ist (RFC-0146 F10, Entscheidung D11
+  offen). Lesen geht.
 - **publish**: ein eigener Typ der Instanz, immer unter
   `app.nodered.<instanz ohne Bindestriche>.`.
 - **subscribe**: ein Typ, den die Instanz empfängt. Typen anderer Apps
