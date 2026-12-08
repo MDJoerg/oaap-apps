@@ -7,6 +7,7 @@ const door = require("./door");
 const config = require("./config");
 const { Git, readOnly } = require("./git");
 const steps = require("./steps");
+const targets = require("./targets");
 
 const MAX_BODY = 64 * 1024;
 
@@ -80,6 +81,12 @@ module.exports = function (RED) {
     const kind = String(req.query.kind || "");
     if (kind === "git" || kind === "release") {
       return git.status(running).then((st) => send(res, 200, steps.gitView(kind, st, production, readOnly(env, memory))))
+        .catch((e) => { RED.log.error("oaap-setup: " + e); send(res, 500, { v: 1, error: "internal" }); });
+    }
+    // Stufe 4 (D5/D21): die Ziele der laufenden Flows, nur Schema, Host, Port.
+    // Bewusst ein Eintrag (id flows), keine Listen-Abfrage: die nennt nie eine Adresse.
+    if (kind === "targets") {
+      return running().then((flows) => send(res, 200, targets.of(flows)))
         .catch((e) => { RED.log.error("oaap-setup: " + e); send(res, 500, { v: 1, error: "internal" }); });
     }
     const [code, doc] = door.get(kind, String(req.query.id || ""), configGroup(), memory);

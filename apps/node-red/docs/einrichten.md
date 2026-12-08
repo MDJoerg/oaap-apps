@@ -84,6 +84,38 @@ mit echten. Knoten mit Zugangsdaten haben nach der ersten Freigabe in
 Produktion leere Felder; Adressen und Schlüssel daher am besten aus
 Umgebungswerten (`${OAAP_…}`) oder Destinationen nehmen.
 
+## 7. Dashboard ohne Anmeldung und Ziele (ab 0.4.0, Plattform 0.1.492)
+
+**Hallenanzeige.** Das Dashboard einer Instanz lässt sich ohne Anmeldung
+öffnen: im Portal auf der Seite der Instanz, Reiter **Zugang**, Karte
+**Ohne Anmeldung**, mit dem Haken als zweiter Bestätigung. Auf der
+Kommandozeile:
+
+```
+sudo oaap app public <instanz> open /dashboard --confirm-public
+sudo oaap app public <instanz> close /dashboard
+```
+
+Geöffnet wird immer das **ganze** Dashboard. Dashboard 2.0 schickt jedem
+Betrachter alle Seiten und alle Werte. Für eine Hallenanzeige nimmst Du
+deshalb eine eigene Instanz, die nur zeigt, was dort hängen darf.
+Knöpfe und Eingaben bleiben bedienbar: Wer die Adresse kennt, kann damit
+Flows auslösen. Der Editor und die HTTP-Eingänge bleiben hinter der
+Anmeldung. Die Plattform bremst die offene Route wie jede öffentliche
+(Karte **Drosselung öffentlicher Routen**). Eine Generalprobe öffnet nie;
+Wartung und die Anmeldepflicht der Instanz gehen vor.
+
+**Ziele nach außen.** Reiter **Netz**, Karte **Ziele nach außen**, zeigt,
+mit wem die laufenden Flows sprechen: HTTP, MQTT, TCP, UDP, WebSocket und
+Knoten erlaubter Zusatzmodule mit Host und Port. Gezeigt werden nur Schema,
+Host und Port, nie Pfad, Query oder Benutzer. Ziele, die erst zur Laufzeit
+feststehen (`msg.url`, `{{…}}`, `${…}`), stehen nur mit ihrem Knotentyp da.
+Gelesen wird auf Knopfdruck und nach jeder Freigabe aus Test:
+
+```
+sudo oaap app targets <instanz>
+```
+
 ## Rechte je Instanz
 
 Was eine Instanz im Zwilling und bei den Ereignissen darf, vergibst Du je

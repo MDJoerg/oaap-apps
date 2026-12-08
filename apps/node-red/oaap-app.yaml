@@ -1,11 +1,11 @@
-oaap_manifest: "0.28"
+oaap_manifest: "0.29"
 
 app:
   id: node-red
   name: Node-RED (Flows)
-  version: 0.3.0
+  version: 0.4.0
   type: wrapped
-  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufen 2-3): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus. Flows einer Testinstanz liegen als Projekt in einem Forgejo-Repository des Mandanten; eine Promotion bringt genau den deployten Commit nach Produktion, wo niemand bearbeitet."
+  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufen 2-4): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus. Flows einer Testinstanz liegen als Projekt in einem Forgejo-Repository des Mandanten; eine Promotion bringt genau den deployten Commit nach Produktion, wo niemand bearbeitet. Das Dashboard einer Instanz lässt sich ohne Anmeldung öffnen (Hallenanzeige); die Instanzseite nennt die Ziele, mit denen die Flows nach außen sprechen."
 
 care:
   # RFC-0071 §15: Node-RED und die Zusatzknoten auf exakte Versionen
@@ -32,10 +32,14 @@ routes:
   - path: /editor
     roles: [admin, keyuser]
     service: nr
-  # D7: Dashboard 2.0. Eine öffentliche Seite je Instanz folgt mit Stufe 4.
+  # D7: Dashboard 2.0. Stufe 4 (D18-D20): der Mandanten-Admin oder der
+  # Betreiber öffnet das GANZE Dashboard einer Instanz ohne Anmeldung --
+  # Dashboard 2.0 schickt jedem Betrachter alle Seiten. Eingaben bleiben
+  # möglich (D19). Ein Knoten vor Manifest 0.29 ignoriert den Schlüssel.
   - path: /dashboard
     roles: [admin, keyuser, user]
     service: nr
+    may_be_public: true
   # HTTP-Eingänge der Flows. Die Einrichtungstür /oaap/setup liegt darunter;
   # sie öffnet nur mit OAAP_SETUP_KEY, den allein die Plattform kennt.
   - path: /

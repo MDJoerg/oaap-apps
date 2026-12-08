@@ -26,6 +26,8 @@ const fs = require("fs");
 const path = require("path");
 
 const KINDS = ["editors", "git", "release"];
+// Nur zu lesen (GET ?kind=targets&id=flows, Stufe 4): was die Flows nach außen ansprechen.
+const READ_KINDS = ["targets"];
 const ITEM_FIELDS = { editors: ["kind", "id"], git: ["kind", "id", "url"], release: ["kind", "id"] };
 const SHA = /^[0-9a-f]{40}$/;
 const SECRET_FIELDS = ["key", "token", "secret", "password", "credentials"];
@@ -115,7 +117,7 @@ function list(body, field) {
 }
 
 function get(kind, id, configGroup, memory) {
-  if (!kind) return [200, { v: 1, kinds: KINDS }];
+  if (!kind) return [200, { v: 1, kinds: KINDS.concat(READ_KINDS) }];
   if (!KINDS.includes(kind)) return [200, { v: 1, kind, id, state: "absent", ready: false, note: "unknown kind" }];
   const on = editorGroups(configGroup, memory).has(id);
   return [200, { v: 1, kind, id, state: on ? "present" : "absent", ready: on,
