@@ -61,7 +61,7 @@ und der Mandanten-Admin. Auf dem Knoten geht dasselbe so:
 ```
 oaap app rights <instanz>
 oaap app rights <instanz> grant read StockArticle
-oaap app rights <instanz> grant write Messwert
+oaap app rights <instanz> grant write StockArticle --group sortiment.article
 oaap app rights <instanz> grant publish app.nodered.<instanz>.alarm.raised.v1 --title "Alarm ausgelöst"
 oaap app rights <instanz> grant subscribe app.vorgaenge.case.statuschanged.v1 --why "Status der eigenen Vorgänge"
 oaap app rights <instanz> revoke read StockArticle
@@ -70,10 +70,10 @@ oaap app rights <instanz> revoke read StockArticle
 - **read / write**: ein Typ des Zwillings. Schreiben heißt: Die Instanz
   legt Objekte des Typs an und schreibt deren Gruppen, wie ein
   Integrations-Client.
-  Noch eine Grenze: Bei einem Typ einer anderen App (etwa `StockArticle`
-  aus dem Sortiment) legt die Instanz heute kein Objekt an, weil die Gruppe
-  dieser App für sie nicht freigegeben ist (RFC-0146 F10, Entscheidung D11
-  offen). Lesen geht.
+  Ein neues Objekt braucht eine Gruppe seines Typs: Nenne sie beim
+  Schreiben mit (`--group`, im Portal das Feld *Gruppe*). Die Instanz legt
+  damit eigene Objekte an; Gruppen, die eine andere App angelegt hat,
+  bleiben deren.
 - **publish**: ein eigener Typ der Instanz, immer unter
   `app.nodered.<instanz ohne Bindestriche>.`.
 - **subscribe**: ein Typ, den die Instanz empfängt. Typen anderer Apps
