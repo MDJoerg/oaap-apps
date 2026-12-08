@@ -1,4 +1,4 @@
-# RFC-0146 Stufen 1-2: Node-RED auf einen exakten Tag festgenagelt, die geprüften
+# RFC-0146 Stufen 1-3: Node-RED auf einen exakten Tag festgenagelt, die geprüften
 # Zusatzknoten (D3) mit exakten Versionen eingebaut.
 FROM nodered/node-red:5.0.10
 
@@ -7,6 +7,7 @@ RUN npm install --no-audit --no-fund --omit=dev --save-exact \
 
 # Erst nach npm install: sonst räumt npm das nicht gelistete Paket wieder weg.
 COPY --chown=node-red:node-red oaap-setup/package.json oaap-setup/index.js oaap-setup/door.js oaap-setup/config.js \
+     oaap-setup/git.js oaap-setup/steps.js \
      /usr/src/node-red/node_modules/@oaap/node-red-setup/
 # RFC-0146 Stufe 2: die Knoten zu den Türen der Plattform (§12.3).
 COPY --chown=node-red:node-red oaap-nodes/package.json oaap-nodes/platform.js oaap-nodes/platform.html oaap-nodes/doors.js      /usr/src/node-red/node_modules/@oaap/node-red-platform/

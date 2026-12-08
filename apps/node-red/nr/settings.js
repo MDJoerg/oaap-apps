@@ -3,6 +3,8 @@
 const path = require("path");
 const oaap = require(path.join(__dirname, "node_modules", "@oaap", "node-red-setup", "config.js"));
 const door = require(path.join(__dirname, "node_modules", "@oaap", "node-red-setup", "door.js"));
+const git = require(path.join(__dirname, "node_modules", "@oaap", "node-red-setup", "git.js"));
+const crypto = require("crypto");
 
 const env = process.env;
 const issuer = (env.OAAP_OIDC_ISSUER || "").replace(/\/+$/, "");
@@ -68,15 +70,19 @@ if (issuer && env.OAAP_OIDC_CLIENT_ID && env.OAAP_OIDC_CLIENT_SECRET && origin) 
       verify: function (iss, profile, done) {
         const claims = (profile && profile._json) || {};
         const name = claims.preferred_username || profile.username || profile.id;
-        const perm = oaap.permissionFor(claims.groups, door.editorGroups(env.OAAP_NR_EDIT_GROUP, memory));
+        // D15 (RFC-0146 §13): eine Produktionsinstanz, die einen Stand aus
+        // Test bekam, bearbeitet niemand -- Änderungen gehen über Test.
+        const ro = git.readOnly(env, memory);
+        const perm = ro ? "read" : oaap.permissionFor(claims.groups, door.editorGroups(env.OAAP_NR_EDIT_GROUP, memory));
         permissions.set(name, perm);
-        console.log("oaap-node-red: sign-in " + name + " -> " + (perm === "*" ? "edit" : "read"));
+        console.log("oaap-node-red: sign-in " + name + " -> " + (perm === "*" ? "edit" : "read") + (ro ? " (production, released)" : ""));
         done(null, { username: name });
       },
     },
   };
   adminAuth.users = function (user) {
-    return Promise.resolve({ username: user, permissions: permissions.get(user) || "read" });
+    const perm = git.readOnly(env, memory) ? "read" : (permissions.get(user) || "read");
+    return Promise.resolve({ username: user, permissions: perm });
   };
 } else {
   // Ohne Realm-Client meldet sich niemand im Editor an (oaap idp app <connector> --instance <name>).
@@ -84,5 +90,13 @@ if (issuer && env.OAAP_OIDC_CLIENT_ID && env.OAAP_OIDC_CLIENT_SECRET && origin) 
   adminAuth.type = "credentials";
   adminAuth.users = [];
 }
+// RFC-0146 Stufe 3: allein die Einrichtungstür im selben Prozess lädt nach
+// einer Freigabe die Flows neu (F3); der Schlüssel steht nirgends auf der Platte.
+adminAuth.tokens = function (token) {
+  const want = Buffer.from(oaap.localToken(), "utf8");
+  const got = Buffer.from(String(token || ""), "utf8");
+  const ok = got.length === want.length && crypto.timingSafeEqual(got, want);
+  return Promise.resolve(ok ? { username: "oaap-platform", permissions: "*" } : null);
+};
 settings.adminAuth = adminAuth;
 module.exports = settings;

@@ -3,9 +3,9 @@ oaap_manifest: "0.28"
 app:
   id: node-red
   name: Node-RED (Flows)
-  version: 0.2.1
+  version: 0.3.0
   type: wrapped
-  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufe 2): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus."
+  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufen 2-3): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus. Flows einer Testinstanz liegen als Projekt in einem Forgejo-Repository des Mandanten; eine Promotion bringt genau den deployten Commit nach Produktion, wo niemand bearbeitet."
 
 care:
   # RFC-0071 §15: Node-RED und die Zusatzknoten auf exakte Versionen

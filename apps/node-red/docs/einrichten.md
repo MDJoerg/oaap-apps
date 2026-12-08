@@ -45,10 +45,44 @@ sonst kann Node-RED die gespeicherten Zugangsdaten nicht mehr lesen.
 
 ## 5. Sicherung
 
-Alles liegt im Speicher `data`: Flows, Projekte, Zugangsspeicher. Projekte
-können zusätzlich nach Forgejo gepusht werden (Versionierung im Editor
-unter „Projekte“). Test → Produktion über einen freigegebenen Commit folgt
-mit RFC-0146 Stufe 3.
+Alles liegt im Speicher `data`: Flows, Projekte, Zugangsspeicher, der
+eigene SSH-Schlüssel der Instanz (`/data/oaap/git`).
+
+## 6. Test → Produktion über Forgejo (ab 0.3.0, Plattform 0.1.491)
+
+Ein Paar aus Testinstanz `<name>-test` und Produktionsinstanz `<name>` im
+selben Mandanten, dazu ein Forgejo des Mandanten (ab 15.0.11+oaap.5) mit
+der Organisation des Mandanten.
+
+1. Testinstanz installieren (`--channel test`), im Editor unter
+   *Projekte* ein Projekt anlegen (ohne eigenes Remote).
+2. Repository anschließen:
+
+   ```
+   sudo oaap app flows connect <mandant>-<name>-test --forgejo <mandant>-git
+   ```
+
+   Die Plattform legt `<mandant>/<name>` in Forgejo an, trägt den
+   Schlüssel der Testinstanz als schreibenden Deploy-Schlüssel ein und
+   verbindet beide über einen App-Link. SSH bleibt dabei intern, kein Port
+   ist offen.
+3. Im Editor committen. Die Instanz pusht jeden neuen Commit selbst, binnen
+   einer halben Minute. Wer committet, steht als Autor im Commit.
+4. Promotion wie gewohnt (Portal oder `oaap app promote`). Mit geht genau
+   der Commit, den die Testinstanz läuft. Sind die deployten Flows nicht
+   committet oder noch nicht gepusht, lehnt die Promotion ab, bevor etwas
+   installiert ist.
+5. Zurück: `sudo oaap app flows release <mandant>-<name> --previous`.
+   Stand ansehen: `sudo oaap app flows status <instanz>`.
+
+Auf einer Produktionsinstanz, die einen Stand aus Test bekam, liest der
+Editor nur – auch für die Bearbeiter-Gruppe. Eine Produktionsinstanz ohne
+Testpartner bleibt bearbeitbar.
+
+**Zugangsdaten gehen nie mit.** Test spricht mit Testsystemen, Produktion
+mit echten. Knoten mit Zugangsdaten haben nach der ersten Freigabe in
+Produktion leere Felder; Adressen und Schlüssel daher am besten aus
+Umgebungswerten (`${OAAP_…}`) oder Destinationen nehmen.
 
 ## Rechte je Instanz
 

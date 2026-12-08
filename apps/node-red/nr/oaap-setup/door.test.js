@@ -21,7 +21,7 @@ test("only the setup key opens the door", () => {
 
 test("GET lists kinds and states", () => {
   const m = mem();
-  assert.deepEqual(door.get("", "", "/oaap-verwalter", m)[1].kinds, ["editors"]);
+  assert.deepEqual(door.get("", "", "/oaap-verwalter", m)[1].kinds, ["editors", "git", "release"]);
   assert.equal(door.get("editors", "/oaap-verwalter", "/oaap-verwalter", m)[1].state, "present");
   assert.equal(door.get("editors", "/Teams/halle", "/oaap-verwalter", m)[1].state, "absent");
 });

@@ -40,4 +40,14 @@ function origin(env) {
   return (/^https?:\/\//.test(first) ? first : "https://" + first).replace(/\/+$/, "");
 }
 
-module.exports = { palette, permissionFor, origin };
+// RFC-0146 Stufe 3: ein Schlüssel nur für diesen Prozess, damit die
+// Einrichtungstür die Flows nach einer Freigabe neu laden lässt
+// (adminAuth.tokens, F3). Er steht nirgends auf der Platte und gilt bis zum
+// nächsten Start; Einstellungsdatei und Plugin teilen ihn über globalThis.
+const LOCAL = Symbol.for("oaap.node-red.local-token");
+function localToken() {
+  if (!globalThis[LOCAL]) globalThis[LOCAL] = require("crypto").randomBytes(32).toString("hex");
+  return globalThis[LOCAL];
+}
+
+module.exports = { palette, permissionFor, origin, localToken };

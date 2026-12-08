@@ -1181,8 +1181,8 @@
       "id": "node-red",
       "name": "Node-RED (Flows)",
       "type": "wrapped",
-      "version": "0.2.1",
-      "released": "2026-12-07",
+      "version": "0.3.0",
+      "released": "2026-12-08",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/node-red"
@@ -1210,7 +1210,7 @@
         "sso"
       ],
       "summary": "Flows für den Mandanten — verbinden, umrechnen, Dashboards in Echtzeit; Anmeldung über den Realm, eine Gruppe je Instanz bearbeitet.",
-      "description": "Node-RED 5.0.10 mit Dashboard 2.0 (1.39.0) als OAAP-App (RFC-0146 Stufen 1-2), beides Apache-2.0. Ein Container; der Editor liegt unter /editor, das Dashboard unter /dashboard, HTTP-Eingänge der Flows unter /. Node-RED meldet selbst über den Realm des Mandanten an (identity.oidc_client, oaap idp app); bearbeiten darf, wer in OAAP_NR_EDIT_GROUP (Vorgabe /oaap-verwalter) oder einer über die Einrichtungstür (RFC-0104, Art editors) hinzugefügten Gruppe ist, alle anderen lesen. Exec ist entfernt, Function ohne fremde Module, der Palette-Manager ist aus und je Instanz auf eine Positivliste oder — nur für Test und Demo — offen schaltbar. Der Zugangsspeicher der Flows ist mit einem je Instanz erzeugten Schlüssel verschlüsselt. Die Knoten @oaap/node-red-platform eröffnen Vorgänge, lesen und schreiben im Zwilling, senden und empfangen Ereignisse und fragen KI und MCP; Zwillings- und Ereignistypen vergibt der Mandant je Instanz (Manifest 0.28 instance_rights, ab Plattform 0.1.487), KI und MCP über die Plattform nur im Auftrag einer angemeldeten Person, KI ohne Person über eine Destination ki. Gemessen am 07.12.2026 auf oaap-test.",
+      "description": "Node-RED 5.0.10 mit Dashboard 2.0 (1.39.0) als OAAP-App (RFC-0146 Stufen 1-3), beides Apache-2.0. Ein Container; der Editor liegt unter /editor, das Dashboard unter /dashboard, HTTP-Eingänge der Flows unter /. Node-RED meldet selbst über den Realm des Mandanten an (identity.oidc_client, oaap idp app); bearbeiten darf, wer in OAAP_NR_EDIT_GROUP (Vorgabe /oaap-verwalter) oder einer über die Einrichtungstür (RFC-0104, Art editors) hinzugefügten Gruppe ist, alle anderen lesen. Exec ist entfernt, Function ohne fremde Module, der Palette-Manager ist aus und je Instanz auf eine Positivliste oder — nur für Test und Demo — offen schaltbar. Der Zugangsspeicher der Flows ist mit einem je Instanz erzeugten Schlüssel verschlüsselt. Die Knoten @oaap/node-red-platform eröffnen Vorgänge, lesen und schreiben im Zwilling, senden und empfangen Ereignisse und fragen KI und MCP; Zwillings- und Ereignistypen vergibt der Mandant je Instanz (Manifest 0.28 instance_rights, ab Plattform 0.1.487), KI und MCP über die Plattform nur im Auftrag einer angemeldeten Person, KI ohne Person über eine Destination ki. Ab 0.3.0 (Plattform 0.1.491, Forgejo 15.0.11+oaap.5) liegen die Flows einer Testinstanz in einem Forgejo-Repository des Mandanten (SSH nur intern über einen App-Link); eine Promotion bringt genau den deployten Commit nach Produktion, wo niemand bearbeitet, Zugangsdaten gehen nie mit.",
       "links": [
         {
           "rel": "source",

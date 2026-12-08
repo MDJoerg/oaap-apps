@@ -8,8 +8,15 @@
 //
 // `id` ist der Gruppenpfad, wie er im Claim `groups` steht (mit führendem /).
 // Die Gruppe aus der Konfiguration ist immer `present`; `remove` nimmt nur,
-// was diese Tür angelegt hat. Projekt-Remote und Deploy-Schlüssel folgen mit
-// Stufe 3 (RFC-0146 §7).
+// was diese Tür angelegt hat.
+//
+// RFC-0146 Stufe 3 (§13), behandelt in index.js mit git.js:
+//
+//     {"kind": "git", "id": "remote", "url": "ssh://git@host:2222/org/repo.git"}
+//     {"kind": "release", "id": "<commit, 40 hex>"}
+//
+// `GET ?kind=git` nennt den öffentlichen Schlüssel der Instanz, das aktive
+// Projekt, den Commit und ob er deployt und gepusht ist; nie den privaten.
 //
 // Geprüft wird nur der Schlüssel (Authorization: Bearer <OAAP_SETUP_KEY>);
 // Identitäts-Kopfzeilen liest diese Tür nie.
@@ -18,8 +25,9 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
-const KINDS = ["editors"];
-const ITEM_FIELDS = { editors: ["kind", "id"] };
+const KINDS = ["editors", "git", "release"];
+const ITEM_FIELDS = { editors: ["kind", "id"], git: ["kind", "id", "url"], release: ["kind", "id"] };
+const SHA = /^[0-9a-f]{40}$/;
 const SECRET_FIELDS = ["key", "token", "secret", "password", "credentials"];
 const GROUP = /^\/[^\s,\x00-\x1f\x7f]{1,199}$/;
 const MAX_ITEMS = 50;
@@ -93,6 +101,8 @@ function check(item) {
   for (const f of Object.keys(item)) {
     if (!ITEM_FIELDS[kind].includes(f)) return "unknown field " + JSON.stringify(f);
   }
+  if (kind === "git") return id === "remote" ? (typeof item.url === "string" ? null : "git remote needs url") : "git knows only the id remote";
+  if (kind === "release") return SHA.test(id) ? null : "release id must be a full commit (40 hex characters)";
   if (!GROUP.test(id)) return "id must be a group path like /Teams/halle (no spaces or commas)";
   return null;
 }
@@ -148,4 +158,4 @@ function post(body, actor, configGroup, memory) {
   return [200, { v: 1, results }];
 }
 
-module.exports = { KINDS, Malformed, Memory, authorized, actorOf, editorGroups, get, post };
+module.exports = { KINDS, Malformed, Memory, authorized, actorOf, editorGroups, check, list, now, get, post };
