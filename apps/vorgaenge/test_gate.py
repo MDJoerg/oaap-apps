@@ -203,6 +203,10 @@ st, body = call("POST", "/platform/cases/gate", H, {"ticket": "T-1", "kurz": "Te
 ok("eigene Felder: 201, ohne Textfeld", st == 201, (st, body))
 st, body = call("POST", "/platform/cases/gate", H, {"ticket": "T-2", "kurz": "Test", "bereich": "SD"})
 ok("Auswahl ausserhalb: 422", st == 422 and "bereich" in body, (st, body))
+sample = json.loads(gates.template(own, "sample"))
+st, body = call("POST", "/platform/cases/gate", H, sample)
+ok("0.25.1: das Muster der Plattform (ref ohne Beispiel) wird angenommen (F6)",
+   st == 201 and sample["ticket"] == "REF-0001", (st, body, sample))
 try:
     gates.check_fields([{"name": "a", "to": "title", "required": True}])
     ok("ohne ref-Feld abgelehnt", False)
