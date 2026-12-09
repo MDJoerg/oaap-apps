@@ -1,9 +1,9 @@
-oaap_manifest: "0.18"
+oaap_manifest: "0.30"
 
 app:
   id: help
   name: Hilfe
-  version: 0.9.0
+  version: 0.10.0
   type: native
   class: frontend
   description: "Die Dokumentation eines Mandanten für Menschen und jede KI: die Hilfe der installierten Apps als Hilfsprodukte (der Knoten reicht sie herein, sobald eine App sie im Manifest erklärt), dazu die Plattform-Doku samt CLI-Referenz (abschaltbar) und eigene Notizen. Startseite mit Kacheln je Produkt, Suche mit Filtern nach Produkt und Dokumenttyp, Leseseiten mit Inhaltsverzeichnis; jede App führt mit ihrem Knopf „Hilfe“ direkt auf ihre Produktseite. Lese-API und MCP (help_search, help_read, help_topics, help_products, Vorlagen guide/cli) – im Chat des eigenen Mandanten ohne Freigabeschritt. Einrichtungstür für den Aufbau aus einem Profil. Keine eigene KI."
@@ -48,6 +48,16 @@ routes:
 # zentralen Instanz erreicht sie ein Client auch direkt.
 mcp:
   path: /mcp
+
+# RFC-0147 §11 (Manifest 0.30): die Lese-API als Angebot nach außen. Ein Abo
+# (Schlüssel eines Partners) erreicht nur /api/v1 und, wenn gewählt, /mcp --
+# nie die Seiten. Die Beschreibung liegt im Paket; der Knoten reicht sie ans Portal.
+apis:
+  - name: docs
+    title: Hilfe lesen
+    path: /api/v1
+    openapi: api/openapi.json
+    writes: false
 
 # RFC-0094 (Manifest 0.17): die Doku der installierten Apps DIESES Mandanten,
 # lesend unter /oaap/docs, vom Knoten bei jeder Installation, jedem Update und

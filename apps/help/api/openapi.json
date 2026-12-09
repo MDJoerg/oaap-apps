@@ -1,0 +1,77 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OAAP-Hilfe, Lese-API",
+    "version": "0.10.0",
+    "description": "Suchen und lesen in der Dokumentation eines Mandanten: die Hilfe der installierten Apps, die Plattform-Doku und eigene Notizen. Nur lesend. Die Treffer sind nach den Rollen des Aufrufers gefiltert (Relevanz, keine Geheimhaltung). Anmeldung: Authorization: Bearer mit dem Schlüssel eines Abos (RFC-0147 §11)."
+  },
+  "security": [{"bearer": []}],
+  "components": {
+    "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
+    "schemas": {
+      "Error": {"type": "object", "properties": {"error": {"type": "string"}}}
+    }
+  },
+  "paths": {
+    "/search": {
+      "get": {
+        "summary": "Volltextsuche",
+        "description": "Ein Treffer je Dokument, sein bester Abschnitt vorn.",
+        "parameters": [
+          {"name": "q", "in": "query", "required": true, "schema": {"type": "string"}, "description": "Suchwörter"},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 8}, "description": "höchstens so viele Treffer"},
+          {"name": "product", "in": "query", "schema": {"type": "string"}, "description": "nur dieses Hilfsprodukt"},
+          {"name": "kind", "in": "query", "schema": {"type": "string"}, "description": "nur dieser Dokumenttyp"},
+          {"name": "source", "in": "query", "schema": {"type": "string"}, "description": "nur diese Quelle"},
+          {"name": "tags", "in": "query", "schema": {"type": "string"}, "description": "Schlagwörter, durch Komma getrennt"},
+          {"name": "version", "in": "query", "schema": {"type": "string"}, "description": "Version der Doku"}
+        ],
+        "responses": {
+          "200": {"description": "Treffer", "content": {"application/json": {"schema": {"type": "object", "properties": {"count": {"type": "integer"}, "hits": {"type": "array", "items": {"type": "object"}}}}}}},
+          "401": {"description": "kein oder ungültiger Schlüssel"},
+          "429": {"description": "Grenze des Abos erreicht"}
+        }
+      }
+    },
+    "/products": {
+      "get": {
+        "summary": "Hilfsprodukte",
+        "description": "Die Produkte der Hilfe (je App eines, dazu Plattform und Notizen).",
+        "responses": {
+          "200": {"description": "Produkte", "content": {"application/json": {"schema": {"type": "object", "properties": {"products": {"type": "array", "items": {"type": "object"}}}}}}},
+          "401": {"description": "kein oder ungültiger Schlüssel"}
+        }
+      }
+    },
+    "/docs/{id}": {
+      "get": {
+        "summary": "Ein Dokument lesen",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "Kennung des Dokuments aus der Suche"},
+          {"name": "section", "in": "query", "schema": {"type": "string"}, "description": "nur dieser Abschnitt"},
+          {"name": "version", "in": "query", "schema": {"type": "string"}, "description": "Version der Doku"}
+        ],
+        "responses": {
+          "200": {"description": "Das Dokument", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "404": {"description": "unbekannt", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
+    "/topics": {
+      "get": {
+        "summary": "Themenbaum",
+        "parameters": [
+          {"name": "prefix", "in": "query", "schema": {"type": "string"}, "description": "nur unterhalb dieses Themas"},
+          {"name": "product", "in": "query", "schema": {"type": "string"}, "description": "nur dieses Hilfsprodukt"}
+        ],
+        "responses": {"200": {"description": "Themen", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "Zustand der Hilfe",
+        "responses": {"200": {"description": "Version, Zahl der Dokumente, Quellen", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    }
+  }
+}
