@@ -257,6 +257,16 @@ ok("Sicht, Profil (Obergrenze als Ampel), Assistent (Titel, Revision)",
    and [(i["id"], i["light"]) for i in lists["profile"]["items"]] == [("ws-chat", "yellow")]
    and lists["assistant"]["items"][0]["id"] == "hilfe"
    and lists["assistant"]["items"][0]["title"].startswith("Hilfe (@1"), lists)
+ok("0.55.0 (RFC-0147 §7): ohne Schlüssel nennt die Sicht eine leere Liste",
+   lists["view"]["items"][0]["keys"] == [], lists["view"])
+books.issue(app.DB, "partner-agent", "test", views=["hilfe"], owner="muster-gmbh")
+books.issue(app.DB, "fremde-sicht", "test", views=["hilfe"], owner="x")
+app.DB.execute("UPDATE keys SET revoked='2026-12-09T00:00:00Z' WHERE label='fremde-sicht'")
+app.DB.commit()
+st, lists["view"] = call("GET", "/oaap/setup?kind=view")
+ok("0.55.0: die Sicht nennt den gültigen Schlüssel mit Besitzer und Aufrufen, nicht den widerrufenen",
+   lists["view"]["items"][0]["keys"] == [{"label": "partner-agent", "owner": "muster-gmbh", "calls": 0}],
+   lists["view"])
 raw = json.dumps(lists)
 key_digests = [r["digest"] for r in app.DB.execute("SELECT * FROM keys") if r["digest"]]
 ok("S4: kein Zugang, keine Adresse, kein Schlüssel-Digest in den Listen",

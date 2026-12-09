@@ -67,7 +67,7 @@ from gwcore import report as greport
 from gwcore.vault import Vault, VaultError
 from authz_client import Authz
 
-VERSION = "0.54.0"
+VERSION = "0.55.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("MCPGW_DATA_DIR", "/data")
@@ -5984,15 +5984,25 @@ def setup_items(kind):
     """GET ?kind= ohne id (0.30.0, RFC-0109 §4): was es von dieser Art gibt, zum
     Auswählen in einem Rezept -- Kennung, kurzer Titel, Ampel, wo das Gateway eine
     kennt. **Nie** ein Schlüssel, eine Zugangsangabe oder die Adresse eines Servers.
-    Widerrufene Profile und gelöschte Assistenten stehen nicht darin."""
+    Widerrufene Profile und gelöschte Assistenten stehen nicht darin.
+    0.55.0 (RFC-0147 §7): eine Sicht nennt die gültigen Schlüssel, die sie öffnen --
+    Kennung, Besitzer und Aufrufe der letzten 30 Tage, nie das Geheimnis oder seinen
+    Hash. Die Seite „Schnittstellen“ der Plattform liest das."""
     out = []
     if kind in ("refresh", "server_light", "server"):
         for row in DB.execute("SELECT name, light FROM servers ORDER BY name"):
             out.append({"id": row["name"], "title": row["name"], "light": row["light"]})
     elif kind == "view":
+        since = greport.stamp(datetime.now(timezone.utc) - timedelta(days=30))
+        keys = list(DB.execute("SELECT id, label, owner, views FROM keys WHERE kind='key' "
+                               "AND revoked='' ORDER BY label"))
         for row in books.views(DB):
             out.append({"id": row["name"], "title": f"Sicht bis {row['max_effect']}"
-                                                    + (f", Server {row['server']}" if row["server"] else "")})
+                                                    + (f", Server {row['server']}" if row["server"] else ""),
+                        "keys": [{"label": k["label"], "owner": k["owner"],
+                                  "calls": DB.execute("SELECT COUNT(*) AS n FROM usage WHERE key_id=? "
+                                                      "AND time >= ?", (k["id"], since)).fetchone()["n"]}
+                                 for k in keys if row["name"] in books.key_views(k)]})
     elif kind == "profile":
         for row in DB.execute("SELECT label, groups, views, ceiling FROM keys WHERE "
                               "kind='profile' AND revoked='' ORDER BY label"):

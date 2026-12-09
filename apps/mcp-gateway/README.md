@@ -1,5 +1,9 @@
 # MCP-Gateway
 
+**0.55.0:** Die Liste der Sichten an der Einrichtungstür (`GET ?kind=view`) nennt je Sicht
+die gültigen Schlüssel, die sie öffnen: Kennung, Besitzer und Aufrufe der letzten 30 Tage, nie
+das Geheimnis oder seinen Hash. Die Seite „Schnittstellen“ der Plattform zeigt sie (RFC-0147 §7).
+
 **0.54.0:** Eine Sicht liest aus mehreren Apps: In der Liste `tools` der Einrichtungstür
 steht `{"server", "effect": "read"}` ohne `tool` für alle lesenden Tools dieses Servers
 (RFC-0119 3c, D15 -- Plattformvorlagen über mehrere Quellen). Schreibende Tools kommen so nie
