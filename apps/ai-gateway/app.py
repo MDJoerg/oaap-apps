@@ -64,7 +64,7 @@ import vault
 import appframe as af
 import mcpdoor
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -1525,9 +1525,59 @@ def _today_plus(days):
     return (datetime.now(timezone.utc).astimezone(dash.LOCAL) + timedelta(days=days)).strftime("%Y-%m-%d")
 
 
-def issue_cohort(form, multi, user):
-    """Liest die eingefügte Tabelle, stellt je Zeile einen Schlüssel aus, gibt die Tabelle
-    mit der Schlüsselspalte zurück. Die Werte stehen nur in dieser einen Antwort."""
+def cohort_rows(form):
+    """(sep, header, rows) aus der eingefügten Liste ODER dem Bereich (0.15).
+
+    Beides zugleich ist ein Fehler, keine stille Wahl: Wer eine Liste
+    eingefügt und „von/bis“ ausgefüllt hat, meinte eines davon nicht.
+    """
+    text = form.get("teilnehmer", "").strip()
+    ranged = form.get("von", "").strip() != "" or form.get("bis_nr", "").strip() != ""
+    if text and ranged:
+        raise ValueError("Entweder eine Teilnehmerliste einfügen oder einen Bereich von/bis "
+                         "angeben — nicht beides.")
+    if ranged:
+        rows = cohort.range_rows(form.get("praefix", "TN"), form.get("von", ""), form.get("bis_nr", ""))
+        return ";", ["Teilnehmer", "Kennung"], rows
+    return cohort.parse(text)
+
+
+def cohort_zip(r, host):
+    """Das ZIP zur Ausgabe: Übersicht, je Teilnehmer eine Datei, Vorlage für VS Code."""
+    base_url = f"https://{host}/v1"
+    until = f"{dash.until(r['expires'])} ({dash.LOCAL_NAME})"
+    row = next((x for x in store.keys(DB) if x["label"] in r["keys"]), None)
+    names = [n for n, _a, _l in key_models(row)] if row is not None else []
+    extra, hint = [], ""
+    tpl = TEMPLATES.get("vscode")
+    if tpl is not None and names:
+        text, _missing = client_file(tpl, names, host)
+        extra.append((f"vorlagen/{tpl['file']}", text))
+        hint = (f"VS Code: Die Datei vorlagen/{tpl['file']} aus diesem Paket enthält alle "
+                f"Modelle. {tpl['where']} {tpl['key_hint']}")
+    texts = {p["label"]: cohort.participant_text(p, r["keys"][p["label"]], r["name"], until,
+                                                 base_url, names, hint)
+             for p in r["planned"] if p["label"] in r["keys"]}
+    readme = "\r\n".join([
+        f"Kohorte {r['name']} -- {len(r['keys'])} Schlüssel",
+        f"Gültig bis   : {until}",
+        f"Basis-Adresse: {base_url}",
+        "Modelle      : " + (", ".join(names) or "(keine erreichbar)"),
+        "",
+        f"{r['name']}-uebersicht.csv  alle Teilnehmer mit Schlüssel (Semikolon, für Excel)",
+        "teilnehmer/                  je Teilnehmer eine Datei zum Verteilen",
+        "vorlagen/                    Einstellungen für VS Code, ohne Schlüssel",
+        "",
+        "Die Schlüssel stehen nur in diesem Paket -- das Gateway kennt nur ihre Prüfsumme.",
+        "Verlängern oder widerrufen: KI-Gateway, Reiter Kohorten.", ""])
+    return cohort.bundle(r["name"], r["planned"], r["keys"], r["download"], texts,
+                         [("LIESMICH.txt", readme)] + extra)
+
+
+def issue_cohort(form, multi, user, host="<gateway>"):
+    """Liest die eingefügte Tabelle (oder den Bereich), stellt je Zeile einen Schlüssel aus,
+    gibt die Tabelle mit der Schlüsselspalte und das ZIP zurück. Die Werte stehen nur in
+    dieser einen Antwort."""
     name = form.get("kohorte", "").strip().lower()
     if not cohort.COHORT_NAME.match(name):
         return {"error": f"Name der Kohorte: {cohort.COHORT_RULE}."}
@@ -1539,9 +1589,12 @@ def issue_cohort(form, multi, user):
         return {"error": "Eine Kohorte braucht ein Ende — „gültig bis“ angeben."}
     if expires <= store.now():
         return {"error": "„gültig bis“ liegt in der Vergangenheit."}
-    sep, header, rows = cohort.parse(form.get("teilnehmer", ""))
+    try:
+        sep, header, rows = cohort_rows(form)
+    except ValueError as exc:
+        return {"error": str(exc)}
     if not rows:
-        return {"error": "Keine Teilnehmer — mindestens eine Zeile mit einem Namen einfügen."}
+        return {"error": "Keine Teilnehmer — eine Liste einfügen oder einen Bereich von/bis angeben."}
     first = cohort.normalize_kennung(form.get("erste", "01")) or "01"
     taken = {r["label"] for r in store.keys(DB)}
     planned, generated = cohort.plan(rows, name, taken, first=int(first[:2]),
@@ -1563,9 +1616,11 @@ def issue_cohort(form, multi, user):
             p["error"] = str(exc)
     text = cohort.output(sep, header, planned, keys, generated)
     download = cohort.output(";", header, planned, keys, generated)
-    return {"name": name, "planned": planned, "keys": keys, "header": header,
-            "generated": generated, "text": text, "sep": sep or "\t", "expires": expires,
-            "download": download}
+    r = {"name": name, "planned": planned, "keys": keys, "header": header,
+         "generated": generated, "text": text, "sep": sep or "\t", "expires": expires,
+         "download": download}
+    r["zip"] = cohort_zip(r, host) if keys else b""
+    return r
 
 
 def cohort_result_card(r):
@@ -1591,10 +1646,17 @@ def cohort_result_card(r):
         trs.append(f'<tr{"" if value else " class=dim"}>{tds}</tr>')
     blob = base64.b64encode(("﻿" + r["download"]).encode("utf-8")).decode("ascii")
     sep_word = {"\t": "Tabulator", ";": "Semikolon", ",": "Komma"}[r["sep"]]
+    zip_btn = ""
+    if r.get("zip"):
+        zblob = base64.b64encode(r["zip"]).decode("ascii")
+        zip_btn = (f'<a class="btn" download="{esc(r["name"])}-schluessel.zip" '
+                   f'href="data:application/zip;base64,{zblob}">Als ZIP herunterladen</a> ')
     return f"""<div class="card secretbox">
   <div class="cardhead"><h2>Kohorte „{esc(r['name'])}“ — {ok} Schlüssel, jetzt sichern</h2>
-    <a class="btn" download="{esc(r['name'])}-schluessel.csv"
-       href="data:text/csv;charset=utf-8;base64,{blob}">Als CSV herunterladen</a></div>
+    <span>{zip_btn}<a class="btn" download="{esc(r['name'])}-schluessel.csv"
+       href="data:text/csv;charset=utf-8;base64,{blob}">Als CSV herunterladen</a></span></div>
+  <p class="hint">Das ZIP enthält die Übersicht, je Teilnehmer eine Datei mit Schlüssel,
+    Adresse und Modellen zum Verteilen und die Vorlage für VS Code.</p>
   <p class="hint">Die Schlüssel werden <b>genau einmal</b> angezeigt — gespeichert ist nur ihre
     Prüfsumme. Gültig bis <b>{esc(dash.until(r['expires']))}</b> ({esc(dash.LOCAL_NAME)}).
     {f"<b>{len(bad)} Zeile(n) ohne Schlüssel</b> — Grund in der Tabelle." if bad else ""}</p>
@@ -1622,8 +1684,9 @@ def cohorts_page(user, roles, notice="", result=None, keep=None):
     mit Tab, Semikolon oder Komma. <b>Erste Spalte: Name</b> (mehr braucht es nicht).
     Steht in der zweiten Spalte eine Nummer (<code>07</code>) oder eine abweichende Kennung
     (<code>07b</code>), gilt sie; sonst wird ab der ersten Nummer fortlaufend gezählt.
-    Weitere Spalten werden durchgereicht. Zurück kommt dieselbe Tabelle mit einer Spalte für
-    den Schlüssel.</p>
+    Weitere Spalten werden durchgereicht. <b>Ohne Liste:</b> Präfix und Bereich angeben,
+    z. B. <code>TN</code> von 0 bis 20 — das ergibt TN00 bis TN20. Zurück kommt die Tabelle
+    mit einer Spalte für den Schlüssel, als CSV und als ZIP mit einer Datei je Teilnehmer.</p>
   <form method="post" action="cohort-issue">
     <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.8rem 1rem;align-items:end">
       <div><label for="k-name">Kohorte</label>
@@ -1639,8 +1702,17 @@ def cohorts_page(user, roles, notice="", result=None, keep=None):
         <input type="checkbox" name="frei" value="1"{" checked" if keep.get("frei") == "1" else ""}>
         nächste freie nehmen (07 → 07b)</label></fieldset></div>
     </div>
-    <label for="k-tn" style="margin-top:.9rem">Teilnehmer</label>
-    <textarea id="k-tn" name="teilnehmer" rows="8" required
+    <fieldset style="margin-top:.9rem"><legend>Teilnehmer ohne Namensliste</legend>
+      <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.8rem 1rem;align-items:end">
+        <div><label for="k-pre">Präfix</label>
+          <input id="k-pre" name="praefix" type="text" maxlength="10" value="{esc(keep.get('praefix', 'TN'))}"></div>
+        <div><label for="k-von">von Nummer</label>
+          <input id="k-von" name="von" type="number" min="0" max="99" value="{esc(keep.get('von', ''))}"></div>
+        <div><label for="k-bisnr">bis Nummer</label>
+          <input id="k-bisnr" name="bis_nr" type="number" min="0" max="99" value="{esc(keep.get('bis_nr', ''))}"></div>
+      </div></fieldset>
+    <label for="k-tn" style="margin-top:.9rem">… oder Teilnehmerliste</label>
+    <textarea id="k-tn" name="teilnehmer" rows="8"
       placeholder="Anna Beispiel&#10;Bernd Muster;07&#10;Carla Probe;12;carla@example.org">{esc(keep.get('teilnehmer', ''))}</textarea>
     <details style="margin-top:.8rem" open><summary class="muted">Für die Auswertung und Grenzen</summary>
       <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.8rem 1rem;align-items:end;margin-top:.6rem">
@@ -2937,7 +3009,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_html(200, sources_page(user, roles, tests=tests))
             return
         if path.startswith("/cohort-"):
-            self.send_html(200, self.handle_cohort(path, form, multi, user, roles))
+            self.send_html(200, self.handle_cohort(path, form, multi, user, roles, host))
             return
         if path == "/alias-import":
             self.send_html(200, models_page(user, roles, notice=import_aliases(form, multi, user)))
@@ -3021,7 +3093,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_html(200, keys_page(user, roles, host, notice=notice, secret=secret))
 
-    def handle_cohort(self, path, form, multi, user, roles):
+    def handle_cohort(self, path, form, multi, user, roles, host="<gateway>"):
         name = form.get("kohorte", "").strip().lower()
         if path == "/cohort-extend":
             try:
@@ -3037,7 +3109,7 @@ class Handler(BaseHTTPRequestHandler):
             labels = store.revoke_cohort(DB, name, user)
             return cohort_page(user, roles, name, notice=f"Kohorte „{name}“: {len(labels)} Schlüssel "
                                                          "widerrufen — ab sofort abgelehnt.")
-        return cohorts_page(user, roles, result=issue_cohort(form, multi, user), keep=form)
+        return cohorts_page(user, roles, result=issue_cohort(form, multi, user, host), keep=form)
 
     def change_supply(self, path, form, user):
         """Bezugsquellen und Modellnamen ändern — wirksam ohne Neustart."""

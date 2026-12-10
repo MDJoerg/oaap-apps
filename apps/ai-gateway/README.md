@@ -163,6 +163,28 @@ Carla Probe     07b  c@example.org   ← abweichende Kennung (Nachgenerieren)
 - Der Name einer Zeile wird **Verantwortlicher** des Schlüssels und steht
   damit in Auswertung und Prüfspur. Wer das nicht will, fügt Kürzel ein.
 
+### Bereich statt Liste und ZIP zum Verteilen (seit 0.15.0)
+
+- **Ohne Namensliste:** Präfix und Bereich angeben, z. B. `TN` von 0 bis 20.
+  Das ergibt 21 Teilnehmer `TN00` … `TN20`. Die Teilnehmer-ID wird
+  Verantwortlicher des Schlüssels (Auswertung, Prüfspur), die Nummer gilt
+  wie eine eingetragene Kennung — das Etikett bleibt `<kohorte>-tn-07`.
+  Präfix: 1 bis 10 Zeichen, vorn ein Buchstabe. Liste **und** Bereich
+  zugleich wird abgelehnt, nicht still eines davon genommen. Ergänzen um
+  weitere Nummern geht mit einem zweiten Bereich; eine schon vergebene
+  Nummer bekommt keinen Schlüssel, ihr Grund steht in der Tabelle.
+- **Als ZIP herunterladen** neben der CSV, genauso nur in dieser einen
+  Antwort:
+  - `LIESMICH.txt` — Ende, Basis-Adresse, Modelle, Inhalt des Pakets
+  - `<kohorte>-uebersicht.csv` — alle Teilnehmer mit Schlüssel (Semikolon,
+    UTF-8 mit BOM, öffnet direkt in Excel)
+  - `teilnehmer/TN07.txt` — je Teilnehmer: Kennung, gültig bis,
+    Basis-Adresse, **nur sein** Schlüssel, Modelle, kurze Anleitung
+  - `vorlagen/chatLanguageModels.json` — die Vorlage für VS Code mit den
+    Modellen der Kohorte, **ohne** Schlüssel (VS Code fragt danach)
+- Dateinamen enthalten nur Buchstaben, Ziffern, `.`, `-`, `_`; zwei
+  Teilnehmer mit demselben Namen bekommen die Kennung vorn (`07-Anna.txt`).
+
 ## Modellnamen aus einer Bezugsquelle (seit 0.6)
 
 Reiter **Modelle → „Modellnamen aus einer Bezugsquelle anlegen“**: Quelle

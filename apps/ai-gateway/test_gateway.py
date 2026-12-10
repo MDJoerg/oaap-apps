@@ -1023,6 +1023,47 @@ status, body, _ = call("/cohort-issue", "POST", admin=True, form=_ue([
     ("kohorte", "kurs-x"), ("bis", ""), ("teilnehmer", "X")]))
 check("ohne Ende keine Kohorte", "braucht ein Ende" in body.decode("utf-8"))
 
+print("\n-- 0.15 Kohorte als Bereich TN00 … TN03, ZIP zum Verteilen")
+status, body, _ = call("/cohort-issue", "POST", admin=True, form=_ue([
+    ("kohorte", "kurs-tn"), ("bis", morgen), ("praefix", "TN"), ("von", "0"), ("bis_nr", "3"),
+    ("teilnehmer", ""), ("alias", "nur-lokal"), ("ceiling", "yellow")]))
+seite = body.decode("utf-8")
+zeilen = {r["label"]: r for r in _store.cohort_keys(app.DB, "kurs-tn")}
+check("vier Schlüssel, Etiketten kurs-tn-tn-00 … 03, Teilnehmer-ID als Verantwortlicher",
+      sorted(zeilen) == [f"kurs-tn-tn-0{i}" for i in range(4)]
+      and zeilen["kurs-tn-tn-02"]["owner"] == "TN02", list(zeilen))
+m = _re.search(r'download="kurs-tn-schluessel.zip" href="data:application/zip;base64,([A-Za-z0-9+/=]+)"', seite)
+check("ZIP-Knopf auf der Antwortseite", m is not None, seite[:0])
+import base64 as _b64, io as _io, zipfile as _zf  # noqa: E401,E402
+z = _zf.ZipFile(_io.BytesIO(_b64.b64decode(m.group(1)))) if m else None
+liste = sorted(z.namelist()) if z else []
+check("ZIP: LIESMICH, Übersicht, vier Teilnehmer-Dateien, Vorlage für VS Code",
+      liste == ["LIESMICH.txt", "kurs-tn-uebersicht.csv", "teilnehmer/TN00.txt", "teilnehmer/TN01.txt",
+                "teilnehmer/TN02.txt", "teilnehmer/TN03.txt", "vorlagen/chatLanguageModels.json"], liste)
+tn02 = z.read("teilnehmer/TN02.txt").decode("utf-8") if z else ""
+schluessel = _re.search(r"API-Schlüssel: (\S+)", tn02)
+check("TN02.txt nennt Adresse dieses Gateways und Modell", "/v1" in tn02 and "nur-lokal" in tn02, tn02)
+check("der Schlüssel aus TN02.txt funktioniert", schluessel is not None
+      and call("/v1/models", key=schluessel.group(1))[0] == 200)
+uebersicht = z.read("kurs-tn-uebersicht.csv").decode("utf-8") if z else ""
+check("die Übersicht nennt alle vier mit Schlüssel", all(f"TN0{i};0{i};sk-oaap-" in uebersicht for i in range(4)),
+      uebersicht[:0])
+vorlage = z.read("vorlagen/chatLanguageModels.json").decode("utf-8") if z else ""
+check("die Vorlage im ZIP trägt keinen Schlüssel", "sk-oaap-" not in vorlage and "nur-lokal" in vorlage)
+status, body, _ = call("/cohort-issue", "POST", admin=True, form=_ue([
+    ("kohorte", "kurs-tn"), ("bis", morgen), ("von", "4"), ("bis_nr", "5"), ("teilnehmer", "Anna")]))
+check("Liste und Bereich zugleich: abgelehnt, nichts ausgestellt", "nicht beides" in body.decode("utf-8")
+      and len(_store.cohort_keys(app.DB, "kurs-tn")) == 4)
+status, body, _ = call("/cohort-issue", "POST", admin=True, form=_ue([
+    ("kohorte", "kurs-tn"), ("bis", morgen), ("praefix", "T N"), ("von", "4"), ("bis_nr", "5")]))
+check("falsches Präfix: Meldung, Eingabe bleibt", "Präfix" in body.decode("utf-8")
+      and 'value="T N"' in body.decode("utf-8"))
+status, body, _ = call("/cohort-issue", "POST", admin=True, form=_ue([
+    ("kohorte", "kurs-tn"), ("bis", morgen), ("praefix", "TN"), ("von", "3"), ("bis_nr", "4")]))
+seite = body.decode("utf-8")
+check("ergänzen um 03–04: 03 vergeben (mit Grund), 04 neu",
+      "TN03;03;(nicht ausgestellt" in seite and "TN04;04;sk-oaap-" in seite, seite[seite.find("<textarea"):][:300])
+
 print("\n-- 0.6 Kohorte widerrufen: nur mit „wirklich“")
 status, body, _ = call("/cohort-revoke", "POST", admin=True, form="kohorte=kurs-2026-11")
 check("ohne Häkchen nichts", "wirklich" in body.decode("utf-8")

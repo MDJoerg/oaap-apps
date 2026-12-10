@@ -86,5 +86,47 @@ plan, gen = cohort.plan(rows, "k", set())
 check("Semikolon bleibt Semikolon, ohne Kennungsspalte",
       cohort.output(sep, head, plan, {"k-tn-07": "sk-7"}, gen) == "Anna;07;sk-7\n")
 
+print("-- 0.15 Bereich statt Liste, Dateinamen, ZIP")
+check("TN 0 bis 3 → TN00 … TN03 mit Kennung", cohort.range_rows("TN", "0", "3")
+      == [["TN00", "00"], ["TN01", "01"], ["TN02", "02"], ["TN03", "03"]])
+check("einer reicht: 7 bis 7", cohort.range_rows("Gruppe_A", 7, 7) == [["Gruppe_A07", "07"]])
+for bad, args in (("von hinter bis", ("TN", "5", "2")), ("über 99", ("TN", "0", "100")),
+                  ("keine Zahl", ("TN", "a", "3")), ("Präfix mit Leerzeichen", ("T N", "0", "1")),
+                  ("Präfix leer", ("", "0", "1")), ("Präfix mit Ziffer vorn", ("1TN", "0", "1"))):
+    try:
+        cohort.range_rows(*args)
+        check(f"abgelehnt: {bad}", False)
+    except ValueError:
+        check(f"abgelehnt: {bad}", True)
+plan, gen = cohort.plan(cohort.range_rows("TN", 0, 2), "k", {"k-tn-01"})
+check("Bereich gilt wie eingetragene Nummern: Etikett k-tn-00, vergebene 01 abgelehnt",
+      [p["label"] for p in plan] == ["k-tn-00", "", "k-tn-02"] and not gen
+      and "schon vergeben" in plan[1]["error"], plan)
+plan, _ = cohort.plan([["Anna Beispiel"], ["Anna Beispiel"], ["Bernd/Ü"], ["..."]], "k", set())
+names = cohort.file_names(plan)
+check("Dateinamen: nur sichere Zeichen, doppelte mit Kennung, leerer Name = Kennung",
+      names == {"k-tn-01": "01-Anna_Beispiel.txt", "k-tn-02": "02-Anna_Beispiel.txt",
+                "k-tn-03": "Bernd.txt", "k-tn-04": "04.txt"}, names)
+import io as _io  # noqa: E402
+import zipfile as _zf  # noqa: E402
+plan, gen = cohort.plan(cohort.range_rows("TN", 0, 2), "kurs", set())
+keys = {"kurs-tn-00": "sk-a", "kurs-tn-02": "sk-c"}
+over = cohort.output(";", ["Teilnehmer", "Kennung"], plan, keys, gen)
+texts = {p["label"]: cohort.participant_text(p, keys[p["label"]], "kurs", "12.12.2026 23:59",
+                                             "https://gw/v1", ["m1", "m2"], "Hinweis")
+         for p in plan if p["label"] in keys}
+z = _zf.ZipFile(_io.BytesIO(cohort.bundle("kurs", plan, keys, over, texts, [("LIESMICH.txt", "x")])))
+check("ZIP: Übersicht, je Teilnehmer mit Schlüssel eine Datei, Extras",
+      sorted(z.namelist()) == ["LIESMICH.txt", "kurs-uebersicht.csv", "teilnehmer/TN00.txt",
+                               "teilnehmer/TN02.txt"], z.namelist())
+csvtext = z.read("kurs-uebersicht.csv").decode("utf-8")
+check("Übersicht mit BOM für Excel, Überschrift, fehlender Schlüssel mit Grund",
+      csvtext.startswith("\ufeffTeilnehmer;Kennung;Schlüssel\n") and "TN00;00;sk-a" in csvtext
+      and "TN01;01;(nicht ausgestellt" in csvtext, repr(csvtext))
+tn = z.read("teilnehmer/TN02.txt").decode("utf-8")
+check("Teilnehmer-Datei: Schlüssel, Adresse, Ende, Modelle, Hinweis, nur der eigene Schlüssel",
+      "API-Schlüssel: sk-c" in tn and "Basis-Adresse: https://gw/v1" in tn and "12.12.2026" in tn
+      and "m1, m2" in tn and "Hinweis" in tn and "sk-a" not in tn and "\r\n" in tn, tn)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

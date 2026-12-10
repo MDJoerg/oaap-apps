@@ -26,6 +26,7 @@ lässt das Gateway die nächste freie nehmen.
 import csv
 import io
 import re
+import zipfile
 
 COHORT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
 COHORT_RULE = ("3 bis 40 Zeichen, Kleinbuchstaben, Ziffern und Bindestrich, z. B. "
@@ -36,6 +37,99 @@ MAX_ROWS = 100
 HEADER_WORDS = {"name", "namen", "teilnehmer", "teilnehmerin", "teilnehmende", "vorname",
                 "nachname", "nr", "nr.", "nummer", "kennung", "e-mail", "email", "mail",
                 "firma", "participant", "number", "id"}
+
+
+PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,9}$")
+PREFIX_RULE = "1 bis 10 Zeichen, Buchstabe vorn, dann Buchstaben, Ziffern, - oder _, z. B. TN"
+
+
+def range_rows(prefix, start, end):
+    """Teilnehmer ohne Namensliste (0.15): `TN` 0 bis 20 → TN00 … TN20.
+
+    Jede Zeile ist [Teilnehmer-ID, Kennung]: Die ID wird wie ein Name zum
+    Verantwortlichen des Schlüssels (Auswertung, Prüfspur), die Kennung
+    gilt wie eine eingetragene Nummer -- das Etikett bleibt also
+    `<kohorte>-tn-07`, nur der Name ist jetzt `TN07`. Fehler als ValueError.
+    """
+    prefix = (prefix or "").strip()
+    if not PREFIX.match(prefix):
+        raise ValueError(f"Präfix: {PREFIX_RULE}.")
+    try:
+        a, b = int(str(start).strip()), int(str(end).strip())
+    except ValueError:
+        raise ValueError("Von und bis sind Nummern von 0 bis 99.")
+    if not (0 <= a <= 99 and 0 <= b <= 99):
+        raise ValueError("Von und bis sind Nummern von 0 bis 99.")
+    if a > b:
+        raise ValueError(f"„von“ ({a}) liegt hinter „bis“ ({b}).")
+    return [[f"{prefix}{n:02d}", f"{n:02d}"] for n in range(a, b + 1)]
+
+
+def file_names(planned):
+    """Etikett → Dateiname je ausstellbarer Zeile: `TN07.txt`, `Anna_Beispiel.txt`.
+
+    Nur Buchstaben, Ziffern, Punkt, Bindestrich, Unterstrich -- jedes ZIP-
+    Programm entpackt das gleich. Zwei Zeilen mit demselben Namen bekommen
+    die Kennung vorn (`07-Anna.txt`), damit keine Datei die andere ersetzt.
+    """
+    def safe(text):
+        return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._") or ""
+    rows = [p for p in planned if p["label"]]
+    count = {}
+    for p in rows:
+        base = safe(p["name"]).lower()
+        count[base] = count.get(base, 0) + 1
+    out = {}
+    for p in rows:
+        base = safe(p["name"])
+        if not base:
+            base = p["kennung"]
+        elif count[base.lower()] > 1:
+            base = f"{p['kennung']}-{base}"
+        out[p["label"]] = f"{base}.txt"
+    return out
+
+
+def participant_text(p, key, cohort_name, until, base_url, models, client_hint=""):
+    """Die Datei für einen Teilnehmer -- alles, was er zum Loslegen braucht."""
+    lines = [
+        f"Zugang zum KI-Gateway -- {p['name']}",
+        "",
+        f"Kohorte      : {cohort_name}",
+        f"Kennung      : {p['kennung']}",
+        f"Gültig bis   : {until}",
+        f"Basis-Adresse: {base_url}",
+        f"API-Schlüssel: {key}",
+        "",
+        "Modelle      : " + (", ".join(models) if models else "(alle, die das Gateway anbietet)"),
+        "",
+        "Das Gateway spricht die OpenAI-Schnittstelle. In einem Werkzeug den",
+        "Anbieter „OpenAI-kompatibel“ (VS Code: Custom Endpoint) wählen, die",
+        "Basis-Adresse und den API-Schlüssel eintragen.",
+    ]
+    if client_hint:
+        lines += ["", client_hint]
+    lines += ["", "Den Schlüssel nicht weitergeben -- jede Anfrage zählt auf deine Kennung."]
+    return "\r\n".join(lines) + "\r\n"
+
+
+def bundle(cohort_name, planned, keys, overview_csv, texts, extra=()):
+    """Das ZIP (0.15): Übersicht als CSV, je Teilnehmer eine Datei, dazu `extra`.
+
+    `texts` bildet Etikett → Inhalt der Teilnehmer-Datei ab; `extra` sind
+    (Pfad, Inhalt)-Paare wie die Vorlagen für VS Code. Nur Zeilen mit
+    Schlüssel bekommen eine Datei. Zurück kommen die Bytes.
+    """
+    names = file_names(planned)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{cohort_name}-uebersicht.csv", ("\ufeff" + overview_csv).encode("utf-8"))
+        for p in planned:
+            if p["label"] in keys and p["label"] in texts:
+                z.writestr(f"teilnehmer/{names[p['label']]}", texts[p["label"]].encode("utf-8"))
+        for path, content in extra:
+            z.writestr(path, content.encode("utf-8"))
+    return buf.getvalue()
 
 
 def label_of(cohort, kennung):

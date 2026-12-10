@@ -8,11 +8,17 @@ Eine Kohorte sind viele Schlüssel auf einmal – je Teilnehmer einer, alle mit 
 3. Füge die **Teilnehmer** ein, eine Zeile je Person – direkt aus Excel oder einer Liste.
    Erste Spalte: der Name. Eine Nummer in der zweiten Spalte gilt als Kennung; sonst wird
    fortlaufend gezählt.
+   **Ohne Namen:** Lass die Liste leer und gib Präfix und Bereich an, zum Beispiel `TN`
+   von 0 bis 20 – das ergibt TN00 bis TN20.
 4. Optional: Projekt, Kostenstelle, Budget je Teilnehmer, Ampel und erlaubte Modellnamen.
 5. Klicke auf **Schlüssel erzeugen**.
 
 Zurück kommt dieselbe Tabelle mit einer Spalte für den Schlüssel – als Text zum
-Zurückkopieren und als CSV-Datei. **Nur dieses eine Mal.**
+Zurückkopieren, als CSV-Datei und als **ZIP**. **Nur dieses eine Mal.**
+
+Das ZIP enthält eine Übersicht aller Schlüssel (für Excel), im Ordner `teilnehmer` je
+Teilnehmer eine Datei mit seinem Schlüssel, der Adresse und den Modellen – die verteilst du –
+und im Ordner `vorlagen` die Einstellungen für VS Code.
 
 ## Verlängern oder beenden
 
