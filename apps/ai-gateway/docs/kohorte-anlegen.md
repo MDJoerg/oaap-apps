@@ -11,6 +11,8 @@ Eine Kohorte sind viele Schlüssel auf einmal – je Teilnehmer einer, alle mit 
    **Ohne Namen:** Lass die Liste leer und gib Präfix und Bereich an, zum Beispiel `TN`
    von 0 bis 20 – das ergibt TN00 bis TN20.
 4. Optional: Projekt, Kostenstelle, Budget je Teilnehmer, Ampel und erlaubte Modellnamen.
+   **Gleichzeitige Anfragen je Teilnehmer** steht auf 2: So kann niemand die Quelle allein
+   füllen. Eine weitere Anfrage wartet kurz auf einen freien Platz, bevor sie abgewiesen wird.
 5. Klicke auf **Schlüssel erzeugen**.
 
 Zurück kommt dieselbe Tabelle mit einer Spalte für den Schlüssel – als Text zum

@@ -18,6 +18,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +49,7 @@ class Fake:
     calls = []
     fail_times = 0
     support_usage = True
+    delay = 0.0
 
 
 class FakeHandler(BaseHTTPRequestHandler):
@@ -77,6 +79,8 @@ class FakeHandler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         Fake.calls.append({"path": self.path, "body": body,
                            "auth": self.headers.get("Authorization", "")})
+        if Fake.delay:
+            time.sleep(Fake.delay)
         if Fake.fail_times > 0:
             Fake.fail_times -= 1
             self.send_response(503)
@@ -137,6 +141,7 @@ os.environ["AIGW_ALIASES"] = ("chat-default = fern:fern-modell, eusrc:eu-modell\
                               "nur-lokal = lokal:klein\n"
                               "nur-fern = fern:fern-modell")
 os.environ["AIGW_TIMEOUT_SECONDS"] = "20"
+os.environ["AIGW_PARALLEL_WAIT_SECONDS"] = "0.6"
 # Mit Hauptschlüssel: Der Lauf spielt den Normalfall nach dem Update auf
 # 0.4 — die Konfiguration wird beim Start einmal übernommen, danach gilt
 # die Datenbank. Den gesperrten Fall prüft test_catalog.py.
@@ -360,6 +365,66 @@ status, body, headers = call("/v1/chat/completions", "POST", key=key_lang,
                              body={"model": "chat-default", "messages": []})
 check("zweite Anfrage in derselben Minute: 429", status == 429, status)
 check("hier hilft Warten, also steht Retry-After dabei", "Retry-After" in headers, headers)
+
+print("\n-- 0.16 Gleichzeitige Anfragen je Schlüssel")
+key_par, _ = store.issue(app.DB, "einzeln", "test", ceiling="yellow", parallel_max=1)
+check("die Grenze steht am Schlüssel",
+      store.keys(app.DB) and [r for r in store.keys(app.DB) if r["label"] == "einzeln"][0]["parallel_max"] == 1)
+
+
+def parallel_pair(delay):
+    """Zwei Anfragen fast zugleich; die zweite startet, während die erste läuft."""
+    Fake.delay = delay
+    first = {}
+
+    def run():
+        first["r"] = call("/v1/chat/completions", "POST", key=key_par,
+                          body={"model": "chat-default", "messages": []})
+    th = threading.Thread(target=run)
+    th.start()
+    time.sleep(0.15)
+    started = time.monotonic()
+    second = call("/v1/chat/completions", "POST", key=key_par,
+                  body={"model": "chat-default", "messages": []})
+    waited = time.monotonic() - started
+    th.join()
+    Fake.delay = 0.0
+    return first["r"], second, waited
+
+
+one, two, waited = parallel_pair(1.5)
+check("die erste Anfrage läuft durch", one[0] == 200, one[0])
+check("die zweite bekommt nach kurzem Warten 429",
+      two[0] == 429 and json.loads(two[1])["error"]["code"] == "too_many_parallel", two[:2])
+check("sie hat ungefähr die Wartezeit gewartet", 0.5 <= waited < 1.4, waited)
+check("Retry-After 1, weil ein Platz bald frei wird", two[2].get("Retry-After") == "1", two[2])
+one, two, waited = parallel_pair(0.4)
+check("endet die erste innerhalb der Wartezeit, kommt die zweite durch",
+      one[0] == 200 and two[0] == 200, (one[0], two[0]))
+check("nach dem Ende zählt nichts mehr", app.GATE.running(
+      [r for r in store.keys(app.DB) if r["label"] == "einzeln"][0]["id"]) == 0)
+key_frei, _ = store.issue(app.DB, "ohne-grenze", "test", ceiling="yellow")
+Fake.delay = 0.8
+results = []
+threads = [threading.Thread(target=lambda: results.append(call(
+    "/v1/chat/completions", "POST", key=key_frei,
+    body={"model": "chat-default", "messages": []})[0])) for _ in range(3)]
+for th in threads:
+    th.start()
+for th in threads:
+    th.join()
+Fake.delay = 0.0
+check("ohne Grenze laufen drei zugleich durch", results == [200, 200, 200], results)
+status, body, _ = call("/schluessel?etikett=einzeln", admin=True)
+check("die Schlüsselseite zeigt die Grenze",
+      "Gleichzeitig" in body.decode() and "höchstens 1" in body.decode(), status)
+status, body, _ = call("/issue", "POST", admin=True,
+                       form="label=par-form&ceiling=yellow&budget=0&rate=0&parallel=3")
+check("das Formular stellt mit Grenze aus", status == 200 and
+      [r for r in store.keys(app.DB) if r["label"] == "par-form"][0]["parallel_max"] == 3)
+status, body, _ = call("/kohorten", admin=True)
+check("die Kohorte schlägt 2 je Teilnehmer vor", 'name="parallel"' in body.decode()
+      and 'value="2"' in body.decode(), status)
 
 print("\n-- Strom: durchgereicht, gezählt, nicht gepuffert")
 Fake.calls.clear()

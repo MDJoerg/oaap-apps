@@ -63,8 +63,9 @@ import vault
 
 import appframe as af
 import mcpdoor
+import parallel
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -84,6 +85,13 @@ except ValueError:
 
 DB = store.connect(DB_PATH)
 LIMITER = store.RateLimiter()
+GATE = parallel.ParallelGate()
+try:
+    # So lange wartet eine Anfrage über der Grenze auf einen freien Platz,
+    # bevor sie 429 bekommt.
+    PARALLEL_WAIT = max(0.0, min(120.0, float(os.environ.get("AIGW_PARALLEL_WAIT_SECONDS") or 15)))
+except ValueError:
+    PARALLEL_WAIT = 15.0
 
 # Bezugsquellen und Modellnamen (RFC-0064 Stufe 2): Die Datenbank ist die
 # Wahrheit; die drei alten Variablen werden beim ersten Start einmal
@@ -532,6 +540,7 @@ def renew_values(row, rows):
             for name in store.CONTEXT_FIELDS}
     keep.update(label=next_label(rows, row["label"]), aliases=row["aliases"] or "",
                 budget=str(row["budget_tokens"] or 0), rate=str(row["rate_per_min"] or 0),
+                parallel=str(row["parallel_max"] or 0),
                 ceiling=row["ceiling"] or supply.DEFAULT_CEILING,
                 personal_data="1" if row["personal_data"] else "")
     start, end = dash.parse(row["created"]), dash.parse(row["expires"])
@@ -1399,6 +1408,8 @@ def keys_page(user, roles, host, notice="", secret=None, keep=None, renew_from="
       <input id="budget" name="budget" type="number" min="0" value="{esc(keep.get('budget') or '0')}"></div>
     <div><label for="rate">Anfragen je Minute (0 = Standard {DEFAULT_RATE})</label>
       <input id="rate" name="rate" type="number" min="0" value="{esc(keep.get('rate') or '0')}"></div>
+    <div><label for="parallel">Gleichzeitige Anfragen (0 = ohne Grenze)</label>
+      <input id="parallel" name="parallel" type="number" min="0" max="999" value="{esc(keep.get('parallel') or '0')}"></div>
     <div><label for="bis">gültig bis einschließlich (leer = unbefristet)</label>
       <input id="bis" name="bis" type="date" value="{esc(keep.get('bis', ''))}"></div>
     <div><fieldset><legend>Höchstens diese Ampelfarbe</legend>
@@ -1457,6 +1468,8 @@ def key_page(user, roles, label, notice="", error=False):
         ("Ampel", v["light"]),
         ("Token", v["budget"]),
         ("Anfragen je Minute", esc(str(row["rate_per_min"] or f"Standard {DEFAULT_RATE}"))),
+        ("Gleichzeitig", esc(f'{GATE.running(row["id"])} laufend · höchstens '
+                             + (str(row["parallel_max"]) if row["parallel_max"] else "ohne Grenze"))),
         ("Aufrufe", f'{v["calls"]} · {esc(dash.ago(v["last"])) if v["last"] else "noch nie"}'),
         ("Daten ↑/↓", f'{fmt_bytes(t["bytes_up"] if t else 0)} / {fmt_bytes(t["bytes_down"] if t else 0)}'),
     ])
@@ -1609,6 +1622,7 @@ def issue_cohort(form, multi, user, host="<gateway>"):
             keys[p["label"]], _ = store.issue(
                 DB, p["label"], user, aliases=aliases, ceiling=ceiling,
                 budget_tokens=_int(form.get("budget")), rate_per_min=_int(form.get("rate")),
+                parallel_max=_int(form.get("parallel")),
                 owner=p["name"], project=form.get("project", "").strip() or name,
                 cost_center=form.get("cost_center", ""), application=form.get("application", ""),
                 expires=expires, cohort=name)
@@ -1726,6 +1740,8 @@ def cohorts_page(user, roles, notice="", result=None, keep=None):
           <input id="k-budget" name="budget" type="number" min="0" value="{esc(keep.get('budget', '0'))}"></div>
         <div><label for="k-rate">Anfragen je Minute (0 = Standard {DEFAULT_RATE})</label>
           <input id="k-rate" name="rate" type="number" min="0" value="{esc(keep.get('rate', '0'))}"></div>
+        <div><label for="k-par">Gleichzeitige Anfragen je Teilnehmer (0 = ohne Grenze)</label>
+          <input id="k-par" name="parallel" type="number" min="0" max="999" value="{esc(keep.get('parallel', '2'))}"></div>
         <div><fieldset><legend>Höchstens diese Ampelfarbe</legend>
           <label><input type="radio" name="ceiling" value="green"> grün</label>
           <label><input type="radio" name="ceiling" value="yellow" checked> gelb</label>
@@ -3048,6 +3064,7 @@ class Handler(BaseHTTPRequestHandler):
                         ceiling=ceiling, personal_data=personal_data,
                         budget_tokens=_int(form.get("budget")),
                         rate_per_min=_int(form.get("rate")),
+                        parallel_max=_int(form.get("parallel")),
                         expires=end_of_day(form.get("bis", "")),
                         **{name: form.get(name, "") for name in store.CONTEXT_FIELDS})
                     secret = {"label": form.get("label", ""), "value": value}
@@ -3196,6 +3213,21 @@ class Handler(BaseHTTPRequestHandler):
                          "Der Betreiber kann es erhöhen.", "budget_exhausted")
                 return
 
+        limit = row["parallel_max"] or 0
+        if not GATE.acquire(row["id"], limit, PARALLEL_WAIT):
+            # Retry-After 1: Ein Platz wird frei, sobald eine laufende Antwort
+            # endet — das ist meist Sekunden, nicht Minuten.
+            self.send_error_doc(
+                429, f"Schon {limit} Anfragen dieses Schlüssels laufen gleichzeitig; "
+                     f"auch nach {PARALLEL_WAIT:g} s Warten wurde kein Platz frei.",
+                "too_many_parallel", [("Retry-After", "1")])
+            return
+        try:
+            self.dispatch(row, alias_name, payload, raw, path)
+        finally:
+            GATE.release(row["id"])
+
+    def dispatch(self, row, alias_name, payload, raw, path):
         # Seit Stufe 2 kann ein Modellname zwischen Prüfung und Gebrauch
         # gelöscht werden; dann ist er so unbekannt wie jeder andere.
         alias = ALIASES.get(alias_name)
@@ -3408,6 +3440,7 @@ def cli(argv):
                          else supply.DEFAULT_CEILING),
                 personal_data=opts.get("personal-data", "").lower() in ("ja", "yes", "1"),
                 budget_tokens=_int(opts.get("budget")), rate_per_min=_int(opts.get("rate")),
+                parallel_max=_int(opts.get("parallel")),
                 **context_of(opts))
         except ValueError as exc:
             print(exc, file=sys.stderr)

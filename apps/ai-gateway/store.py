@@ -153,6 +153,10 @@ ADDED_COLUMNS = (
     # keinen benutzbaren Digest (siehe grant()) und wird nie über einen
     # Bearer-Wert gefunden (siehe find()).
     ("keys", "kind", "TEXT NOT NULL DEFAULT 'key'"),
+    # 0.16.0: höchstens so viele gleichzeitige Anfragen je Schlüssel (0 = ohne
+    # Grenze). Für Schulungen: Eine lokale Quelle soll nicht ein Teilnehmer
+    # allein füllen.
+    ("keys", "parallel_max", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Sichtbares Präfix. Manche fertigen Clients und SDKs erwarten einen
@@ -186,7 +190,7 @@ def migrate(db):
 def issue(db, label, actor, aliases=(), ceiling="yellow", personal_data=False,
           budget_tokens=0, rate_per_min=0, owner="", cost_center="", project="",
           account="default", tenant="default", application="", labels="", expires="",
-          cohort=""):
+          cohort="", parallel_max=0):
     """Stellt einen Schlüssel aus und gibt ihn **einmalig** zurück (gwcore/ledger.py)."""
     if expires and expires <= now():
         raise ValueError("Das Ablaufdatum liegt in der Vergangenheit — so ein Schlüssel "
@@ -194,12 +198,14 @@ def issue(db, label, actor, aliases=(), ceiling="yellow", personal_data=False,
     extra = {"aliases": ",".join(aliases), "ceiling": ceiling or "yellow",
              "personal_data": 1 if personal_data else 0,
              "budget_tokens": int(budget_tokens or 0), "rate_per_min": int(rate_per_min or 0),
-             "expires": expires or "", "cohort": cohort or ""}
+             "expires": expires or "", "cohort": cohort or "",
+             "parallel_max": max(0, int(parallel_max or 0))}
     ctx = {"owner": owner, "account": account, "project": project,
            "cost_center": cost_center, "application": application, "labels": labels}
     detail = (f"aliases={','.join(aliases) or 'alle'} bis={ceiling or 'yellow'} "
               f"pbd={'freigegeben' if personal_data else 'nein'}"
-              + (f" ablauf={expires}" if expires else "") + (f" kohorte={cohort}" if cohort else ""))
+              + (f" ablauf={expires}" if expires else "") + (f" kohorte={cohort}" if cohort else "")
+              + (f" parallel={int(parallel_max)}" if parallel_max else ""))
     return ledger.issue(db, label, actor, KEY_PREFIX, extra, ctx, tenant, detail)
 
 

@@ -291,10 +291,30 @@ Voreingestellt reicht ein Schlüssel bis **gelb**. **Rot ist eine
 bewusste Zusatzerlaubnis** — Souveränität soll das sein, was passiert,
 wenn niemand etwas einstellt.
 
-Dazu je Schlüssel: Etikett, Aliass-Beschränkung, **Token-Budget** und
-**Anfragen je Minute**. Die beiden letzten sind harte Grenzen — sie
-schützen vor einer davonlaufenden Rechnung, was eine Rechnung hinterher
-nicht tut.
+Dazu je Schlüssel: Etikett, Aliass-Beschränkung, **Token-Budget**,
+**Anfragen je Minute** und (seit 0.16.0) **gleichzeitige Anfragen**.
+Budget und Rate sind harte Grenzen — sie schützen vor einer davonlaufenden
+Rechnung, was eine Rechnung hinterher nicht tut.
+
+### Gleichzeitige Anfragen je Schlüssel (seit 0.16.0)
+
+Die Rate begrenzt die Menge, nicht die Gleichzeitigkeit: Zwanzig
+Teilnehmer, deren Werkzeug je drei Anfragen parallel stellt, halten eine
+lokale Quelle auch unter jeder Rate voll. Deshalb trägt jeder Schlüssel
+eine Grenze **gleichzeitig laufender** Anfragen (0 = ohne Grenze; im
+Kohorten-Formular voreingestellt 2 je Teilnehmer).
+
+- Ist die Grenze erreicht, **wartet** die nächste Anfrage bis zu
+  `AIGW_PARALLEL_WAIT_SECONDS` (Standard 15 s) auf einen freien Platz.
+  Ein Werkzeug, das zwei Anfragen kurz hintereinander schickt, scheitert
+  so nicht, nur weil die erste noch läuft.
+- Wird kein Platz frei: `429` mit Code `too_many_parallel` und
+  `Retry-After: 1`. Die Abweisung zählt nicht als Verbrauch.
+- Gezählt wird im Speicher, je Prozess; ein Neustart setzt die Zähler
+  zurück (laufende Anfragen enden mit ihm ohnehin).
+- Die Schlüsselseite zeigt „Gleichzeitig: n laufend · höchstens m“.
+- Gesetzt wird die Grenze beim Ausstellen (Formular, Kohorte, CLI
+  `--parallel`); „neu ausstellen“ übernimmt sie.
 
 ### Kontext am Schlüssel (seit 0.3, RFC-0064)
 

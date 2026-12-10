@@ -3,7 +3,7 @@ oaap_manifest: "0.18"
 app:
   id: ai-gateway
   name: KI-Gateway
-  version: 0.15.0
+  version: 0.16.0
   type: native
   class: frontend
   description: "Eine Bezugsquelle für alle KI-Verbräuche: OpenAI-kompatibel, mit API-Schlüsseln, Modellnamen nach Zweck, Ampel je Bezugsquelle und Verbrauchsmessung ohne Inhalte. Freigaben für den Chat des Mandanten ohne Schlüssel, Kohorten für Schulungen, Eigenschaften je Modellname und Vorlagen für VS Code und opencode. Assistenten lesen Verbrauch und Modellnamen über die MCP-Tür."
@@ -107,6 +107,12 @@ config:
   - key: AIGW_TIMEOUT_SECONDS
     label: "Geduld gegenüber der Bezugsquelle in Sekunden (10–3600)"
     default: "600"
+  # Seit 0.16.0: Ist ein Schlüssel an seiner Grenze gleichzeitiger
+  # Anfragen, wartet die nächste so lange auf einen freien Platz, bevor
+  # sie 429 bekommt.
+  - key: AIGW_PARALLEL_WAIT_SECONDS
+    label: "Wartezeit auf einen freien Platz bei voller Parallel-Grenze in Sekunden (0–120)"
+    default: "15"
 
 destinations:
   # Seit 0.5.5 (oaap.net.destinations 0.3, `any: true`): Bezugsquellen,
