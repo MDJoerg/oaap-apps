@@ -185,6 +185,36 @@ Carla Probe     07b  c@example.org   ← abweichende Kennung (Nachgenerieren)
 - Dateinamen enthalten nur Buchstaben, Ziffern, `.`, `-`, `_`; zwei
   Teilnehmer mit demselben Namen bekommen die Kennung vorn (`07-Anna.txt`).
 
+## Messzugang für Ollama-Werkzeuge (seit 0.17.0)
+
+Zum **Messen**, bevor es eine echte Ollama-Tür gibt: Welche Pfade ruft ein
+Werkzeug (GitHub Copilot in Eclipse, VS Code …) auf, wenn man ihm eine
+Ollama-Adresse gibt, und behält es den Pfad der Adresse?
+
+- Reiter **Kohorten → „Messzugang für Ollama-Werkzeuge“** (`/messzugang`,
+  nur admin): Messung für 1–24 Stunden starten, ab jetzt verlängern,
+  beenden, Mitschrift leeren.
+- Solange sie läuft, antwortet `https://<gateway>/ollama/<geheimnis>/…`
+  (Route `public`) wie Ollama: `GET /` „Ollama is running“, `/api/version`,
+  `/api/tags` (ein Modell `oaap-messung:latest`), `/api/ps`, `/api/show`
+  (mit `capabilities` und Kontextlänge), `/api/chat` und `/api/generate`
+  (NDJSON-Strom oder ein Objekt), dazu `/v1/models` und
+  `/v1/chat/completions`. Statt eines Modells kommt ein fester Satz.
+  Unbekannte Pfade: 404, stehen aber in der Mitschrift.
+- Aus, abgelaufen oder falsches Geheimnis: dieselbe 404, und ein
+  Fehlversuch zählt wie ein falscher Schlüssel. Ein neuer Start nach
+  „Beenden“ erzeugt ein neues Geheimnis.
+- **Mitschrift ohne Inhalt:** Methode, Pfad hinter dem Geheimnis, Namen
+  der Query-Parameter und Kopfzeilen, Werte nur von Werkzeug-Kopfzeilen
+  (`User-Agent`, `Content-Type`, `Accept`, Editor-/Copilot-Kennungen),
+  Rumpfgröße, Feldnamen, `model`, `stream`, Zahl und Rollen der
+  Nachrichten, Zahl der Werkzeuge, Namen der `options`. Nie ein Text,
+  nie `Authorization` (nur „gesetzt“). Nur im Speicher, höchstens 300
+  Einträge; ein Neustart beendet Messung und Mitschrift.
+- Bekannte Grenze: Die Plattform schreibt Pfade ins Gateway-Log des
+  Knotens — das Geheimnis steht dort, solange die Messung läuft. Für die
+  echte Ollama-Tür muss die Plattform es schwärzen.
+
 ## Modellnamen aus einer Bezugsquelle (seit 0.6)
 
 Reiter **Modelle → „Modellnamen aus einer Bezugsquelle anlegen“**: Quelle

@@ -63,9 +63,10 @@ import vault
 
 import appframe as af
 import mcpdoor
+import ollamaprobe
 import parallel
 
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -86,6 +87,7 @@ except ValueError:
 DB = store.connect(DB_PATH)
 LIMITER = store.RateLimiter()
 GATE = parallel.ParallelGate()
+PROBE = ollamaprobe.Probe()
 try:
     # So lange wartet eine Anfrage über der Grenze auf einen freien Platz,
     # bevor sie 429 bekommt.
@@ -1776,8 +1778,82 @@ def cohorts_page(user, roles, notice="", result=None, keep=None):
   {af.table('<th>Kohorte</th><th>Zustand</th><th>bis</th><th class="oaap-minor">Projekt</th>'
             '<th class="oaap-num">Aufrufe</th><th class="oaap-num oaap-minor">Token</th>', rows,
             "Noch keine Kohorte. <b>Kohorte anlegen</b> unten erzeugt die ersten Schlüssel.")}
+  <p class="hint"><a href="messzugang">Messzugang für Ollama-Werkzeuge</a> — prüfen, was
+    z. B. Copilot in Eclipse von einer Ollama-Adresse abfragt
+    ({"läuft" if PROBE.active() else "aus"}).</p>
 </div>""")
     return page("Kohorten", "".join(parts), user, roles, tab="kohorten")
+
+
+def probe_page(user, roles, host, notice=""):
+    """Messzugang (0.17.0): Was fragt ein Werkzeug, dem man eine Ollama-Adresse gibt?"""
+    parts = [af.msg(esc(notice))] if notice else []
+    if PROBE.active():
+        url = f"https://{host}{ollamaprobe.PREFIX}/{PROBE.secret}"
+        left = max(0, int(PROBE.until - time.time()))
+        state = f"""<p>{af.badge("läuft", "ok")} noch {left // 3600} h {left % 3600 // 60} min
+  (bis {esc(time.strftime("%d.%m.%Y %H:%M", time.localtime(PROBE.until)))})</p>
+  <p>Diese Adresse als <b>Ollama-Adresse</b> im Werkzeug eintragen:</p>
+  <p><code class="oaap-copy">{esc(url)}</code></p>
+  <p class="hint">Wer die Adresse kennt, kommt an die Attrappe, sonst an nichts: Sie antwortet
+    mit einem festen Satz und kennt keinen Schlüssel und kein Modell. Ein neuer Start nach
+    „Beenden“ erzeugt eine neue Adresse.</p>"""
+        buttons = """<button name="aktion" value="verlaengern">Ab jetzt verlängern</button>
+      <button name="aktion" value="stoppen" class="secondary">Beenden</button>"""
+    else:
+        state = f'<p>{af.badge("aus")} Ohne laufende Messung antwortet <code>{ollamaprobe.PREFIX}/…</code> mit 404.</p>'
+        buttons = '<button name="aktion" value="starten">Messung starten</button>'
+    parts.append(f"""<div class="card">
+  <h2>Messzugang für Ollama-Werkzeuge</h2>
+  <p class="hint">Zum Messen, bevor es eine echte Ollama-Tür gibt: Welche Pfade ruft z. B.
+    GitHub Copilot in Eclipse auf, und behält es den Pfad der Adresse? Mitgeschrieben wird nur die
+    Form jeder Anfrage — Methode, Pfad, Namen der Kopfzeilen, Werkzeugkennung, Rumpfgröße,
+    Feldnamen, Modellname, Zahl der Nachrichten —, <b>nie ein Text</b>. Nur im Speicher; ein
+    Neustart beendet Messung und Mitschrift.</p>
+  {state}
+  <form method="post" action="messzugang" class="oaap-inline">
+    <label for="p-h">Stunden (1–{ollamaprobe.MAX_HOURS})</label>
+    <input id="p-h" name="stunden" type="number" min="1" max="{ollamaprobe.MAX_HOURS}" value="4">
+    {buttons}
+    <button name="aktion" value="leeren" class="secondary">Mitschrift leeren</button>
+  </form>
+</div>""")
+    rows = []
+    for e in PROBE.entries():
+        shape = e["body"]
+        body = ", ".join(f"{k}={'/'.join(map(str, v)) if isinstance(v, list) else v}"
+                         for k, v in shape.items() if k != "keys")
+        if shape.get("keys"):
+            body += f' · Felder: {", ".join(shape["keys"])}'
+        shown = "<br>".join(f"{esc(k)}: {esc(v)}" for k, v in e["shown"].items())
+        rows.append(f'<tr><td class="oaap-minor">{esc(e["time"])}</td><td>{esc(e["method"])}</td>'
+                    f'<td><code>{esc(e["path"])}</code>'
+                    + (f'<br><span class="oaap-minor">?{esc(", ".join(e["query"]))}</span>' if e["query"] else "")
+                    + f'</td><td class="oaap-num">{e["status"]}</td><td>{esc(body)}</td>'
+                    f'<td class="oaap-minor">{shown}<br>Kopfzeilen: {esc(", ".join(e["headers"]))}</td></tr>')
+    parts.append(f"""<div class="card">
+  <h2>Mitschrift (neueste oben, höchstens {ollamaprobe.MAX_LOG})</h2>
+  {af.table('<th>Zeit (UTC)</th><th>Methode</th><th>Pfad</th><th class="oaap-num">Antwort</th>'
+            '<th>Rumpf</th><th>Werkzeug</th>', "".join(rows),
+            "Noch nichts angekommen. Bleibt es leer, obwohl das Werkzeug fragt, schneidet es "
+            "vermutlich den Pfad der Adresse ab.")}
+</div>""")
+    return page("Messzugang", "".join(parts), user, roles, tab="kohorten", refresh=0)
+
+
+def change_probe(form):
+    action = form.get("aktion", "")
+    if action in ("starten", "verlaengern"):
+        hours = max(1, min(ollamaprobe.MAX_HOURS, _int(form.get("stunden")) or 1))
+        PROBE.start(hours)
+        return f"Messung läuft {hours} Stunde(n) ab jetzt."
+    if action == "stoppen":
+        PROBE.stop()
+        return "Messung beendet; die Adresse gilt nicht mehr."
+    if action == "leeren":
+        PROBE.clear()
+        return "Mitschrift geleert."
+    return "Unbekannte Aktion."
 
 
 def cohort_summary(c, totals):
@@ -2746,7 +2822,70 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- GET
 
+    def is_probe(self):
+        path = self.path.split("?")[0]
+        return path == ollamaprobe.PREFIX or path.startswith(ollamaprobe.PREFIX + "/")
+
+    def handle_probe(self, method):
+        """`/ollama/<geheimnis>/…` (0.17.0): die Ollama-Attrappe zum Messen."""
+        path, _, query = self.path.partition("?")
+        raw = b""
+        if method in ("POST", "PUT"):
+            raw = self.read_body()
+            if raw is None:
+                self.send_error_doc(400, "Anfrage ohne oder mit zu großem Rumpf.", "bad_body")
+                return
+        rest = PROBE.match(path)
+        if rest is None:
+            # Aus, abgelaufen und falsches Geheimnis sehen gleich aus.
+            note_failure(self.client_addr())
+            self.send_error_doc(404, "Diesen Pfad kennt das Gateway nicht.", "unknown_path")
+            return
+        status, ctype, body = ollamaprobe.respond(method, rest, raw)
+        headers = {k.lower(): v for k, v in self.headers.items()
+                   if not k.lower().startswith("x-oaap-") and k.lower() not in ("authorization", "cookie")}
+        if "authorization" in {k.lower() for k in self.headers.keys()}:
+            headers["authorization"] = "(gesetzt)"
+        names = [k for k, _ in parse_qsl(query, keep_blank_values=True)]
+        PROBE.note(ollamaprobe.entry(method, rest, names, headers, raw, status))
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        if isinstance(body, list):
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for chunk in body:
+                self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
+                self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        if self.is_probe():
+            self.handle_probe("HEAD")
+            return
+        self.send_error_doc(405, "HEAD nur am Messzugang.", "method_not_allowed")
+
+    def do_OPTIONS(self):
+        if self.is_probe():
+            self.handle_probe("OPTIONS")
+            return
+        self.send_error_doc(405, "OPTIONS nur am Messzugang.", "method_not_allowed")
+
+    def do_DELETE(self):
+        if self.is_probe():
+            self.handle_probe("DELETE")
+            return
+        self.send_error_doc(405, "DELETE nur am Messzugang.", "method_not_allowed")
+
     def do_GET(self):
+        if self.is_probe():
+            self.handle_probe("GET")
+            return
         path = self.path.split("?")[0].rstrip("/") or "/"
         if path == "/healthz":
             self.send_json(200, {"status": "ok", "version": VERSION})
@@ -2879,6 +3018,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(built[0], built[1]["file"])
             else:
                 self.send_html(200, templates_page(user, roles, host, params, picked, built))
+        elif path == "/messzugang":
+            self.send_html(200, probe_page(user, roles, host))
         elif path == "/":
             self.send_html(200, dashboard_page(user, roles, host, params))
         else:
@@ -2967,6 +3108,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"v": 1, "results": results})
 
     def do_POST(self):
+        if self.is_probe():
+            self.handle_probe("POST")
+            return
         path = self.path.split("?")[0].rstrip("/") or "/"
         if path == SETUP_PATH:
             self.handle_setup_post()
@@ -2980,7 +3124,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/issue", "/revoke", "/context", "/key-aliases", "/supplier", "/supplier-delete",
                     "/alias", "/alias-delete", "/supplier-test", "/alias-test",
                     "/cohort-issue", "/cohort-extend", "/cohort-revoke", "/alias-import",
-                    "/alias-tooltest", "/model-props", "/model-props-take"):
+                    "/alias-tooltest", "/model-props", "/model-props-take", "/messzugang"):
             self.handle_admin_post(path)
             return
         self.send_error_doc(404, "Diesen Pfad kennt das Gateway nicht.", "unknown_path")
@@ -3010,6 +3154,9 @@ class Handler(BaseHTTPRequestHandler):
             multi.setdefault(name, []).append(value)
 
         notice, secret = "", None
+        if path == "/messzugang":
+            self.send_html(200, probe_page(user, roles, host, change_probe(form)))
+            return
         if path == "/supplier-test":
             name = form.get("name", "")
             names = sorted(SUPPLIERS) if name == "*" else [name]

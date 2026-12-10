@@ -1434,6 +1434,45 @@ for n in ("ai_gateway_usage", "ai_gateway_models", "ai_gateway_suppliers"):
 check("Vorlagen für die Hauptaufgaben", len(mcp("prompts/list")["result"]["prompts"]) == 2)
 check("GET /mcp: 405", call("/mcp", admin=True)[0] == 405)
 
+print("\n-- 0.17 Messzugang Ollama-Attrappe")
+app._FAILS.clear()   # Fehlversuche früherer Abschnitte kommen von derselben Adresse
+status, _, _ = call("/ollama/irgendwas/api/tags")
+check("aus: 404", status == 404, status)
+status, body, _ = call("/messzugang", admin=True)
+check("Seite zeigt „aus“", status == 200 and "Messung starten" in body.decode(), status)
+check("ohne admin keine Seite", call("/messzugang")[0] == 403)
+check("ohne admin kein Start", call("/messzugang", "POST", form="aktion=starten&stunden=2")[0] == 403
+      and not app.PROBE.active())
+status, body, _ = call("/messzugang", "POST", admin=True, form="aktion=starten&stunden=2")
+check("Start durch admin", status == 200 and app.PROBE.active() and app.PROBE.secret in body.decode())
+geh = app.PROBE.secret
+status, body, headers = call(f"/ollama/{geh}/")
+check("GET / am Geheimnis: Ollama is running", status == 200 and body == b"Ollama is running", body)
+status, body, _ = call(f"/ollama/{geh}/api/tags")
+check("/api/tags", status == 200 and json.loads(body)["models"], body[:80])
+status, body, headers = call(f"/ollama/{geh}/api/chat", "POST",
+                             body={"model": "oaap-messung:latest",
+                                   "messages": [{"role": "user", "content": PROMPT}]})
+check("/api/chat strömt NDJSON", status == 200 and "ndjson" in headers.get("Content-Type", "")
+      and json.loads(body.splitlines()[-1])["done"], body[-80:])
+check("falsches Geheimnis trotz laufender Messung: 404", call("/ollama/falsch/api/tags")[0] == 404)
+req = urllib.request.Request(BASE + f"/ollama/{geh}/", method="HEAD")
+with urllib.request.urlopen(req, timeout=5) as r:
+    check("HEAD / am Geheimnis: 200", r.status == 200)
+status, body, _ = call("/messzugang", admin=True)
+seite = body.decode()
+check("Mitschrift zeigt Pfade, nicht den Inhalt", "/api/chat" in seite and "/api/tags" in seite
+      and PROMPT not in seite, seite[-400:])
+check("in der Mitschrift steht das Geheimnis nicht als Pfad", f"<code>/ollama/{geh}" not in seite)
+check("Prompt auch nicht im Speicher der Mitschrift", PROMPT not in json.dumps(app.PROBE.entries()))
+check("Kohorten-Seite verweist auf den Messzugang",
+      'href="messzugang"' in call("/kohorten", admin=True)[1].decode())
+status, body, _ = call("/messzugang", "POST", admin=True, form="aktion=stoppen")
+check("Beenden", status == 200 and not app.PROBE.active())
+check("danach 404 mit altem Geheimnis", call(f"/ollama/{geh}/api/tags")[0] == 404)
+call("/messzugang", "POST", admin=True, form="aktion=leeren")
+check("Mitschrift geleert", app.PROBE.entries() == [])
+
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)
