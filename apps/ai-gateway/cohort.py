@@ -90,7 +90,7 @@ def file_names(planned):
     return out
 
 
-def participant_text(p, key, cohort_name, until, base_url, models, client_hint=""):
+def participant_text(p, key, cohort_name, until, base_url, models, client_hint="", ollama_base=""):
     """Die Datei für einen Teilnehmer -- alles, was er zum Loslegen braucht."""
     lines = [
         f"Zugang zum KI-Gateway -- {p['name']}",
@@ -109,6 +109,14 @@ def participant_text(p, key, cohort_name, until, base_url, models, client_hint="
     ]
     if client_hint:
         lines += ["", client_hint]
+    if ollama_base:
+        # 0.18.0: Werkzeuge, die nur „Ollama“ kennen (Copilot in Eclipse).
+        lines += ["",
+                  f"Ollama-Adresse: {ollama_base}/{key}",
+                  "Für Werkzeuge, die nur Ollama anbieten (z. B. GitHub Copilot in Eclipse:",
+                  "Model Management -> Ollama). Genau so eintragen, mit http://. Sie gilt nur,",
+                  "solange dein Zugang höchstens noch 24 Stunden läuft -- die Kursleitung",
+                  "verlängert täglich."]
     lines += ["", "Den Schlüssel nicht weitergeben -- jede Anfrage zählt auf deine Kennung."]
     return "\r\n".join(lines) + "\r\n"
 

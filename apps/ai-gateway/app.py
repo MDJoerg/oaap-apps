@@ -63,10 +63,11 @@ import vault
 
 import appframe as af
 import mcpdoor
+import ollamadoor
 import ollamaprobe
 import parallel
 
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -87,6 +88,7 @@ except ValueError:
 DB = store.connect(DB_PATH)
 LIMITER = store.RateLimiter()
 GATE = parallel.ParallelGate()
+OLLAMA_SEGMENT = re.compile(r"(/ollama/)[^/\s?]+")
 PROBE = ollamaprobe.Probe()
 try:
     # So lange wartet eine Anfrage über der Grenze auf einen freien Platz,
@@ -1571,12 +1573,14 @@ def cohort_zip(r, host):
         hint = (f"VS Code: Die Datei vorlagen/{tpl['file']} aus diesem Paket enthält alle "
                 f"Modelle. {tpl['where']} {tpl['key_hint']}")
     texts = {p["label"]: cohort.participant_text(p, r["keys"][p["label"]], r["name"], until,
-                                                 base_url, names, hint)
+                                                 base_url, names, hint,
+                                                 ollama_base=f"http://{host}{ollamadoor.PREFIX}")
              for p in r["planned"] if p["label"] in r["keys"]}
     readme = "\r\n".join([
         f"Kohorte {r['name']} -- {len(r['keys'])} Schlüssel",
         f"Gültig bis   : {until}",
         f"Basis-Adresse: {base_url}",
+        f"Ollama-Tür   : http://{host}{ollamadoor.PREFIX}/<schlüssel> (nur bei höchstens 24 h Restlaufzeit)",
         "Modelle      : " + (", ".join(names) or "(keine erreichbar)"),
         "",
         f"{r['name']}-uebersicht.csv  alle Teilnehmer mit Schlüssel (Semikolon, für Excel)",
@@ -2684,7 +2688,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         # Nach stdout, wie der Contract es verlangt — und ohne Fragezeichen:
         # Pfade dieses Dienstes tragen keine Inhalte.
-        sys.stdout.write("%s %s\n" % (self.address_string(), fmt % args))
+        # Seit 0.17/0.18 steht unter /ollama/ ein Geheimnis bzw. ein Schlüssel im
+        # Pfad — der kommt nie in ein Log.
+        line = OLLAMA_SEGMENT.sub(r"\1***", fmt % args)
+        sys.stdout.write("%s %s\n" % (self.address_string(), line))
 
     def client_addr(self):
         # Hinter der Plattform ist der Peer das Gateway; die vom Gateway
@@ -2782,7 +2789,7 @@ class Handler(BaseHTTPRequestHandler):
         assertion = (self.headers.get("X-OAAP-User-Assertion") or "").strip()
         return client if (client and uid and assertion) else ""
 
-    def authorize(self):
+    def authorize(self, value=None):
         """Gibt die Schlüsselzeile zurück oder beantwortet die Anfrage selbst.
 
         Seit 0.10.0 ist die Zeile bei einem Aufruf durch die via-Tür die
@@ -2794,7 +2801,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_doc(429, "Zu viele Fehlversuche. Später erneut.",
                                 "too_many_requests", [("Retry-After", "60")])
             return None
-        client = self.platform_client()
+        client = self.platform_client() if value is None else ""
         if client:
             row = store.grant_of(DB, client)
             if not row or not store.usable(row):
@@ -2804,8 +2811,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(403, DENIED)
                 return None
             return row
-        header = self.headers.get("Authorization", "")
-        value = header[7:].strip() if header[:7].lower() == "bearer " else ""
+        if value is None:
+            header = self.headers.get("Authorization", "")
+            value = header[7:].strip() if header[:7].lower() == "bearer " else ""
         row = store.find(DB, value)
         if not row or row["revoked"]:
             note_failure(addr)
@@ -2827,8 +2835,13 @@ class Handler(BaseHTTPRequestHandler):
         return path == ollamaprobe.PREFIX or path.startswith(ollamaprobe.PREFIX + "/")
 
     def handle_probe(self, method):
-        """`/ollama/<geheimnis>/…` (0.17.0): die Ollama-Attrappe zum Messen."""
+        """`/ollama/<geheimnis>/…` (0.17.0): die Ollama-Attrappe zum Messen.
+        Seit 0.18.0 geht ein Pfad mit einem Schlüssel an die echte Tür."""
         path, _, query = self.path.partition("?")
+        door = ollamadoor.split(path, store.KEY_PREFIX)
+        if door is not None:
+            self.handle_ollama(method, *door)
+            return
         raw = b""
         if method in ("POST", "PUT"):
             raw = self.read_body()
@@ -2863,6 +2876,68 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if method != "HEAD":
             self.wfile.write(body)
+
+    def send_plain_json(self, status, doc, method="GET"):
+        body = json.dumps(doc).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(body)
+
+    def handle_ollama(self, method, key, rest):
+        """`/ollama/<schlüssel>/…` (0.18.0): die Ollama-Tür, siehe ollamadoor.py."""
+        raw = b""
+        is_chat = method == "POST" and rest.rstrip("/") == "/v1/chat/completions"
+        if method in ("POST", "PUT") and not is_chat:
+            raw = self.read_body() or b""
+        row = self.authorize(value=key)
+        if row is None:
+            return
+        why = ollamadoor.refusal(row["expires"], dash.parse)
+        if why:
+            self.send_error_doc(403, why, "ollama_not_allowed")
+            return
+        path = rest.rstrip("/") or "/"
+        if is_chat:
+            self.handle_inference("/v1/chat/completions", row=row, rename=ollamadoor.bare)
+            return
+        if path == "/" and method in ("GET", "HEAD"):
+            body = b"Ollama is running"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(body)
+            return
+        tab = props.table(DB)
+        models = [(name, props.of_alias(alias, tab)) for name, alias, _l in key_models(row)]
+        if path == "/api/version" and method in ("GET", "HEAD"):
+            self.send_plain_json(200, {"version": ollamadoor.VERSION}, method)
+        elif path == "/api/tags" and method in ("GET", "HEAD"):
+            self.send_plain_json(200, ollamadoor.tags(models), method)
+        elif path == "/api/ps" and method == "GET":
+            self.send_plain_json(200, {"models": []})
+        elif path == "/api/show" and method == "POST":
+            try:
+                doc = json.loads(raw or b"{}")
+            except ValueError:
+                doc = {}
+            asked = str((doc.get("model") or doc.get("name") or "") if isinstance(doc, dict) else "")
+            found = dict(models).get(ollamadoor.bare(asked))
+            if found is None:
+                self.send_plain_json(404, {"error": f"model '{asked}' not found"})
+            else:
+                self.send_plain_json(200, ollamadoor.show(ollamadoor.bare(asked), found))
+        elif path == "/v1/models" and method == "GET":
+            self.send_plain_json(200, {"object": "list", "data": [
+                {"id": n, "object": "model", "created": 0, "owned_by": "oaap"} for n, _p in models]})
+        else:
+            self.send_plain_json(404, {"error": f"{method} {path}: die Ollama-Tür des "
+                                                "Gateways kennt nur /api/version, /api/tags, "
+                                                "/api/show, /api/ps und /v1/chat/completions."})
 
     def do_HEAD(self):
         if self.is_probe():
@@ -3310,8 +3385,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- Der eigentliche Dienst
 
-    def handle_inference(self, path):
-        row = self.authorize()
+    def handle_inference(self, path, row=None, rename=None):
+        if row is None:
+            row = self.authorize()
         if row is None:
             return
         raw = self.read_body()
@@ -3331,6 +3407,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_doc(400, bad, "bad_light")
             return
         alias_name = str(payload.get("model") or "").strip()
+        if rename:
+            alias_name = rename(alias_name)
         permitted = allowed_aliases(row)
         if alias_name not in permitted:
             # Ein falscher Modellname ist ein Konfigurationsfehler, und

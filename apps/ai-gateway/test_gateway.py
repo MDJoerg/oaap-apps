@@ -1434,6 +1434,65 @@ for n in ("ai_gateway_usage", "ai_gateway_models", "ai_gateway_suppliers"):
 check("Vorlagen für die Hauptaufgaben", len(mcp("prompts/list")["result"]["prompts"]) == 2)
 check("GET /mcp: 405", call("/mcp", admin=True)[0] == 405)
 
+print("\n-- 0.18 Ollama-Tür: Schlüssel im Pfad, höchstens 24 Stunden")
+app._FAILS.clear()
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+_in = lambda h: (_dt.now(_tz.utc) + _td(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+k_tag, _ = store.issue(app.DB, "olla-tag", "test", aliases=["chat-default", "nur-lokal"],
+                       ceiling="yellow", expires=_in(10), cohort="olla")
+k_lang, _ = store.issue(app.DB, "olla-lang", "test", aliases=["chat-default"], ceiling="yellow",
+                        expires=_in(72))
+k_ewig, _ = store.issue(app.DB, "olla-ewig", "test", aliases=["chat-default"], ceiling="yellow")
+O = f"/ollama/{k_tag}"
+status, body, _ = call(O + "/")
+check("GET / → Ollama is running", status == 200 and body == b"Ollama is running", body)
+status, body, _ = call(O + "/api/version")
+check("/api/version", status == 200 and json.loads(body)["version"] >= "0.6.4", body)
+status, body, _ = call(O + "/api/tags")
+names = [m["name"] for m in json.loads(body)["models"]] if status == 200 else []
+check("/api/tags: nur die Modellnamen des Schlüssels, mit :latest",
+      "chat-default:latest" in names and "nur-fern:latest" not in names, names)
+status, body, _ = call(O + "/api/show", "POST", body={"model": "chat-default:latest"})
+check("/api/show mit Werkzeugen", status == 200 and "tools" in json.loads(body)["capabilities"], body[:120])
+status, body, _ = call(O + "/api/show", "POST", body={"model": "nur-fern:latest"})
+check("/api/show für fremdes Modell: 404 wie Ollama", status == 404 and b"not found" in body, body)
+Fake.calls.clear()
+status, body, _ = call(O + "/v1/chat/completions", "POST",
+                       body={"model": "chat-default:latest", "stream": False,
+                             "messages": [{"role": "user", "content": PROMPT}],
+                             "tools": [{"type": "function", "function": {"name": "t", "parameters": {}}}]})
+check("Chat über die Tür: 200", status == 200 and b"Hallo" in body, body[:120])
+check("an die Quelle ohne :latest, Werkzeuge durchgereicht",
+      Fake.calls and Fake.calls[-1]["body"]["model"] == "eu-modell"
+      and Fake.calls[-1]["body"].get("tools"), Fake.calls[-1:])
+status, body, headers = call(O + "/v1/chat/completions", "POST",
+                             body={"model": "chat-default:latest", "stream": True, "messages": []})
+check("Chat mit Strom", status == 200 and b"[DONE]" in body, body[-60:])
+rows = [r for r in store.recent(app.DB, [x for x in store.keys(app.DB) if x["label"] == "olla-tag"][0]["id"], 5)]
+check("Messzeilen wie über /v1", len(rows) >= 2 and rows[0]["alias"] == "chat-default", [dict(r) for r in rows[:1]])
+status, body, _ = call(O + "/v1/chat/completions", "POST", key="sk-oaap-anderer",
+                       body={"model": "chat-default", "messages": []})
+check("eine Authorization-Kopfzeile ändert nichts: der Pfad zählt", status == 200, status)
+status, body, _ = call(f"/ollama/{k_lang}/api/tags")
+check("Schlüssel mit 3 Tagen: 403 mit Grund", status == 403
+      and json.loads(body)["error"]["code"] == "ollama_not_allowed", body)
+status, body, _ = call(f"/ollama/{k_ewig}/api/version")
+check("Schlüssel ohne Ende: 403", status == 403 and "kein Ende" in body.decode(), body)
+app._FAILS.clear()
+status, body, _ = call("/ollama/sk-oaap-erfunden/api/tags")
+check("erfundener Schlüssel: 403 wie an /v1", status == 403 and body == call("/v1/models")[1], body)
+app._FAILS.clear()
+store.revoke(app.DB, "olla-tag", "test")
+check("widerrufen: 403", call(O + "/api/tags")[0] == 403)
+k_neu, _ = store.issue(app.DB, "olla-neu", "test", ceiling="yellow", expires=_in(5))
+status, body, _ = call(f"/ollama/{k_neu}/api/chat", "POST", body={})
+check("/api/chat kennt die Tür nicht: 404 mit Hinweis", status == 404
+      and b"/v1/chat/completions" in body, body)
+check("das App-Log schwärzt den Schlüssel",
+      app.OLLAMA_SEGMENT.sub(r"\1***", f'"GET {O}/api/tags HTTP/1.1" 200 -') ==
+      '"GET /ollama/***/api/tags HTTP/1.1" 200 -')
+app._FAILS.clear()
+
 print("\n-- 0.17 Messzugang Ollama-Attrappe")
 app._FAILS.clear()   # Fehlversuche früherer Abschnitte kommen von derselben Adresse
 status, _, _ = call("/ollama/irgendwas/api/tags")

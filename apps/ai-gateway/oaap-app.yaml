@@ -3,7 +3,7 @@ oaap_manifest: "0.18"
 app:
   id: ai-gateway
   name: KI-Gateway
-  version: 0.17.0
+  version: 0.18.0
   type: native
   class: frontend
   description: "Eine Bezugsquelle für alle KI-Verbräuche: OpenAI-kompatibel, mit API-Schlüsseln, Modellnamen nach Zweck, Ampel je Bezugsquelle und Verbrauchsmessung ohne Inhalte. Freigaben für den Chat des Mandanten ohne Schlüssel, Kohorten für Schulungen, Eigenschaften je Modellname und Vorlagen für VS Code und opencode. Assistenten lesen Verbrauch und Modellnamen über die MCP-Tür."
@@ -31,6 +31,9 @@ routes:
   # die gilt für Oberflächen-Apps, und dies ist keine.
   - path: /v1
     roles: [public]
+  # Seit 0.18.0 zugleich die Ollama-Tür `/ollama/<schlüssel>/…` für Werkzeuge,
+  # die nur Ollama können (Copilot in Eclipse, nur http): nur Schlüssel mit
+  # Ende in höchstens 24 Stunden; der Chat läuft wie über /v1.
   # Seit 0.17.0: der Messzugang `/ollama/<geheimnis>/…` -- eine Attrappe,
   # die Ollama nachspielt, um zu messen, was ein Werkzeug (Copilot in
   # Eclipse) abfragt. Ohne laufende Messung und mit falschem Geheimnis 404;

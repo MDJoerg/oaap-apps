@@ -22,6 +22,13 @@ Das ZIP enthält eine Übersicht aller Schlüssel (für Excel), im Ordner `teiln
 Teilnehmer eine Datei mit seinem Schlüssel, der Adresse und den Modellen – die verteilst du –
 und im Ordner `vorlagen` die Einstellungen für VS Code.
 
+## Copilot in Eclipse (Ollama-Adresse)
+
+Jede Teilnehmer-Datei nennt auch eine **Ollama-Adresse** (`http://…/ollama/<schlüssel>`).
+Die tragen Teilnehmer in Eclipse unter Copilot → Model Management → Ollama ein, genau so, mit
+`http://`. Sie gilt nur, solange die Kohorte **höchstens noch 24 Stunden** läuft: Lege die
+Kohorte bis zum ersten Kurstag an und verlängere sie jeden Morgen bis heute.
+
 ## Verlängern oder beenden
 
 Klicke in der Liste auf die Kohorte. Dort kannst du **verlängern** (auch abgelaufene Schlüssel

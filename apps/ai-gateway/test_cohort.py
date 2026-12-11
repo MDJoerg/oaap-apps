@@ -128,5 +128,15 @@ check("Teilnehmer-Datei: Schlüssel, Adresse, Ende, Modelle, Hinweis, nur der ei
       "API-Schlüssel: sk-c" in tn and "Basis-Adresse: https://gw/v1" in tn and "12.12.2026" in tn
       and "m1, m2" in tn and "Hinweis" in tn and "sk-a" not in tn and "\r\n" in tn, tn)
 
+
+print("\n-- 0.18 Ollama-Adresse in der Teilnehmer-Datei")
+p0 = {"name": "TN05", "kennung": "05", "label": "kurs-tn-05"}
+txt = cohort.participant_text(p0, "sk-x", "kurs", "heute", "https://gw/v1", ["m1"],
+                              ollama_base="http://gw/ollama")
+check("Ollama-Adresse mit Schlüssel und http", "Ollama-Adresse: http://gw/ollama/sk-x" in txt
+      and "24 Stunden" in txt, txt)
+check("ohne ollama_base keine Zeile", "Ollama" not in cohort.participant_text(
+      p0, "sk-x", "kurs", "heute", "https://gw/v1", ["m1"]))
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)
