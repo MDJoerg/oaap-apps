@@ -114,7 +114,7 @@ def participant_text(p, key, cohort_name, until, base_url, models, client_hint="
         lines += ["",
                   f"Ollama-Adresse: {ollama_base}/{key}",
                   "Für Werkzeuge, die nur Ollama anbieten (z. B. GitHub Copilot in Eclipse:",
-                  "Model Management -> Ollama). Genau so eintragen, mit http://. Sie gilt nur,",
+                  "Model Management -> Ollama). Genau so eintragen. Sie gilt nur,",
                   "solange dein Zugang höchstens noch 24 Stunden läuft -- die Kursleitung",
                   "verlängert täglich."]
     lines += ["", "Den Schlüssel nicht weitergeben -- jede Anfrage zählt auf deine Kennung."]

@@ -24,9 +24,10 @@ und im Ordner `vorlagen` die Einstellungen für VS Code.
 
 ## Copilot in Eclipse (Ollama-Adresse)
 
-Jede Teilnehmer-Datei nennt auch eine **Ollama-Adresse** (`http://…/ollama/<schlüssel>`).
-Die tragen Teilnehmer in Eclipse unter Copilot → Model Management → Ollama ein, genau so, mit
-`http://`. Sie gilt nur, solange die Kohorte **höchstens noch 24 Stunden** läuft: Lege die
+Jede Teilnehmer-Datei nennt auch eine **Ollama-Adresse** (`https://…/ollama/<schlüssel>`).
+Die tragen Teilnehmer in Eclipse unter Copilot → Model Management → Ollama ein, genau so.
+Nur an einem internen Knoten, dessen Zertifikat Eclipse nicht traut, `https://` durch `http://`
+ersetzen. Sie gilt nur, solange die Kohorte **höchstens noch 24 Stunden** läuft: Lege die
 Kohorte bis zum ersten Kurstag an und verlängere sie jeden Morgen bis heute.
 
 ## Verlängern oder beenden

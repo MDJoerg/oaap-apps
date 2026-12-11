@@ -132,8 +132,8 @@ check("Teilnehmer-Datei: Schlüssel, Adresse, Ende, Modelle, Hinweis, nur der ei
 print("\n-- 0.18 Ollama-Adresse in der Teilnehmer-Datei")
 p0 = {"name": "TN05", "kennung": "05", "label": "kurs-tn-05"}
 txt = cohort.participant_text(p0, "sk-x", "kurs", "heute", "https://gw/v1", ["m1"],
-                              ollama_base="http://gw/ollama")
-check("Ollama-Adresse mit Schlüssel und http", "Ollama-Adresse: http://gw/ollama/sk-x" in txt
+                              ollama_base="https://gw/ollama")
+check("Ollama-Adresse mit Schlüssel und https", "Ollama-Adresse: https://gw/ollama/sk-x" in txt
       and "24 Stunden" in txt, txt)
 check("ohne ollama_base keine Zeile", "Ollama" not in cohort.participant_text(
       p0, "sk-x", "kurs", "heute", "https://gw/v1", ["m1"]))

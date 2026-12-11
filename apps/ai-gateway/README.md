@@ -191,13 +191,16 @@ Werkzeuge, die als Anbieter nur „Ollama“ kennen — gemessen mit GitHub
 Copilot 1.527.0 in Eclipse —, bekommen eine Adresse mit dem Schlüssel im
 Pfad:
 
-    http://<gateway>/ollama/<schlüssel>
+    https://<gateway>/ollama/<schlüssel>
 
-Gemessen (Messzugang, 11.12.2026): Copilot in Eclipse nimmt für Ollama
-**nur `http://`**, behält den Pfad, fragt `GET /api/version`,
+Gemessen (Messzugang, 11.12.2026): Copilot in Eclipse behält den Pfad
+der Ollama-Adresse, fragt `GET /api/version`,
 `GET /api/tags`, `POST /api/show` und chattet über
 `POST …/v1/chat/completions` (Strom, im Agent-Modus 31 Werkzeuge je
-Anfrage). Die Tür bildet genau das ab:
+Anfrage). An einem Knoten im Internet (Let's-Encrypt-Zertifikat) geht
+`https://`; nur an internen Knoten, deren Zertifikat Eclipse nicht traut,
+braucht es `http://` — die Plattform leitet dann auf https um, der Pfad
+samt Schlüssel geht dabei einmal im Klartext los. Die Tür bildet genau das ab:
 
 - `/api/version` (0.9.0), `/api/tags` (die Modellnamen **dieses**
   Schlüssels mit `:latest`), `/api/show` (Fähigkeiten aus den
@@ -212,14 +215,15 @@ Anfrage). Die Tür bildet genau das ab:
 - `/api/chat` und `/api/generate` gibt es (noch) nicht — Copilot braucht
   sie nicht.
 - **Nur Schlüssel, die höchstens 24 Stunden gelten** (eine Stunde Spiel).
-  Über http ist der Schlüssel unterwegs lesbar; die kurze Laufzeit
+  Ein Schlüssel im Pfad landet leichter in Logs und Verläufen (an
+  internen Knoten über http sogar unterwegs lesbar); die kurze Laufzeit
   begrenzt den Schaden. Für eine Schulung über mehrere Tage die Kohorte
   jeden Morgen „bis heute“ verlängern. Ohne Ende oder länger: `403` mit
   Code `ollama_not_allowed` und dem Grund. Unbekannt oder widerrufen:
   dieselbe `403` wie an `/v1`, zählt als Fehlversuch.
-- Das App-Log schwärzt den Pfad hinter `/ollama/`. Über http schreibt die
-  Plattform (oaap-test gemessen) nichts ins Gateway-Log; über https stünde
-  der Pfad dort — dafür muss die Plattform ihn noch schwärzen.
+- Das App-Log schwärzt den Pfad hinter `/ollama/`. Das Gateway-Log der
+  Plattform schreibt den Pfad mit — dort muss die Plattform ihn noch
+  schwärzen.
 - Die Teilnehmer-Dateien im Kohorten-ZIP nennen die Ollama-Adresse mit
   ihrem Schlüssel, `LIESMICH.txt` die Regel.
 

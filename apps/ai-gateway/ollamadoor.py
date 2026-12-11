@@ -1,14 +1,16 @@
 """Ollama-Tür (seit 0.18.0): Werkzeuge, die nur „Ollama“ können, an das Gateway.
 
 Gemessen am 11.12.2026 mit GitHub Copilot 1.527.0 in Eclipse (Messzugang 0.17):
-Copilot nimmt für Ollama nur `http://`, behält den Pfad der Adresse und fragt
+Copilot behält den Pfad der Ollama-Adresse und fragt
 beim Einrichten `GET /api/version`, `GET /api/tags`, `POST /api/show`; der Chat
 geht dann über `POST <adresse>/v1/chat/completions` — den OpenAI-Weg, mit
 Strom und Werkzeugen. Eine Kopfzeile mit Schlüssel schickt es beim Einrichten
 nicht.
 
-Deshalb steht der Schlüssel im Pfad: `/ollama/<schlüssel>/…`. Weil er über
-http im Klartext unterwegs ist, gilt die Tür nur für Schlüssel, deren Ende
+Deshalb steht der Schlüssel im Pfad: `/ollama/<schlüssel>/…`. Ein Pfad landet
+leichter in Logs und Verläufen als eine Kopfzeile (und an internen Knoten, deren
+Zertifikat Eclipse nicht traut, geht nur http); darum gilt die Tür nur für
+Schlüssel, deren Ende
 höchstens 24 Stunden entfernt ist (Kohorte, täglich verlängert). Alles andere
 — Modellnamen, Ampel, Budget, Rate, Parallel-Grenze, Messzeile — läuft wie
 über `/v1`.

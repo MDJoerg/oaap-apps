@@ -1574,13 +1574,13 @@ def cohort_zip(r, host):
                 f"Modelle. {tpl['where']} {tpl['key_hint']}")
     texts = {p["label"]: cohort.participant_text(p, r["keys"][p["label"]], r["name"], until,
                                                  base_url, names, hint,
-                                                 ollama_base=f"http://{host}{ollamadoor.PREFIX}")
+                                                 ollama_base=f"https://{host}{ollamadoor.PREFIX}")
              for p in r["planned"] if p["label"] in r["keys"]}
     readme = "\r\n".join([
         f"Kohorte {r['name']} -- {len(r['keys'])} Schlüssel",
         f"Gültig bis   : {until}",
         f"Basis-Adresse: {base_url}",
-        f"Ollama-Tür   : http://{host}{ollamadoor.PREFIX}/<schlüssel> (nur bei höchstens 24 h Restlaufzeit)",
+        f"Ollama-Tür   : https://{host}{ollamadoor.PREFIX}/<schlüssel> (nur bei höchstens 24 h Restlaufzeit)",
         "Modelle      : " + (", ".join(names) or "(keine erreichbar)"),
         "",
         f"{r['name']}-uebersicht.csv  alle Teilnehmer mit Schlüssel (Semikolon, für Excel)",
