@@ -67,7 +67,7 @@ import ollamadoor
 import ollamaprobe
 import parallel
 
-VERSION = "0.18.0"
+VERSION = "0.18.1"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -3519,14 +3519,15 @@ class Handler(BaseHTTPRequestHandler):
         if up.status >= 400:
             # Ein 4xx ist die Antwort auf **diese** Anfrage — Ausweichen
             # würde denselben Fehler noch einmal erzeugen.
+            payload = relay.error_body(up.body)
             self.record(row, alias_name, src["name"], model,
                          counts[0], counts[1], ms, f"upstream_{up.status}",
-                         up_bytes, len(up.body))
+                         up_bytes, len(payload))
             self.send_response(up.status)
             self.send_header("Content-Type", up.content_type or "application/json")
-            self.send_header("Content-Length", str(len(up.body)))
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(up.body)
+            self.wfile.write(payload)
             return True
         self.record(row, alias_name, src["name"], model,
                      counts[0], counts[1], ms,
@@ -3546,7 +3547,7 @@ class Handler(BaseHTTPRequestHandler):
             up.close()
             return up.error or f"HTTP {up.status}"
         if up.status >= 400:
-            payload = up.body or b'{"error":{"message":"upstream error"}}'
+            payload = relay.error_body(up.body or b'{"error":{"message":"upstream error"}}')
             up.close()
             self.record(row, alias_name, src["name"], model, None, None,
                          int((time.monotonic() - started) * 1000), f"upstream_{up.status}",

@@ -50,6 +50,7 @@ class Fake:
     fail_times = 0
     support_usage = True
     delay = 0.0
+    reject = None   # (Status, Rumpf): die Quelle lehnt ab (0.18.1)
 
 
 class FakeHandler(BaseHTTPRequestHandler):
@@ -81,6 +82,14 @@ class FakeHandler(BaseHTTPRequestHandler):
                            "auth": self.headers.get("Authorization", "")})
         if Fake.delay:
             time.sleep(Fake.delay)
+        if Fake.reject:
+            code, payload = Fake.reject
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if Fake.fail_times > 0:
             Fake.fail_times -= 1
             self.send_response(503)
@@ -1531,6 +1540,32 @@ check("Beenden", status == 200 and not app.PROBE.active())
 check("danach 404 mit altem Geheimnis", call(f"/ollama/{geh}/api/tags")[0] == 404)
 call("/messzugang", "POST", admin=True, form="aktion=leeren")
 check("Mitschrift geleert", app.PROBE.entries() == [])
+
+print("\n-- 0.18.1 Fehler der Quelle: error.code als Text")
+OR_429 = json.dumps({"error": {"message": "google/gemma:free is temporarily rate-limited upstream.",
+                               "code": 429, "metadata": {"provider_name": "Google AI Studio"}},
+                     "user_id": "u1"}).encode()
+Fake.reject = (429, OR_429)
+for stream in (False, True):
+    status, body, _ = call("/v1/chat/completions", "POST", key=KEY,
+                           body={"model": "chat-default", "stream": stream, "messages": []})
+    err = (json.loads(body) or {}).get("error") or {}
+    check(f"429 der Quelle kommt als 429 (stream={stream})", status == 429, status)
+    check(f"error.code ist Text \"429\" (stream={stream})", err.get("code") == "429", body)
+    check(f"Meldung und Zusatz der Quelle bleiben (stream={stream})",
+          "rate-limited upstream" in err.get("message", "")
+          and err.get("metadata", {}).get("provider_name") == "Google AI Studio", body)
+OK_400 = b'{"error":{"code":"invalid_request_error","message":"limit","type":"invalid_request_error"}}'
+Fake.reject = (400, OK_400)
+status, body, _ = call("/v1/chat/completions", "POST", key=KEY,
+                       body={"model": "chat-default", "messages": []})
+check("ein Rumpf mit Text-Code bleibt Byte für Byte", status == 400 and body == OK_400, body)
+Fake.reject = None
+check("relay.error_body: kein JSON bleibt", relay.error_body(b"<html>nein") == b"<html>nein")
+check("relay.error_body: error als Text bleibt",
+      relay.error_body(b'{"error":"kaputt"}') == b'{"error":"kaputt"}')
+check("relay.error_body: type als Zahl wird Text",
+      json.loads(relay.error_body(b'{"error":{"type":7,"code":null}}'))["error"] == {"type": "7", "code": None})
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")

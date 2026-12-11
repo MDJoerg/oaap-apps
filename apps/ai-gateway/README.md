@@ -226,6 +226,10 @@ samt Schlüssel geht dabei einmal im Klartext los. Die Tür bildet genau das ab:
   schwärzen.
 - Die Teilnehmer-Dateien im Kohorten-ZIP nennen die Ollama-Adresse mit
   ihrem Schlüssel, `LIESMICH.txt` die Regel.
+- Seit 0.18.1: Lehnt die Quelle ab (4xx), reicht das Gateway ihre Antwort
+  weiter, schreibt aber `error.code` und `error.type` als Text. OpenRouter
+  schickt dort Zahlen (`429`); Copilot in Eclipse zeigte dann nur
+  „o?.startsWith is not a function“ statt der Meldung der Quelle.
 
 
 Zum **Messen**, bevor es eine echte Ollama-Tür gibt: Welche Pfade ruft ein

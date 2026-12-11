@@ -260,6 +260,27 @@ def usage_of(doc):
     return num("prompt_tokens", "input_tokens"), num("completion_tokens", "output_tokens")
 
 
+def error_body(raw):
+    """Eine 4xx-Antwort der Quelle so, wie OpenAI-Clients sie lesen (seit 0.18.1).
+
+    OpenRouter schreibt `error.code` als Zahl (`429`), OpenAI als Text. Copilot
+    in Eclipse ruft darauf `startsWith` auf und meldet dann nur „o?.startsWith
+    is not a function“ statt der Meldung der Quelle. Also: `code` und `type`
+    als Text; alles andere bleibt Byte für Byte, wie die Quelle es schickte.
+    """
+    doc = _safe_json(raw)
+    err = doc.get("error") if isinstance(doc, dict) else None
+    if not isinstance(err, dict):
+        return raw
+    changed = False
+    for field in ("code", "type"):
+        value = err.get(field)
+        if value is not None and not isinstance(value, str):
+            err[field] = str(value)
+            changed = True
+    return json.dumps(doc, ensure_ascii=False).encode("utf-8") if changed else raw
+
+
 def _safe_json(raw):
     try:
         return json.loads(raw)
