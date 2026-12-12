@@ -1348,7 +1348,7 @@
       "id": "odata-mcp",
       "name": "OData als MCP-Werkzeuge",
       "type": "native",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "released": "2026-12-12",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",

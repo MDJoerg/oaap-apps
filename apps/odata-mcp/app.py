@@ -24,7 +24,7 @@ from odata_mcp import curation, fetch, mcp, tools
 
 APP_NAME = "OData als MCP-Werkzeuge"
 APP_ID = "odata-mcp"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("ODATA_DATA_DIR", "/data")
 BODY_LIMIT = 4 * 1024 * 1024
@@ -122,12 +122,18 @@ def facts_block(st, cfg):
     ])
 
 
-def user_page(st, cfg):
+def user_page(st, cfg, who=None):
+    who = who or {}
     body = af.pagehead(APP_NAME) + facts_block(st, cfg)
     body += af.card("", "<p>Diese App stellt Teile eines SAP-Dienstes als Werkzeuge für Assistenten "
                     "bereit. Jeder Aufruf geht als Sie selbst ins SAP: Sie sehen dort genau, was Ihr "
                     "SAP-Benutzer sehen darf. Welche Teile freigegeben sind, entscheidet die "
                     "Mandanten-Administration.</p>")
+    roles = ", ".join(who.get("roles") or []) or "keine"
+    body += af.card("Freigabe pflegen", f"<p>Angemeldet als <b>{esc(who.get('name') or who.get('user') or '—')}</b> "
+                    f"(Rollen: {esc(roles)}). Metadaten lesen und Teile freigeben kann nur ein Konto mit "
+                    "der Rolle <code>admin</code> in diesem Mandanten; es liest die Metadaten als die "
+                    "Person, also mit deren SAP-Benutzer.</p>")
     return page(APP_NAME, body)
 
 
@@ -340,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         who = oa.caller(self.headers)
         st, cfg = status(), config()
         if p in ("/", ""):
-            code, html_ = admin_page(st, cfg) if oa.is_admin(who) else user_page(st, cfg)
+            code, html_ = admin_page(st, cfg) if oa.is_admin(who) else user_page(st, cfg, who)
             return self.send(code, html_)
         if p == "/werkzeuge":
             code, html_ = tools_page(st)

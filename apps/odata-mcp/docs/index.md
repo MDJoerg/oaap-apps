@@ -16,6 +16,10 @@ Eine Instanz gehört zu genau einem Dienst (V2 oder V4).
 - Zu Beginn ist **nichts** freigegeben.
 - Je Entitätsmenge: **Suchen** und/oder **Einzeln lesen** anhaken, Felder wählen, die
   Spalten der Suche festlegen. Vorschläge kommen aus den Annotationen (`UI.LineItem`).
+  Hat ein Codefeld einen Text (etwa `Status` → `StatusText`), kommt der Text mit dem Code
+  mit, ohne eigenen Haken.
+- Freigeben kann nur ein Konto mit der Rolle `admin`. Es liest die Metadaten als die Person,
+  braucht also einen SAP-Benutzer (`sap_user`).
 - Lesende Funktionen lassen sich einzeln freigeben. Ändernde Operationen kommen später.
 - **Freigabe speichern.** Unter **Werkzeuge** steht, wie das MCP-Gateway sie sieht.
 - Im MCP-Gateway die Quelle in eine Sicht aufnehmen und die Werkzeuge dort freigeben.

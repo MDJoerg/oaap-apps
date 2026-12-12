@@ -128,6 +128,10 @@ h = json.loads(body)
 ok("healthz ohne Metadaten", st == 200 and h["metadata"] is False and h["tools"] == 0)
 st, body = req("GET", "/", ADMIN)
 ok("Admin-Seite: noch keine Metadaten", st == 200 and "Metadaten lesen" in body and "Noch keine Metadaten" in body)
+st, body = req("GET", "/", dict(ANNA, **{"X-OAAP-Display-Name": "Anna%20M%C3%BCller"}))
+ok("Personen-Seite: kein Lesen, Hinweis auf admin mit Namen und Rollen",
+   st == 200 and "Metadaten lesen</button>" not in body and "Rolle <code>admin</code>" in body
+   and "Anna Müller" in body and "Rollen: user" in body, body[-600:])
 st, body = req("GET", "/", ANNA)
 ok("Nutzerseite ohne Freigabe-Formular", st == 200 and "speichern" not in body and "als Sie selbst" in body)
 st, _ = form("/lesen", {}, ANNA)

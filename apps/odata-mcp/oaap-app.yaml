@@ -3,7 +3,7 @@ oaap_manifest: "0.20"
 app:
   id: odata-mcp
   name: OData als MCP-Werkzeuge
-  version: 0.1.0
+  version: 0.1.1
   type: native
   class: frontend
   description: "Macht aus einem OData-Dienst (V2 oder V4) hinter einer Destination MCP-Werkzeuge (RFC-0150, Stufe 1: nur lesend). Die Mandanten-Administration liest $metadata als sie selbst und hakt an, welche Entitätsmengen, Felder und lesenden Funktionen Werkzeuge werden; ohne Freigabe gibt es keins. Jeder Aufruf geht als die Person ins SAP (Verfahren I, Form A): SAP-Berechtigungen gelten, es gibt keinen technischen Benutzer. Eine Instanz je Dienst."

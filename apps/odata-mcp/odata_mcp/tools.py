@@ -61,6 +61,28 @@ def service_label(path):
     return (seg[-1] if seg else "").split(";", 1)[0]
 
 
+def text_companions(props, fields):
+    """{code field: its text field} for approved fields whose Common.Text / sap:text names a
+    plain property of the same type. A code without its text means nothing to a model; the
+    text is the same row's data, so approving the code approves its text (0.1.1)."""
+    out = {}
+    for f in fields:
+        t = (props.get(f) or {}).get("text") or ""
+        if t and t != f and t in props and "/" not in t:
+            out[f] = t
+    return out
+
+
+def with_texts(fields, texts):
+    """The fields in order, each code followed by its text field, no duplicates."""
+    out = []
+    for f in fields:
+        out.append(f)
+        if f in texts:
+            out.append(texts[f])
+    return list(dict.fromkeys(out))
+
+
 class Refused(Exception):
     """A tool refuses: the sentence goes back as a tool result with isError."""
 
@@ -109,6 +131,7 @@ class Service:
                                  + ", ".join(missing[:8]) + ". Approve again."))
                 continue
             fields = [f for f in sc.get("fields", []) if f in props]
+            texts = text_companions(props, fields)
             req = [f for f in es.get("required_filters", []) if f not in fields]
             if req and sc.get("search"):
                 problems.append((set_name, "Search needs the required filter fields "
@@ -119,11 +142,13 @@ class Service:
                 spec = self._search_spec(set_name, es, et, fields, sc, tool_name(prefix, stem, "search"),
                                          get_name if sc.get("get") else "")
                 tools[spec["name"]] = {"kind": "search", "set": set_name, "fields": fields, "spec": spec,
+                                       "texts": texts,
                                        "columns": [f for f in sc.get("columns", []) if f in fields] or fields[:8]}
             if sc.get("get"):
                 navs = [n for n in sc.get("navigations", []) if n in et.get("navigation", {})]
                 spec = self._get_spec(set_name, es, et, fields, navs, sc, get_name)
                 tools[spec["name"]] = {"kind": "get", "set": set_name, "fields": fields, "spec": spec,
+                                       "texts": texts,
                                        "navigations": navs}
         for op_name, oc in sorted((self.c.get("operations") or {}).items()):
             if not oc.get("enabled"):
@@ -156,7 +181,9 @@ class Service:
         if f in es.get("non_filterable", []) or not es.get("filterable", True):
             bits.append("not filterable")
         if p.get("text"):
-            bits.append(f"text in {p['text']}")
+            t = p["text"]
+            bits.append(f"its text comes along as {t}" if t in et["properties"] and t != f
+                        else f"text in {t}")
         return f"{f} ({'; '.join(b for b in bits if b)})"
 
     def _search_spec(self, set_name, es, et, fields, sc, name, get_name):
@@ -357,7 +384,8 @@ class Service:
             raise Refused("`select` takes only these fields: " + ", ".join(t["fields"]) + ".")
         top = _int_arg(args, "top", self.top_default, 1, self.top_max)
         skip = _int_arg(args, "skip", 0, 0, 10_000_000)
-        params = [("$select", ",".join(dict.fromkeys(select))), ("$top", top)]
+        shown = with_texts(select, t.get("texts") or {})
+        params = [("$select", ",".join(shown)), ("$top", top)]
         if skip:
             params.append(("$skip", skip))
         if parts:
@@ -385,7 +413,7 @@ class Service:
         get_tool = next((n for n, x in self._tools.items() if x["kind"] == "get" and x["set"] == t["set"]), "")
         out_rows, cut_any = [], False
         for r in rows:
-            row, cut = _clean(r, select, self.cut, get_tool)
+            row, cut = _clean(r, shown, self.cut, get_tool)
             cut_any = cut_any or cut
             out_rows.append(row)
         if count is not None:
@@ -445,12 +473,13 @@ class Service:
         expand = args.get("expand") or []
         if not isinstance(expand, list) or any(e not in t["navigations"] for e in expand):
             raise Refused("`expand` takes only: " + ", ".join(t["navigations"]) + ".")
-        params = [("$select", ",".join(t["fields"] + list(expand)))]
+        shown = with_texts(t["fields"], t.get("texts") or {})
+        params = [("$select", ",".join(shown + list(expand)))]
         if expand:
             params.append(("$expand", ",".join(expand)))
         doc, msgs = self._send(caller, backend, t["set"] + pred, params, audit)
         raw = doc.get("d", doc) if self.ver == "V2" else doc
-        row, _ = _clean(raw, t["fields"], 0, "")
+        row, _ = _clean(raw, shown, 0, "")
         for n in expand:
             row[n] = _nav(raw.get(n), self.ver)
         payload = {"row": row}

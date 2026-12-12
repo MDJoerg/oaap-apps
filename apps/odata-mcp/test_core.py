@@ -355,6 +355,35 @@ try:
 except literals.BadValue:
     ok("nan abgelehnt", True)
 
+# ------------------------------------------------------------------ 0.1.1: Texte zu Codes
+ok("Textfeld zum Code erkannt", s2.tool("log_search")["texts"] == {"Severity": "SeverityText"})
+ok("Beschreibung nennt mitkommenden Text", "its text comes along as SeverityText" in s2.tool("log_search")["spec"]["description"])
+ok("Text nicht als eigenes Feld im Schema", "SeverityText" not in
+   s2.tool("log_search")["spec"]["inputSchema"]["properties"]["select"]["items"]["enum"])
+ROWS_T = {"d": {"__count": "1", "results": [{"LogHandle": "A", "Severity": "E", "SeverityText": "Error",
+                                             "CreatedAt": None, "Secret": "nie"}]}}
+fbt = FakeBackend({V2_PATH + "LogSet": json_resp(ROWS_T)})
+res, _ = s2.call("log_search", {"filter": [{"field": "SearchFrom", "op": "ge", "value": "2026-12-01"}],
+                                "select": ["LogHandle", "Severity"]}, ANNA, fbt)
+pt = fbt.calls[-1][2]
+ok("Suche: $select mit Text hinter dem Code", "$select=LogHandle,Severity,SeverityText&" in pt, pt)
+rowt = res["structuredContent"]["rows"][0]
+ok("Suche: Text im Ergebnis, nichts Ungefragtes", rowt.get("SeverityText") == "Error" and "Secret" not in rowt, rowt)
+res, _ = s2.call("log_search", {"filter": [{"field": "SearchFrom", "op": "ge", "value": "2026-12-01"}],
+                                "select": ["LogHandle"]}, ANNA, fbt)
+ok("Suche: ohne Code kein Text", "$select=LogHandle&" in fbt.calls[-1][2], fbt.calls[-1][2])
+fbg = FakeBackend({V2_PATH + "LogSet('A')": json_resp({"d": ROWS_T["d"]["results"][0]})})
+res, _ = s2.call("log_get", {"LogHandle": "A"}, ANNA, fbg)
+ok("Lesen: Text dabei", res["structuredContent"]["row"].get("SeverityText") == "Error"
+   and "SeverityText" in fbg.calls[-1][2], res)
+ok("with_texts ohne Doppelte", tools.with_texts(["A", "B", "T"], {"A": "T"}) == ["A", "T", "B"])
+ok("Text über Navigation wird nicht mitgenommen", tools.text_companions(
+   {"S": {"text": "_Status/Text"}, "C": {"text": "C"}}, ["S", "C"]) == {})
+
+import oaap_adapter as oa
+who = oa.caller({"X-OAAP-User-Id": "u1", "X-OAAP-Display-Name": "J%C3%B6rg%20M%C3%BCller", "X-OAAP-Roles": "user"})
+ok("Anzeigename dekodiert (RFC-0040 D4)", who["name"] == "Jörg Müller", who["name"])
+
 # ------------------------------------------------------------------ real documents (optional)
 real = os.environ.get("ODATA_REAL_DIR")
 if real:

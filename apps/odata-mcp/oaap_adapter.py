@@ -12,6 +12,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import unquote
 
 from odata_mcp.ports import BackendUnavailable, Response
 
@@ -23,7 +24,8 @@ def caller(headers):
     def h(name):
         return (headers.get(name) or "").strip()
     roles = [r.strip() for r in h("X-OAAP-Roles").split(",") if r.strip()]
-    return {"id": h("X-OAAP-User-Id"), "name": h("X-OAAP-Display-Name") or h("X-OAAP-User"),
+    # RFC-0040 D4: the display name travels percent-encoded (UTF-8).
+    return {"id": h("X-OAAP-User-Id"), "name": unquote(h("X-OAAP-Display-Name")) or h("X-OAAP-User"),
             "user": h("X-OAAP-User"), "roles": roles, "credential": h(ASSERTION)}
 
 
