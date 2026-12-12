@@ -311,6 +311,36 @@ def op_delete_item(s, op):
         raise OpError("Diesen Eintrag gibt es nicht (mehr).")
 
 
+def op_put_item(s, op):
+    """Einen Eintrag mit mehreren Feldern auf einmal: `index` fehlt = neu (ein leerer
+    Eintrag, wie ihn ein neuer Baustein mitbringt, wird dabei ersetzt). Für die MCP-Tür."""
+    b = _items(s, op)
+    values = op.get("values") if isinstance(op.get("values"), dict) else {}
+    fields = ITEM_FIELDS[b["type"]]
+    unknown = set(values) - set(fields)
+    if unknown:
+        raise OpError("Unbekannte Felder: " + ", ".join(sorted(unknown)))
+    if op.get("index") is None:
+        blank = next((i for i, it in enumerate(b["items"]) if not any(it.values())), None)
+        if blank is None:
+            if len(b["items"]) >= ITEMS_MAX:
+                raise OpError(f"Höchstens {ITEMS_MAX} Einträge.")
+            b["items"].append(sample_item(b["type"]))
+            blank = len(b["items"]) - 1
+        i = blank
+    else:
+        try:
+            i = int(op["index"])
+            b["items"][i]
+        except (TypeError, ValueError, IndexError):
+            raise OpError("Diesen Eintrag gibt es nicht (mehr).")
+    item = dict(b["items"][i])
+    for k, v in values.items():
+        item[k] = CLEAN[fields[k]](v)
+    b["items"][i] = item
+    op["_index"] = i
+
+
 def op_move_item(s, op):
     b = _items(s, op)
     try:
@@ -414,6 +444,7 @@ def op_set_design(s, op):
 OPS = {"set_field": op_set_field, "add_block": op_add_block, "move_block": op_move_block,
        "delete_block": op_delete_block, "duplicate_block": op_duplicate_block,
        "add_item": op_add_item, "delete_item": op_delete_item, "move_item": op_move_item,
+       "put_item": op_put_item,
        "set_page": op_set_page, "add_page": op_add_page, "delete_page": op_delete_page,
        "move_page": op_move_page, "set_design": op_set_design}
 

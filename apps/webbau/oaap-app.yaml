@@ -3,10 +3,10 @@ oaap_manifest: "0.25"
 app:
   id: webbau
   name: Webbaukasten
-  version: 0.1.0
+  version: 0.2.0
   type: native
   class: frontend
-  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen. Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
+  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen, Termine auch aus dem Chat. Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
 
 care:
   # Nur Standardbibliothek, beim Bau wird nichts nachgeladen.
@@ -22,12 +22,24 @@ services:
 routes:
   - path: /edit
     roles: [admin]
+  # Die MCP-Tür (RFC-0118 §9): dieselben Handlungen und Rechte wie der Editor,
+  # für Assistenten des Mandanten über das MCP-Gateway (Verfahren I). `user`, weil
+  # das Gateway den Katalog mit seinem eigenen Konto liest (RFC-0073 D15); jedes
+  # Werkzeug lässt nur die Administration des Mandanten durch (prüft die App).
+  - path: /mcp
+    roles: [user, admin]
   - path: /
     roles: [public]
 
 open:
   - path: /edit/
     roles: [admin]
+
+mcp:
+  path: /mcp
+# RFC-0119: Vorlage für den Assistenten „Termine“ – schreibende Werkzeuge nur einzeln angehakt.
+assistant_templates:
+  path: assistants/
 
 storage:
   - name: data

@@ -11,7 +11,8 @@ RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin webbau
 
 WORKDIR /srv
 # Jedes neue Modul muss hier stehen (einzeln aufgezählt, nicht COPY .).
-COPY app.py /srv/
+COPY app.py door.py /srv/
+COPY mcpdoor/ /srv/mcpdoor/
 COPY webbau/ /srv/webbau/
 COPY appframe/ /srv/appframe/
 COPY static/ /srv/static/

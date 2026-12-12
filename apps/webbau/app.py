@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +28,7 @@ from webbau import model, render
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -298,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/mcp":
+            return DOOR.serve(self)
         if path == "/healthz":
             return self.json(200, {"status": "ok", "version": VERSION})
         if not path.startswith("/edit"):
@@ -342,6 +345,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/mcp":
+            return DOOR.serve(self)
         if not path.startswith("/edit/api/"):
             return self.send(405, "", "text/plain; charset=utf-8", {"Allow": "GET, HEAD"})
         w = who(self.headers)
@@ -381,6 +386,10 @@ class Handler(BaseHTTPRequestHandler):
         except model.OpError as e:
             return self.json(400, {"error": str(e)})
         return self.json(404, {"error": "Unbekannt."})
+
+
+import door  # noqa: E402 -- braucht die Funktionen oben
+DOOR = door.build(sys.modules[__name__])
 
 
 def main():

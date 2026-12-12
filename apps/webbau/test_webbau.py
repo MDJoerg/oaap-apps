@@ -192,6 +192,85 @@ st, _, _ = req("HEAD", "/")
 check("HEAD", st == 200)
 check("Verlauf geschrieben", len(os.listdir(os.path.join(TMP, "history"))) == 1)
 
+# ------------------------------------------------------------------ MCP-Tür
+RPC = [0]
+
+
+def mcp(method, params=None, headers=ADMIN):
+    RPC[0] += 1
+    st, _, b = req("POST", "/mcp", {"jsonrpc": "2.0", "id": RPC[0], "method": method, "params": params or {}},
+                   headers)
+    return st, json.loads(b) if b else None
+
+
+def call(name, args=None, headers=ADMIN):
+    st, j = mcp("tools/call", {"name": name, "arguments": args or {}}, headers)
+    res = j["result"]
+    text = res["content"][0]["text"]
+    try:
+        return res["isError"], json.loads(text)
+    except ValueError:
+        return res["isError"], text
+
+
+st, j = mcp("initialize", {"protocolVersion": "2025-06-18"})
+check("MCP initialize", st == 200 and j["result"]["serverInfo"]["name"] == "oaap-webbau")
+st, j = mcp("tools/list")
+tools = {t["name"]: t for t in j["result"]["tools"]}
+check("sechs Werkzeuge", set(tools) == {"webbau_events_list", "webbau_status", "webbau_event_add",
+                                         "webbau_event_update", "webbau_event_delete", "webbau_publish"}, set(tools))
+check("lesend markiert", tools["webbau_events_list"]["annotations"]["readOnlyHint"]
+      and not tools["webbau_event_add"]["annotations"]["readOnlyHint"]
+      and tools["webbau_event_delete"]["annotations"]["destructiveHint"])
+st, j = mcp("tools/list")
+check("Beschreibungen fest", {t["name"]: t["description"] for t in j["result"]["tools"]}
+      == {n: t["description"] for n, t in tools.items()})
+err, r = call("webbau_events_list", headers={"X-OAAP-User": "bob", "X-OAAP-Roles": "user"})
+check("MCP nur admin", err and "Administration" in r)
+err, r = call("webbau_events_list")
+check("Liste", not err and len(r["blocks"]) == 1 and r["blocks"][0]["events"] == [], r)
+blk = r["blocks"][0]["block"]
+err, r = call("webbau_event_add", {"date": "20.12.2026", "title": "X"})
+check("Datum falsch abgelehnt", err)
+err, r = call("webbau_event_add", {"date": "2026-02-30", "title": "X"})
+check("Datum unmöglich abgelehnt", err)
+err, r = call("webbau_event_add", {"date": "2099-12-20", "time": "18:00", "title": "Weihnachtsturnier",
+                                   "place": "Halle Süd"})
+check("Termin eingetragen", not err and r["index"] == 0 and r["status"]["unpublished_changes"], r)
+err, r = call("webbau_event_add", {"date": "2099-01-05", "title": "Neujahrsempfang"})
+check("zweiter Termin angehängt", not err and r["index"] == 1, r)
+err, r = call("webbau_event_add", {"date": "2000-01-01", "title": "Alt"})
+check("Vergangenheit warnt", not err and "warning" in r)
+err, r = call("webbau_events_list")
+ev = r["blocks"][0]["events"]
+check("nach Datum sortiert", [e["title"] for e in ev] == ["Alt", "Neujahrsempfang", "Weihnachtsturnier"]
+      and ev[0]["past"], ev)
+err, r = call("webbau_event_update", {"block": blk, "index": 1, "title_was": "Falsch", "place": "Aula"})
+check("falscher title_was abgelehnt", err and "Neujahrsempfang" in r)
+err, r = call("webbau_event_update", {"block": blk, "index": 1, "title_was": "Neujahrsempfang", "place": "Aula",
+                                      "time": "11 Uhr"})
+check("Termin geändert", not err and r["event"]["place"] == "Aula" and r["event"]["title"] == "Neujahrsempfang", r)
+err, r = call("webbau_event_update", {"block": blk, "index": 1, "title_was": "Neujahrsempfang", "title": " "})
+check("leerer Titel abgelehnt", err)
+err, r = call("webbau_event_delete", {"block": blk, "index": 2, "title_was": "Alt"})
+check("Löschen nur mit passendem Titel", not err, r)
+err, r = call("webbau_events_list")
+check("gelöscht", [e["title"] for e in r["blocks"][0]["events"]] == ["Neujahrsempfang", "Weihnachtsturnier"])
+st, _, b = req("GET", "/")
+check("Entwurf noch nicht öffentlich", b"Weihnachtsturnier" not in b)
+err, r = call("webbau_publish", headers=dict(ADMIN, **{"X-OAAP-User": "chat-anna"}))
+check("über MCP veröffentlicht", not err and not r["status"]["unpublished_changes"], r)
+err, r = call("webbau_publish")
+check("zweimal: nichts zu tun", not err and "Nichts zu tun" in r["done"])
+st, _, b = req("GET", "/")
+check("Termin öffentlich", b"Weihnachtsturnier" in b and b'"startDate": "2099-12-20T18:00"' in b)
+err, r = call("webbau_status")
+check("Status", not err and r["published_at"] and any("Impressum" in x for x in r["red_checks"]), r)
+st, j = mcp("prompts/get", {"name": "termine", "arguments": {"wunsch": "Training dienstags"}})
+check("Prompt", "Training dienstags" in j["result"]["messages"][0]["content"]["text"])
+st, _, _ = req("GET", "/mcp")
+check("GET /mcp 405", st == 405)
+
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"{COUNT[0] - len(FAILS)}/{COUNT[0]} ok")

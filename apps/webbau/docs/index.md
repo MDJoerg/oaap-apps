@@ -18,3 +18,10 @@ ohne zu programmieren.
 7. **Veröffentlichen** macht den Stand für alle sichtbar. Bis dahin sieht niemand Ihre Änderungen.
 
 Impressum und Datenschutz gibt es immer; sie stehen in jeder Fußzeile.
+
+## Termine aus dem Chat
+
+Unter **Assistenten** im Portal gibt es die Karte „Termine der Webseite“. Sie richtet einen
+Assistenten im Chat ein, der die Termine zeigt und – wenn Sie es einzeln anhaken – einträgt,
+ändert, entfernt und die Seite veröffentlicht. Jede Änderung bestätigen Sie im Chat. Auch hier
+gilt: Besucher sehen Änderungen erst nach dem Veröffentlichen.

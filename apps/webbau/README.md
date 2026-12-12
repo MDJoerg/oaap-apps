@@ -16,6 +16,13 @@ nicht im Store-Katalog.
   und leere Bausteine fallen beim Veröffentlichen heraus.
 - **Bausteine:** Kopf mit Bild, Text mit Bild, Text, Termine, Personen, Sponsoren, Aufruf,
   Kontakt. Ein Renderer (`webbau/render.py`) für Vorschau und Veröffentlichung.
+- **`/mcp` (Termine aus dem Chat):** `webbau_events_list`, `webbau_status` (lesend),
+  `webbau_event_add`, `webbau_event_update`, `webbau_event_delete`, `webbau_publish`
+  (schreibend, nur Administration des Mandanten). Änderungen landen im Entwurf; ein Termin
+  wird über Baustein + Position + bisherigen Titel (`title_was`) angesprochen, damit nie
+  der falsche geändert wird. Vorlage `assistants/webbau-termine.json`: jedes schreibende
+  Werkzeug hakt die Verwaltung einzeln an (RFC-0119 D13). Route `user`, weil das Gateway
+  den Katalog mit seinem eigenen Konto liest (RFC-0073 D15).
 
 ## Ablage
 
@@ -39,6 +46,5 @@ py -3 test_webbau.py
 
 ## Offen (vor einem RFC)
 
-MCP-Tür (Termine aus dem Chat pflegen; RFC-0118 §9 verlangt sie für Typ B), Fassungen im
-Forgejo des Mandanten, Termine aus Daten des Mandanten, Kontaktformular als Vorgang, mehrere
-Designs, Rückgängig.
+Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten, Kontaktformular als
+Vorgang, mehrere Designs, Rückgängig.
