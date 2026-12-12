@@ -19,6 +19,15 @@ ohne zu programmieren.
 
 Impressum und Datenschutz gibt es immer; sie stehen in jeder Fußzeile.
 
+## Rückgängig und frühere Fassungen
+
+- **↶** (oder Strg+Z) nimmt die letzte Änderung zurück, **↷** (oder Strg+Y) bringt sie wieder.
+  Fahren Sie mit der Maus über den Knopf, steht dort, was zurückgenommen wird. Das gilt auch
+  für Änderungen, die ein Assistent im Chat gemacht hat.
+- Unter **Fassungen** stehen die letzten 20 Veröffentlichungen. „In den Entwurf holen“ lädt
+  eine davon in den Editor; öffentlich wird sie erst, wenn Sie wieder veröffentlichen. Passt
+  sie doch nicht, holt ↶ Ihren vorigen Entwurf zurück.
+
 ## Kontaktformular
 
 Ziehen Sie den Baustein **Kontaktformular** auf eine Seite. Besucher geben Name, E-Mail,

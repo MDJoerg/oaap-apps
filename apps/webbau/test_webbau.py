@@ -430,6 +430,89 @@ check("ohne Schlüssel: nicht ok", not nok.info()["ok"] and "Vorgänge" in nok.i
 check("ohne Schlüssel: parkt", nok.submit({"kind": "question", "title": "t", "body": "b"}) is False
       and nok.waiting() == 1)
 
+# ------------------------------------------------------- Rückgängig + Fassungen
+from webbau import undo  # noqa: E402
+
+h = undo.History(os.path.join(TMP, "u-test.json"))
+a = model.empty_site("A")
+b_ = model.apply(a, {"op": "set_field", "page": "", "block": a["pages"][0]["blocks"][0]["id"], "path": "title",
+                     "value": "A1"})
+c_ = model.apply(b_, {"op": "set_field", "page": "", "block": a["pages"][0]["blocks"][0]["id"], "path": "title",
+                      "value": "A12"})
+h.record(a, b_, "k", "Text", now=100)
+h.record(b_, c_, "k", "Text", now=105)
+check("Tippen = ein Schritt", h.counts()["undo"] == 1)
+h.record(c_, c_, "x", "nichts", now=106)
+check("ohne Änderung kein Schritt", h.counts()["undo"] == 1)
+back = h.step(dict(c_, published={"rev": 1}), back=True)
+check("Rückgängig bringt Inhalt", back["pages"][0]["blocks"][0]["title"] == "A" and back["rev"] == c_["rev"] + 1
+      and back["published"] == {"rev": 1})
+fwd = h.step(back, back=False)
+check("Wiederholen", fwd["pages"][0]["blocks"][0]["title"] == "A12" and h.counts() ["redo"] == 0)
+h.record(c_, a, "k", "Text", now=200)
+check("nach 20 s neuer Schritt", h.counts()["undo"] == 2)
+check("Stapel überlebt Neustart", undo.History(os.path.join(TMP, "u-test.json")).counts()["undo"] == 2)
+
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+j = json.loads(b)
+site, hist0 = j["site"], j["history"]
+check("Verlauf in der Antwort", hist0["undo"] >= 1, hist0)
+home = site["pages"][0]
+n0 = len(home["blocks"])
+victim = home["blocks"][1]
+st, _, b = req("POST", "/edit/api/op", {"op": "delete_block", "page": "", "block": victim["id"], "rev": site["rev"]}, W)
+j = json.loads(b)
+check("Baustein weg", len(j["site"]["pages"][0]["blocks"]) == n0 - 1
+      and j["history"]["undo_label"] == "Baustein entfernt", j.get("history"))
+st, _, b = req("POST", "/edit/api/undo", {}, W)
+j = json.loads(b)
+check("Rückgängig holt Baustein", st == 200 and [x["id"] for x in j["site"]["pages"][0]["blocks"]].count(victim["id"]) == 1
+      and j["history"]["redo"] == 1)
+st, _, b = req("POST", "/edit/api/redo", {}, W)
+check("Wiederholen löscht wieder", victim["id"] not in [x["id"] for x in json.loads(b)["site"]["pages"][0]["blocks"]])
+req("POST", "/edit/api/undo", {}, W)
+st, _, b = req("POST", "/edit/api/undo", {}, headers=ADMIN)
+check("Rückgängig nur mit Editor-Kennung", st == 400)
+st, _, b = req("POST", "/edit/api/undo", {}, {"X-OAAP-User": "bob", "X-OAAP-Roles": "user", "X-Webbau": "1"})
+check("Rückgängig nur admin", st == 403)
+# Chat-Änderung ist rückgängig zu machen
+err, r = call("webbau_event_add", {"date": "2099-03-01", "title": "Aus dem Chat"})
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+check("Chat-Änderung im Verlauf", json.loads(b)["history"]["undo_label"] == "im Chat geändert")
+st, _, b = req("POST", "/edit/api/undo", {}, W)
+check("Chat-Termin rückgängig", b"Aus dem Chat" not in b)
+# alles zurück bis zum Anfang, dann 409
+for _ in range(200):
+    st, _, b = req("POST", "/edit/api/undo", {}, W)
+    if st != 200:
+        break
+check("am Anfang 409", st == 409 and "Nichts mehr" in json.loads(b)["error"])
+
+# Fassungen
+st, _, b = req("GET", "/edit/api/versions", headers=ADMIN)
+vs = json.loads(b)["versions"]
+check("Fassungen gelistet", len(vs) >= 3 and vs[0].get("live") and not vs[1].get("live"), vs[:2])
+check("neue Fassung nennt Veröffentlicher", vs[0]["by"] in ("anna", "chat-anna"), vs[0])
+check("Reihenfolge mit Nummer", sorted(["20261212-223414.json", "20261212-223414-2.json", "20261212-223413.json"],
+                                       key=app.hkey) == ["20261212-223413.json", "20261212-223414.json",
+                                                          "20261212-223414-2.json"])
+first = vs[-1]
+st, _, b = req("GET", "/edit/api/versions")
+check("Fassungen nur admin", st == 403)
+st, _, b = req("POST", "/edit/api/restore", {"id": "../site"}, W)
+check("Fassung: kein Weg hinaus", st == 400)
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+before = json.loads(b)["site"]
+st, _, b = req("POST", "/edit/api/restore", {"id": first["id"]}, W)
+j = json.loads(b)
+check("Fassung geholt", st == 200 and [p_["title"] for p_ in j["site"]["pages"]] == first["pages"]
+      and j["site"]["published"] == before["published"] and "zurückgeholt" in j["history"]["undo_label"], j.get("history"))
+st, _, b = req("GET", "/")
+check("Holen ändert die öffentliche Seite nicht", b"Weihnachtsturnier" in b)
+st, _, b = req("POST", "/edit/api/undo", {}, W)
+check("Holen ist rückgängig zu machen", [p_["title"] for p_ in json.loads(b)["site"]["pages"]]
+      == [p_["title"] for p_ in before["pages"]])
+
 fsrv.shutdown()
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)

@@ -154,7 +154,7 @@ def build(app):
                 s = model.apply(s, op)
             except model.OpError as e:
                 raise mcpdoor.Refused(str(e))
-            app.save_site(s)
+            app.commit(s, None, "im Chat geändert")
         past = datetime.date.fromisoformat(args["date"]) < today()
         return answer(s, f"Termin „{args['title']}“ am {args['date']} im Entwurf eingetragen.",
                       block=b["id"], index=op["_index"],
@@ -180,7 +180,7 @@ def build(app):
                                     "values": values})
             except model.OpError as e:
                 raise mcpdoor.Refused(str(e))
-            app.save_site(s)
+            app.commit(s, None, "im Chat geändert")
         it = model.block_of(model.page_of(s, p["slug"]), b["id"])["items"][i]
         return answer(s, "Termin im Entwurf geändert.", event={k: it.get(k) for k in EVENT_PROPS})
 
@@ -195,7 +195,7 @@ def build(app):
             p, b, i = find(s, args)
             title = b["items"][i].get("title") or ""
             s = model.apply(s, {"op": "delete_item", "page": p["slug"], "block": b["id"], "index": i})
-            app.save_site(s)
+            app.commit(s, None, "im Chat geändert")
         return answer(s, f"Termin „{title}“ aus dem Entwurf entfernt.")
 
     @door.tool("webbau_publish", "Webseite veröffentlichen",

@@ -10,7 +10,9 @@ Der Entwurf liegt in /data/site.json, Bilder in /data/media (der Browser verklei
 vor dem Hochladen auf 1600 und 800 Pixel). Veröffentlichen schreibt alle Seiten, die
 benutzten Bilder und die Sitemap in einen neuen Ordner und tauscht ihn in einem Zug aus.
 Seit 0.3.0 das Kontaktformular: /_form/send nimmt an, was ein Besucher schickt, und
-legt daraus einen Vorgang im Mandanten an (webbau/forms.py, runtime 2.24).
+legt daraus einen Vorgang im Mandanten an (webbau/forms.py, runtime 2.24). Seit 0.4.0
+Rückgängig/Wiederholen für jede Änderung am Entwurf (webbau/undo.py) und frühere
+Fassungen, die man in den Entwurf zurückholt.
 
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
@@ -27,11 +29,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import appframe as af
-from webbau import forms, model, render
+from webbau import forms, model, render, undo
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +71,77 @@ def load_site():
 def save_site(s):
     os.makedirs(DATA, exist_ok=True)
     write_atomic(p("site.json"), json.dumps(s, ensure_ascii=False, indent=1))
+
+
+OP_LABEL = {"set_field": "Text geändert", "add_block": "Baustein eingefügt", "move_block": "Baustein verschoben",
+            "delete_block": "Baustein entfernt", "duplicate_block": "Baustein verdoppelt",
+            "add_item": "Eintrag hinzugefügt", "delete_item": "Eintrag entfernt", "move_item": "Eintrag verschoben",
+            "put_item": "Eintrag geändert", "set_page": "Seite geändert", "add_page": "Seite angelegt",
+            "delete_page": "Seite gelöscht", "move_page": "Seite verschoben", "set_design": "Design geändert"}
+
+
+def commit(new, key=None, label=""):
+    """Eine Änderung am Entwurf speichern und für Rückgängig merken (unter LOCK)."""
+    UNDO.record(load_site(), new, key, label)
+    save_site(new)
+
+
+def op_key(op):
+    """Tippen in demselben Feld ist ein Schritt."""
+    if op.get("op") == "set_field":
+        return f"f|{op.get('page')}|{op.get('block')}|{op.get('path')}"
+    if op.get("op") in ("set_page", "set_design"):
+        return f"{op['op']}|{op.get('page')}|" + ",".join(sorted(k for k in op if k not in ("op", "page", "rev")))
+    return None
+
+
+# --------------------------------------------------------------- Fassungen
+VERSION_RE = re.compile(r"^\d{8}-\d{6}(?:-\d{1,3})?$")
+
+
+def hkey(name):
+    """Reihenfolge der Fassungen: Zeit, dann laufende Nummer (…-2 nach …)."""
+    stem = name[:-5] if name.endswith(".json") else name
+    return stem[:15], int(stem[16:] or 1) if stem[16:].isdigit() else 1
+
+
+def versions():
+    """Die veröffentlichten Fassungen, neueste zuerst: [{id, at, by, pages}]."""
+    out = []
+    try:
+        names = sorted((n for n in os.listdir(p("history")) if n.endswith(".json")), key=hkey, reverse=True)
+    except OSError:
+        return out
+    for n in names:
+        vid = n[:-5]
+        if not VERSION_RE.match(vid):
+            continue
+        try:
+            with open(p("history", n), encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        v = d.get("_version") or {}
+        at = v.get("at") or f"{vid[:4]}-{vid[4:6]}-{vid[6:8]}T{vid[9:11]}:{vid[11:13]}:{vid[13:15]}Z"
+        out.append({"id": vid, "at": at, "by": v.get("by") or "", "pages": [pg["title"] for pg in d.get("pages") or []]})
+    if out:
+        out[0]["live"] = True
+    return out
+
+
+def restore(vid, by):
+    """Eine Fassung in den Entwurf holen -- veröffentlicht wird erst auf Knopfdruck."""
+    if not VERSION_RE.match(str(vid or "")):
+        raise model.OpError("Diese Fassung gibt es nicht.")
+    try:
+        with open(p("history", vid + ".json"), encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        raise model.OpError("Diese Fassung gibt es nicht (mehr).")
+    cur = load_site()
+    new = undo.with_content(cur, old)
+    commit(new, None, "Fassung vom " + vid[6:8] + "." + vid[4:6] + ". zurückgeholt")
+    return new
 
 
 def load_published():
@@ -162,13 +235,19 @@ def publish(s, by):
     os.rename(new, p("public"))
     shutil.rmtree(old, ignore_errors=True)
     os.makedirs(p("history"), exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    write_atomic(p("history", f"{stamp}.json"), json.dumps(s, ensure_ascii=False))
+    now = time.gmtime()
+    stamp = base = time.strftime("%Y%m%d-%H%M%S", now)
+    n = 1
+    while os.path.exists(p("history", f"{stamp}.json")):     # zwei in derselben Sekunde
+        n += 1
+        stamp = f"{base}-{n}"
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", now)
+    write_atomic(p("history", f"{stamp}.json"), json.dumps(dict(s, _version={"at": at, "by": by}),
+                                                          ensure_ascii=False))
     write_atomic(p("published.json"), json.dumps(s, ensure_ascii=False))
-    for old_v in sorted(os.listdir(p("history")))[:-20]:     # die letzten 20 Fassungen
+    for old_v in sorted(os.listdir(p("history")), key=hkey)[:-20]:     # die letzten 20 Fassungen
         os.remove(p("history", old_v))
-    s = dict(s, published={"rev": s["rev"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                           "by": by})
+    s = dict(s, published={"rev": s["rev"], "at": at, "by": by})
     save_site(s)
     return s
 
@@ -188,6 +267,7 @@ def editor_page(s):
       <button type="button" data-tab="page">Seite</button>
       <button type="button" data-tab="pages">Seiten</button>
       <button type="button" data-tab="design">Design</button>
+      <button type="button" data-tab="versions">Fassungen</button>
     </nav>
     <section data-panel="blocks"><p class="wb-hint">Ziehen Sie einen Baustein auf die Seite – oder klicken
       Sie ihn an, dann kommt er ans Ende. Texte ändern Sie direkt auf der Seite.</p>
@@ -197,10 +277,14 @@ def editor_page(s):
       <form id="addpage" class="wb-row"><input name="title" placeholder="Neue Seite, z. B. Training" required>
       <button class="oaap-btn">Anlegen</button></form></section>
     <section data-panel="design" hidden><div id="designform"></div></section>
+    <section data-panel="versions" hidden><p class="wb-hint">Jedes Veröffentlichen legt eine Fassung ab (die
+      letzten 20). Holen Sie eine in den Entwurf, sehen Sie sie an und veröffentlichen Sie sie – oder machen Sie
+      es mit „Rückgängig“ wieder weg.</p><ul class="wb-versions" id="versions"></ul></section>
   </aside>
   <div class="wb-stage">
     <div class="wb-bar">
       <select id="pagesel" aria-label="Seite"></select>
+      <span class="wb-undo"><button type="button" id="undo" disabled title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button><button type="button" id="redo" disabled title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button></span>
       <span class="wb-dev"><button type="button" data-dev="desk" aria-pressed="true" title="Bildschirm">▭</button><button type="button" data-dev="phone" aria-pressed="false" title="Handy">▯</button></span>
       <span id="status" class="wb-status">Gespeichert</span>
       <span id="pubinfo" class="wb-muted"></span>
@@ -407,7 +491,10 @@ class Handler(BaseHTTPRequestHandler):
                              extra={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
         if path == "/edit/api/site":
             s = load_site()
-            return self.json(200, {"site": s, "checks": self.all_checks(s), "site_url": site_url()})
+            return self.json(200, {"site": s, "checks": self.all_checks(s), "site_url": site_url(),
+                                   "history": UNDO.counts()})
+        if path == "/edit/api/versions":
+            return self.json(200, {"versions": versions()})
         return self.send(404, "Nicht gefunden.", "text/plain; charset=utf-8")
 
     @staticmethod
@@ -449,15 +536,27 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(409, {"error": "Die Seite wurde inzwischen geändert – bitte neu laden.",
                                                "site": s})
                     s = model.apply(s, body)
-                    save_site(s)
-                    return self.json(200, {"site": s, "checks": self.all_checks(s),
+                    commit(s, op_key(body), OP_LABEL.get(body.get("op"), "Änderung"))
+                    return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts(),
                                            "new_block": body.get("_new"), "slug": body.get("_slug")})
+                if path in ("/edit/api/undo", "/edit/api/redo"):
+                    s = UNDO.step(load_site(), back=path.endswith("undo"))
+                    if s is None:
+                        return self.json(409, {"error": "Nichts mehr " + ("rückgängig zu machen."
+                                                                          if path.endswith("undo") else "zu wiederholen."),
+                                               "history": UNDO.counts()})
+                    save_site(s)
+                    return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts()})
+                if path == "/edit/api/restore":
+                    s = restore(body.get("id"), w["user"])
+                    return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts()})
                 if path == "/edit/api/upload":
                     img = store_image(body)
                     return self.json(200, {"image": img})
                 if path == "/edit/api/publish":
                     s = publish(load_site(), w["user"])
-                    return self.json(200, {"site": s, "checks": self.all_checks(s)})
+                    return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts(),
+                                           "versions": versions()})
         except model.OpError as e:
             return self.json(400, {"error": str(e)})
         return self.json(404, {"error": "Unbekannt."})
@@ -467,6 +566,7 @@ import door  # noqa: E402 -- braucht die Funktionen oben
 DOOR = door.build(sys.modules[__name__])
 CASES = forms.Cases(os.environ.get("OAAP_CASES_URL", ""), os.environ.get("OAAP_CASES_KEY", ""), p("outbox"))
 LIMITER = forms.Limiter()
+UNDO = undo.History(p("undo.json"))
 
 
 def main():

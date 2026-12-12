@@ -20,7 +20,7 @@
       .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
       .then(function (res) {
         if (!res.ok) { status("error", res.j.error || "Fehler"); throw new Error(res.j.error); }
-        status("saved"); tell({type: "site", site: res.j.site, checks: res.j.checks});
+        status("saved"); tell({type: "site", site: res.j.site, checks: res.j.checks, history: res.j.history});
         return res.j;
       });
   }
@@ -42,10 +42,10 @@
   function flush() {
     clearTimeout(timer); timer = null;
     var keys = Object.keys(pending);
-    keys.forEach(function (k) {
+    return Promise.all(keys.map(function (k) {
       var it = pending[k]; delete pending[k];
-      api({op: "set_field", block: it.block, path: it.path, value: it.value}).catch(function () {});
-    });
+      return api({op: "set_field", block: it.block, path: it.path, value: it.value}).catch(function () {});
+    }));
   }
   function queue(el) {
     var b = blockOf(el); if (!b) return;
@@ -272,7 +272,19 @@
   window.addEventListener("message", function (e) {
     if (e.origin !== location.origin || !e.data || !e.data.wb) return;
     if (e.data.type === "add") structural({op: "add_block", type: e.data.block, at: "end"}).then(function () {});
-    if (e.data.type === "flush") flush();
+    if (e.data.type === "flush") flush().then(function () { tell({type: "flushed"}); });
+  });
+
+  // Strg+Z / Strg+Y: in einem Textfeld nimmt der Browser Buchstaben zurück, sonst
+  // macht der Editor die letzte Änderung rückgängig (der Rahmen führt sie aus).
+  document.addEventListener("keydown", function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k !== "z" && k !== "y") return;
+    var t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.preventDefault();
+    tell({type: "key", what: (k === "y" || e.shiftKey) ? "redo" : "undo"});
   });
   tell({type: "ready", page: PAGE});
 })();

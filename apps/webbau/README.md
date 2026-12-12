@@ -37,11 +37,23 @@ nicht im Store-Katalog.
   Absender nur als Prüfsumme im Speicher), höchstens 3 Links. Ampel: rot ohne Vorgänge, gelb
   bei unbekanntem Eingang, gelb, wenn die Datenschutzerklärung das Formular nicht nennt.
 
+- **Rückgängig und Fassungen (0.4.0):** jede Änderung am Entwurf – im Editor und aus dem Chat –
+  legt den vorherigen Inhalt ab (`webbau/undo.py`, 50 Schritte, `/data/undo.json`, übersteht
+  einen Neustart). Tippen in einem Feld wird innerhalb von 20 s zu einem Schritt. Rückgängig
+  bringt Seiten und Design zurück, nie `rev` oder `published`: was öffentlich ist, bleibt es
+  bis zum nächsten Veröffentlichen. ↶ ↷ in der Leiste, Strg+Z / Strg+Y (in einem Textfeld
+  nimmt der Browser Buchstaben zurück); Getipptes, das noch nicht gespeichert ist, schreibt
+  Rückgängig erst weg und nimmt es dann zurück. Reiter **Fassungen**: die letzten 20
+  Veröffentlichungen mit Zeit und Person, „In den Entwurf holen“ (selbst rückgängig zu machen).
+  `POST /edit/api/undo|redo|restore`, `GET /edit/api/versions`. Der Stapel gilt für alle
+  Bearbeitenden gemeinsam.
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in
 einem Zug ausgetauscht), `/data/published.json` (die veröffentlichte Fassung, für das
-Formular), `/data/history/` (die letzten 20 veröffentlichten Fassungen), `/data/outbox/`
+Formular), `/data/history/` (die letzten 20 veröffentlichten Fassungen, mit `_version {at, by}`),
+`/data/undo.json` (Rückgängig/Wiederholen), `/data/outbox/`
 (Nachrichten, die noch kein Vorgang werden konnten; `*.rejected` = von den Vorgängen
 dauerhaft abgelehnt).
 
@@ -63,6 +75,5 @@ py -3 test_webbau.py
 
 ## Offen (vor einem RFC)
 
-Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten, mehrere Designs,
-Rückgängig. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
+Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten, mehrere Designs. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
 Mail), eigene Felder je Formular.

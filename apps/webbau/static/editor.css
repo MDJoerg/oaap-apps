@@ -52,3 +52,13 @@ background:var(--oaap-surface,#fff);flex-wrap:wrap}
 #frame.wb-phone{width:390px}
 #frame.wb-drop-target{box-shadow:0 0 0 3px #3b82f6}
 @media (max-width:900px){.wb-ed{grid-template-columns:1fr;height:auto}.wb-frame-wrap{height:75vh}}
+.wb-side-tabs button{font-size:13px}
+.wb-undo{display:inline-flex;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden}
+.wb-undo button{border:0;background:#fff;padding:4px 10px;cursor:pointer;font-size:17px;line-height:1.2}
+.wb-undo button+button{border-left:1px solid #cbd5e1}.wb-undo button:disabled{opacity:.35;cursor:default}
+.wb-undo button:not(:disabled):hover{background:#eff6ff}
+.wb-versions{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.wb-versions li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px;border:1px solid var(--oaap-border,#e2e8f0);border-radius:10px}
+.wb-versions small{display:block;color:var(--oaap-muted,#64748b);font-size:12px}
+.wb-versions .oaap-btn{font-size:12px;padding:4px 8px;white-space:nowrap}
+.wb-live{font-size:11px;padding:1px 6px;border-radius:999px;background:#dcfce7;color:#166534;font-weight:600}

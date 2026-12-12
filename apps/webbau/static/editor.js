@@ -5,7 +5,7 @@
   "use strict";
   var BOOT = JSON.parse(document.getElementById("wb-boot").textContent);
   var frame = document.getElementById("frame");
-  var state = {site: null, checks: {}, page: ""};
+  var state = {site: null, checks: {}, page: "", history: {undo: 0, redo: 0}};
   try { state.page = sessionStorage.getItem("wb-page") || ""; } catch (e) {}
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -17,6 +17,7 @@
       headers: {"Content-Type": "application/json", "X-Webbau": "1"}, body: JSON.stringify(body)})
       .then(function (r) { return r.json().then(function (j) {
         if (!r.ok) { setStatus("error", j.error); throw new Error(j.error); }
+        if (j.history) takeHistory(j.history);
         setStatus("saved"); if (j.site) take(j.site, j.checks); return j; }); });
   }
   function op(o) { o.page = o.page === undefined ? state.page : o.page; return post("/edit/api/op", o); }
@@ -42,6 +43,70 @@
     if (!state.site.pages.some(function (p) { return p.slug === state.page; })) state.page = "";
     renderAll();
   }
+
+  // ----------------------------------------------------------- Rückgängig
+  function takeHistory(h) {
+    state.history = h; state.dirty = false;
+    $("undo").disabled = !h.undo; $("redo").disabled = !h.redo;
+    $("undo").title = h.undo ? "Rückgängig: " + (h.undo_label || "letzte Änderung") + " (Strg+Z)" : "Nichts rückgängig zu machen";
+    $("redo").title = h.redo ? "Wiederholen: " + (h.redo_label || "Änderung") + " (Strg+Y)" : "Nichts zu wiederholen";
+  }
+  // Erst schreibt die Vorschau weg, was noch getippt in der Warteschlange steht.
+  function settle() {
+    return new Promise(function (res) {
+      var done = false;
+      function on(e) {
+        if (e.origin === location.origin && e.data && e.data.wb && e.data.type === "flushed") finish();
+      }
+      function finish() { if (done) return; done = true; window.removeEventListener("message", on); res(); }
+      window.addEventListener("message", on);
+      try { frame.contentWindow.postMessage({wb: 1, type: "flush"}, location.origin); } catch (x) { finish(); }
+      setTimeout(finish, 2000);
+    });
+  }
+  var stepping = false;
+  function step(what) {
+    // Getipptes, das noch nicht gespeichert ist, zählt als letzte Änderung.
+    if (stepping || !(state.history[what] || (what === "undo" && state.dirty))) return;
+    stepping = true;
+    settle().then(function () { return post("/edit/api/" + what, {}); })
+      .then(function (j) { setStatus("saved", what === "undo" ? "Rückgängig gemacht" : "Wiederholt"); reloadFrame(); },
+            function () {})
+      .then(function () { stepping = false; });
+  }
+  $("undo").addEventListener("click", function () { step("undo"); });
+  $("redo").addEventListener("click", function () { step("redo"); });
+  document.addEventListener("keydown", function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k !== "z" && k !== "y") return;
+    var t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.preventDefault(); step((k === "y" || e.shiftKey) ? "redo" : "undo");
+  });
+
+  // ----------------------------------------------------------- Fassungen
+  function fmt(at) {
+    return new Date(at).toLocaleString("de-DE", {dateStyle: "medium", timeStyle: "medium"});
+  }
+  function loadVersions() {
+    fetch("/edit/api/versions", {credentials: "same-origin"}).then(function (r) { return r.json(); })
+      .then(function (j) { renderVersions(j.versions || []); });
+  }
+  function renderVersions(vs) {
+    $("versions").innerHTML = vs.length ? vs.map(function (v) {
+      return '<li><div><b>' + esc(fmt(v.at)) + '</b>' + (v.live ? ' <span class="wb-live">öffentlich</span>' : "") +
+        '<small>' + (v.by ? "von " + esc(v.by) + " · " : "") + v.pages.length + " Seite(n)</small></div>" +
+        '<button type="button" class="oaap-btn" data-restore="' + esc(v.id) + '">In den Entwurf holen</button></li>';
+    }).join("") : '<li class="wb-muted">Noch nichts veröffentlicht.</li>';
+  }
+  $("versions").addEventListener("click", function (e) {
+    var id = e.target.dataset.restore; if (!id) return;
+    if (!confirm("Diese Fassung in den Entwurf holen? Ihr jetziger Entwurf lässt sich mit „Rückgängig“ zurückholen. " +
+                 "Öffentlich wird sie erst mit „Veröffentlichen“.")) return;
+    settle().then(function () { return post("/edit/api/restore", {id: id}); })
+      .then(function () { setStatus("saved", "Fassung geholt"); show(state.page); }, function () {});
+  });
 
   // ----------------------------------------------------------- Palette
   var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍"};
@@ -195,7 +260,9 @@
   $("publish").addEventListener("click", function () {
     frame.contentWindow.postMessage({wb: 1, type: "flush"}, location.origin);
     setTimeout(function () {
-      post("/edit/api/publish", {}).then(function () { setStatus("saved", "Veröffentlicht"); });
+      post("/edit/api/publish", {}).then(function (j) {
+        setStatus("saved", "Veröffentlicht"); if (j.versions) renderVersions(j.versions);
+      });
     }, 300);
   });
 
@@ -211,6 +278,7 @@
       document.querySelectorAll(".wb-side-tabs button").forEach(function (x) { x.setAttribute("aria-selected", String(x === b)); });
       document.querySelectorAll("[data-panel]").forEach(function (s) { s.hidden = s.dataset.panel !== b.dataset.tab; });
       if (b.dataset.tab === "design") renderDesign();
+      if (b.dataset.tab === "versions") loadVersions();
     });
   });
   document.querySelectorAll("[data-dev]").forEach(function (b) {
@@ -224,8 +292,12 @@
   window.addEventListener("message", function (e) {
     if (e.origin !== location.origin || !e.data || !e.data.wb) return;
     var m = e.data;
-    if (m.type === "status") setStatus(m.state, m.text);
-    if (m.type === "site") take(m.site, m.checks);
+    if (m.type === "status") {
+      setStatus(m.state, m.text);
+      if (m.state === "dirty") { state.dirty = true; $("undo").disabled = false; $("undo").title = "Rückgängig: Text (Strg+Z)"; }
+    }
+    if (m.type === "site") { take(m.site, m.checks); if (m.history) takeHistory(m.history); }
+    if (m.type === "key") step(m.what);
     if (m.type === "ready" && m.page !== state.page) {      // im Menü der Vorschau gewechselt
       state.page = m.page; try { sessionStorage.setItem("wb-page", m.page); } catch (x) {}
       renderAll();
@@ -234,6 +306,6 @@
 
   renderPalette();
   fetch("/edit/api/site", {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (j) {
-    take(j.site, j.checks); show(state.page);
+    take(j.site, j.checks); if (j.history) takeHistory(j.history); show(state.page);
   });
 })();
