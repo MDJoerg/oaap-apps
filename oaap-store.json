@@ -1343,6 +1343,51 @@
           "label": "RFC-0123 — Bestandsorientierte Bestellung"
         }
       ]
+    },
+    {
+      "id": "odata-mcp",
+      "name": "OData als MCP-Werkzeuge",
+      "type": "native",
+      "version": "0.1.0",
+      "released": "2026-12-12",
+      "package": {
+        "git": "https://github.com/MDJoerg/oaap-apps",
+        "path": "apps/odata-mcp"
+      },
+      "roles": [
+        "admin",
+        "tenant_admin",
+        "user"
+      ],
+      "categories": [
+        "integration"
+      ],
+      "app_class": "frontend",
+      "audience": [
+        "developer"
+      ],
+      "maturity": "alpha",
+      "status": "active",
+      "tags": [
+        "odata",
+        "sap",
+        "mcp",
+        "ki",
+        "integration"
+      ],
+      "summary": "Ein OData-Dienst (V2/V4) als MCP-Werkzeuge – nur Freigegebenes, jeder Aufruf als die Person im SAP.",
+      "description": "Eine Instanz je OData-Dienst hinter einer Destination. Die Mandanten-Administration liest $metadata und hakt an, welche Entitätsmengen, Felder und lesenden Funktionen Werkzeuge werden (Vorschläge aus den Annotationen). Das MCP-Gateway sieht nur Freigegebenes; jeder Aufruf geht über Verfahren I und Form A als die Person ins SAP. Stufe 1: nur lesend.",
+      "links": [
+        {
+          "rel": "source",
+          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/odata-mcp"
+        },
+        {
+          "rel": "docs",
+          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0150-odata-services-as-mcp-tools.md",
+          "label": "RFC-0150 — OData-Dienste als MCP-Werkzeuge"
+        }
+      ]
     }
   ]
 }

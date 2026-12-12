@@ -40,6 +40,7 @@ TYPES = {
     "ai-gateway": "C", "mcp-gateway": "C", "help": "C", "fleetview": "C",
     "store-editor": "C", "package-catalog": "C", "marketplace": "C",
     "ollama-models": "C", "rollen-rechte": "C", "vpn-client": "C", "recherche": "C",
+    "odata-mcp": "C",
     "keycloak": "D", "livekit": "D",
     "code-server": "W", "webtop": "W", "bookstack": "W",
 }
@@ -58,6 +59,7 @@ NO_TEMPLATE = {
     "store-editor": "Werkzeug des Katalogpflegers, nicht des Mandanten",
     "help": "die Plattform bringt die Vorlage „hilfe-assistent“ für dieselbe Quelle mit",
     "recherche": "die Plattform bringt die Vorlage „recherche“ mit (RFC-0116); der Betreiber gibt sie frei",
+    "odata-mcp": "die Werkzeuge entstehen erst durch die Freigabe je Instanz (RFC-0150); eine feste Vorlage kennt sie nicht",
     "bookstack": "Ablagen-Konnektor (RFC-0121): seine Werkzeuge kommen über die Ablagetür des Gateways in einen Arbeitsraum, nicht über eine Sicht",
 }
 # Eigene Oberfläche, aber kein Rahmen: der Chat ordnet selbst an (Typ A).

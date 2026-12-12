@@ -1,0 +1,70 @@
+oaap_manifest: "0.20"
+
+app:
+  id: odata-mcp
+  name: OData als MCP-Werkzeuge
+  version: 0.1.0
+  type: native
+  class: frontend
+  description: "Macht aus einem OData-Dienst (V2 oder V4) hinter einer Destination MCP-Werkzeuge (RFC-0150, Stufe 1: nur lesend). Die Mandanten-Administration liest $metadata als sie selbst und hakt an, welche Entitätsmengen, Felder und lesenden Funktionen Werkzeuge werden; ohne Freigabe gibt es keins. Jeder Aufruf geht als die Person ins SAP (Verfahren I, Form A): SAP-Berechtigungen gelten, es gibt keinen technischen Benutzer. Eine Instanz je Dienst."
+
+care:
+  # RFC-0071 §15: nur Standardbibliothek, beim Bau wird nichts nachgeladen.
+  rebuild: self
+
+services:
+  web:
+    build: .
+    port: 8000
+
+routes:
+  # Seiten und MCP-Tür (/mcp). Die Freigabe pflegen nur tenant_admin/admin (prüft die App).
+  - path: /
+    roles: [user, tenant_admin, admin]
+
+# RFC-0073: die App ist eine Quelle des MCP-Gateways; jeder Aufruf mit Person (Verfahren I).
+mcp:
+  path: /mcp
+
+# oaap.net.destinations 2.2: der Bedarf. Erst eine Bindung MIT --propagate lässt den
+# Aufruf als angemeldete Person durch (RFC-0066 Form A).
+destinations:
+  - name: odata
+    kind: http
+    purpose: "Der OData-Dienst dieser Instanz, als die aufrufende Person (RFC-0150)"
+
+storage:
+  - name: data
+    mount: /data
+
+config:
+  - key: ODATA_SERVICE_PATH
+    label: "Pfad des Dienstes unter der Destination, z. B. /sap/opu/odata/sap/APL_LOG_MANAGEMENT_SRV/ oder /sap/opu/odata4/sap/<gruppe>/srvd/sap/<dienst>/0001/"
+    default: ""
+  - key: ODATA_CLIENT
+    label: "SAP-Mandant (sap-client), leer = Standard des Systems"
+    default: ""
+  - key: ODATA_LANGUAGE
+    label: "Sprache der Bezeichnungen (sap-language, fest je Instanz – D11)"
+    default: "EN"
+  - key: ODATA_LABEL
+    label: "Name des Dienstes in den Werkzeugbeschreibungen (leer = aus dem Pfad)"
+    default: ""
+  - key: ODATA_TOP_DEFAULT
+    label: "Zeilen je Suche, wenn das Modell nichts sagt (1-200)"
+    default: "20"
+
+docs:
+  - product: odata-mcp
+    title: "OData als MCP-Werkzeuge"
+    path: docs/
+    entry: index.md
+    lang: de
+    audience: [admin]
+    readers: [admin]
+    kinds:
+      index.md: overview
+
+health:
+  path: /healthz
+  startup_grace_seconds: 10
