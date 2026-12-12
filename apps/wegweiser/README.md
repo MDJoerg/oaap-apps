@@ -48,6 +48,12 @@ Instanzliste öffnen für Verwalter `/admin`, für alle anderen `/manage`.
 Vorher führten sie auf `/`, die Weiterleitung für die Welt, die ohne
 Kurzlink nichts zeigt.
 
+**Etikett, gültig ab, Seite davor/danach (0.10.0, Vertrag 0.3, RFC-0144 §19):**
+Links tragen ein eigenes Etikett `ref` (eindeutig je App bzw. Person,
+`409 ref_taken`), `GET/PUT/DELETE /api/v1/links/ref/{ref}` (PUT = anlegen oder
+ändern), `?ref=` in der Liste. Weiterleitungen kennen `valid_from` und
+`fallback_url`: vor Beginn und nach Ablauf `302` dorthin statt `404`.
+
 **Rücklauf (0.9.0, Vertrag `oaap.work.shortlinks` 0.2, RFC-0144 §17):** Die
 Plattform nennt über `PUT /api/v1/follow` die Hosts des Mandanten. Links der
 Plattform-Area mit Kampagne, die per https auf einen davon führen, bekommen
@@ -108,7 +114,8 @@ Browser oder ein API-Schlüssel der Plattform
 | `GET /links?area=&all=1` | alle | eigene Links; Verantwortliche mit `area=` alle der Area; Admin mit `all=1` alle |
 | `POST /links` | Nutzer der Area | Link anlegen (Felder unten) |
 | `GET /links/{id}` | Besitzer, Verantwortliche | ein Link |
-| `PATCH /links/{id}` | Besitzer, Verantwortliche | `title`, `note`, `disabled`, `expires_at`, `target_url`, `valid_from`, `valid_until`, `max_downloads`, `pin` (leer = entfernen) |
+| `PATCH /links/{id}` | Besitzer, Verantwortliche | `title`, `note`, `disabled`, `expires_at`, `target_url`, `valid_from`, `valid_until`, `max_downloads`, `fallback_url`, `ref`, `pin` (leer = entfernen) |
+| `GET/PUT/DELETE /links/ref/{ref}` | Anlegende | über das eigene Etikett lesen, anlegen oder ändern (PUT), löschen (0.10) |
 | `DELETE /links/{id}` | Besitzer, Verantwortliche | Link löschen (Datei geht mit) |
 | `PUT /links/{id}/file` | Besitzer, Verantwortliche | Datei an Download-Link hängen: roher Body, Kopfzeile `X-File-Name` (URL-kodiert), `Content-Type` |
 | `GET /links/{id}/file` | Besitzer, Verantwortliche | Datei holen (auch die eines eingegangenen Uploads) |
@@ -134,7 +141,7 @@ nicht für Verantwortliche; 0 = unbegrenzt), `pin_required`,
 
 Link-Felder beim Anlegen: `area` (Pflicht), `key` (nur Verantwortliche,
 wenn die Area Wunsch-Keys erlaubt), `title`, `note`, `pin`,
-`expires_at`, `target_url` (redirect), `valid_from`, `valid_until`,
+`expires_at`, `target_url` (redirect), `valid_from` (redirect und Downloads), `fallback_url` (redirect), `ref`, `valid_until`,
 `max_downloads` (download_window), `campaign` (Id oder Kurzname), `channel`
 (`web`, `social`, `print`, `mail`, `chat`, `other`). Zeiten als ISO mit `Z`
 (`2030-06-01T12:00:00Z`) oder ohne Zone in der Zeitzone der Instanz

@@ -73,6 +73,23 @@ https auf einen dieser Hosts, hängt der Wegweiser beim Weiterleiten
 wie es ist. Links zu fremden Seiten und Links anderer Areas bleiben
 unverändert.
 
+## Etikett, gültig ab, Seite davor und danach (seit 0.10, Vertrag 0.3)
+
+Für Werbung mit Laufzeit, die eine App aus ihren eigenen Daten anlegt:
+
+| Feld / Ruf | Was |
+|---|---|
+| `ref` | eigenes Etikett zum Wiederfinden, z. B. `sponsor:17:display`: 1–100 Zeichen aus `A-Z a-z 0-9 : . _ -`. Eindeutig je App (über die Plattform) bzw. je Person; ein vergebenes Etikett antwortet `409` mit `error.code = ref_taken` und dem vorhandenen Link |
+| `GET /links?ref=…` | die eigenen Links mit diesem Etikett |
+| `GET /links/ref/{ref}` | der eigene Link mit diesem Etikett, sonst `404` |
+| `PUT /links/ref/{ref}` | anlegen (`201`) oder ändern (`200`) – dieselben Felder wie `POST /links` und `PATCH /links/{id}` |
+| `DELETE /links/ref/{ref}` | löschen; das Etikett ist danach wieder frei |
+| `valid_from` (Weiterleitung) | gültig ab; vorher führt der Link nicht zum Ziel. Muss vor `expires_at` liegen |
+| `fallback_url` (Weiterleitung) | wohin der Link **vor Beginn und nach Ablauf** führt (`302`, nur `http(s)`); leer = neutrale Seite „Hier ist nichts“ (`404`). Ein abgeschalteter Link zeigt immer die neutrale Seite |
+
+Aufrufe vor Beginn zählen als `not_yet`, nach Ablauf als `expired` – beides
+nicht als Aufruf in `stats`.
+
 ## MCP-Tür
 
 Für Assistenten gibt es unter `/mcp` vier Lesewerkzeuge: `wegweiser_search`,

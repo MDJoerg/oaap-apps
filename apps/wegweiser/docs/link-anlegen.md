@@ -5,7 +5,9 @@
    Download, Upload) und die Regeln.
 3. Füllen Sie aus, was der Typ braucht – bei einer Weiterleitung die
    **Ziel-URL** (mit `http://` oder `https://`).
-4. Auf Wunsch: **Titel** (nur für Sie sichtbar), **PIN**, **Gültig bis**, **Notiz**.
+4. Auf Wunsch: **Titel** (nur für Sie sichtbar), **PIN**, **Gültig ab**, **Gültig bis**, **Notiz**.
+   Bei einer Weiterleitung auch die **Seite vor Beginn und nach Ablauf**: Dorthin führt der Link,
+   solange er noch nicht oder nicht mehr gilt. Leer zeigt er dann „Hier ist nichts“.
 5. **Anlegen**. Sie landen auf der Seite des Links.
 
 ## Auf der Seite des Links

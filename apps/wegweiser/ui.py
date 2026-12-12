@@ -213,7 +213,7 @@ RESULT_LABELS = {
     "redirected": "weitergeleitet", "pixel": "Pixel geladen", "landing": "Seite gezeigt",
     "downloaded": "heruntergeladen", "uploaded": "hochgeladen", "pin_wrong": "PIN falsch",
     "pin_locked": "PIN gesperrt", "expired": "abgelaufen", "exhausted": "verbraucht",
-    "disabled": "deaktiviert", "not_found": "unbekannt",
+    "disabled": "deaktiviert", "not_found": "unbekannt", "not_yet": "noch nicht gültig",
 }
 
 

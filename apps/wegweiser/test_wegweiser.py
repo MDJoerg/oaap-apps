@@ -884,7 +884,7 @@ check("Eine Person mit gefälschter Quell-Kopfzeile sieht den Link nicht", s == 
 # ---------------------------------------------- RFC-0144 §4 / D5: der Rücklauf (Vertrag 0.2)
 print("\nRücklauf mit utm_campaign/utm_source (0.9)")
 s, h, b = call("GET", "/api/v1/about", PLATFORM)
-check("about nennt Vertrag 0.2", j(b).get("contract_version") == "0.2", b[:200])
+check("about nennt Vertrag 0.3", j(b).get("contract_version") == "0.3", b[:200])
 for who_, name in ((USER, "Benutzer"), (ADMIN, "Admin"), (VIA_A, "App über ihre Tür")):
     s, h, b = call("PUT", "/api/v1/follow", who_, body={"hosts": ["example.org"]})
     check(f"follow setzen: {name} nicht", s == 403, s)
@@ -934,6 +934,90 @@ check("... ein Link außerhalb der Plattform-Area bekommt nichts",
 call("PUT", "/api/v1/follow", PLATFORM, body={"hosts": []})
 s, h, b = call("GET", f"/k/{PL['key']}", None, headers=PUBLIC)
 check("... leere Liste: nichts mehr angehängt", h.get("Location") == PL_T, h.get("Location"))
+
+# ---------------------------------------------- 0.10 (Vertrag 0.3): Etikett, gültig ab, Seite davor/danach
+print("\nVertrag 0.3: Etikett, gültig ab, Seite vor Beginn und nach Ablauf")
+from datetime import timedelta as _td  # noqa: E402
+FUTURE = store.iso(store.now() + _td(days=3))
+PAST = store.iso(store.now() - _td(days=1))
+REF = "sponsor:7:display"
+s, h, b = call("POST", "/api/v1/links", VIA_A, body={"target_url": "https://sponsor.example/a", "ref": REF, "channel": "print"})
+RA = j(b).get("link") or {}
+check("Anlegen mit Etikett über die Tür", s == 201 and RA.get("ref") == REF and RA.get("owner") == "shop", b[:200])
+s, h, b = call("POST", "/api/v1/links", VIA_A, body={"target_url": "https://sponsor.example/b", "ref": REF})
+check("... dasselbe Etikett noch einmal: 409 mit dem vorhandenen Link",
+      s == 409 and j(b)["error"]["code"] == "ref_taken" and j(b)["link"]["id"] == RA["id"], b[:200])
+s, h, b = call("POST", "/api/v1/links", VIA_B, body={"target_url": "https://sponsor.example/c", "ref": REF})
+RB = j(b).get("link") or {}
+check("... eine andere Instanz darf dasselbe Etikett tragen", s == 201 and RB.get("owner") == "verein-website", b[:200])
+s, h, b = call("GET", "/api/v1/links?ref=" + urllib.parse.quote(REF), VIA_A)
+check("Suche ?ref= findet nur den eigenen", s == 200 and [l["id"] for l in j(b)["links"]] == [RA["id"]], b[:200])
+s, h, b = call("GET", "/api/v1/links/ref/" + REF, VIA_B)
+check("GET links/ref/<ref> liefert den Link der fragenden Instanz", s == 200 and j(b)["link"]["id"] == RB["id"], b[:200])
+s, h, b = call("PUT", "/api/v1/links/ref/" + REF, VIA_A, body={"target_url": "https://sponsor.example/neu"})
+check("PUT auf ein vorhandenes Etikett ändert (200, gleiche Id)",
+      s == 200 and j(b)["link"]["id"] == RA["id"] and j(b)["link"]["target_url"] == "https://sponsor.example/neu"
+      and j(b)["link"]["channel"] == "print", b[:200])
+s, h, b = call("PUT", "/api/v1/links/ref/sponsor:8:fan", VIA_A, body={"target_url": "https://sponsor.example/f", "channel": "web"})
+R8 = j(b).get("link") or {}
+check("PUT auf ein neues Etikett legt an (201, mit QR)", s == 201 and R8.get("ref") == "sponsor:8:fan"
+      and R8.get("owner") == "shop" and R8.get("qr_svg", "").startswith("<svg"), b[:200])
+s, h, b = call("PATCH", f"/api/v1/links/{R8['id']}", VIA_A, body={"ref": REF})
+check("Umbenennen auf ein vergebenes Etikett: 409", s == 409 and j(b)["error"]["code"] == "ref_taken", b[:200])
+s, h, b = call("POST", "/api/v1/links", VIA_A, body={"target_url": "https://e.example/", "ref": "böse ref"})
+check("Etikett mit Leerzeichen/Umlaut: 422", s == 422, s)
+s, h, b = call("GET", "/api/v1/links/ref/" + REF, VIA_C if "VIA_C" in dir() else dict(PLATFORM, **{"X-OAAP-Source-Instance": "dritte"}))
+check("Eine dritte Instanz findet unter dem Etikett nichts", s == 404, s)
+s, h, b = call("POST", "/api/v1/links", USER, body={"area": "r", "target_url": "https://e.example/u", "ref": REF})
+check("Eine Person hat ihren eigenen Bereich für Etiketten", s == 201 and j(b)["link"]["ref"] == REF, b[:200])
+
+s, h, b = call("PUT", "/api/v1/links/ref/sponsor:9", VIA_A, body={
+    "target_url": "https://sponsor.example/start", "valid_from": FUTURE, "fallback_url": "https://verein.example/sponsoren"})
+R9 = j(b).get("link") or {}
+check("Anlegen mit gültig ab und Seite davor/danach", s == 201 and R9.get("valid_from") == FUTURE
+      and R9.get("fallback_url") == "https://verein.example/sponsoren", b[:300])
+s, h, b = call("GET", f"/k/{R9['key']}", None, headers=PUBLIC)
+check("Vor Beginn: 302 auf die gewählte Seite, nicht aufs Ziel",
+      s == 302 and h.get("Location") == "https://verein.example/sponsoren", (s, h.get("Location")))
+last = app.DB.one("SELECT result FROM accesses WHERE link_id=? ORDER BY id DESC LIMIT 1", (R9["id"],))
+check("... gezählt als not_yet, nicht als Aufruf", last and last["result"] == "not_yet")
+s, h, b = call("POST", f"/k/{R9['key']}", None, headers=PUBLIC, form={})
+check("... ein POST vor Beginn bekommt die neutrale 404", s == 404, s)
+s, h, b = call("PUT", "/api/v1/links/ref/sponsor:9", VIA_A, body={"valid_from": ""})
+s, h, b = call("GET", f"/k/{R9['key']}", None, headers=PUBLIC)
+check("„gültig ab“ geleert: jetzt aufs Ziel", s == 302 and h.get("Location") == "https://sponsor.example/start", h.get("Location"))
+app.DB.x("UPDATE links SET expires_at=? WHERE id=?", (PAST, R9["id"]))
+s, h, b = call("GET", f"/k/{R9['key']}", None, headers=PUBLIC)
+check("Nach Ablauf: 302 auf die gewählte Seite", s == 302 and h.get("Location") == "https://verein.example/sponsoren", h.get("Location"))
+last = app.DB.one("SELECT result FROM accesses WHERE link_id=? ORDER BY id DESC LIMIT 1", (R9["id"],))
+check("... gezählt als expired", last and last["result"] == "expired")
+s, h, b = call("PATCH", f"/api/v1/links/{R9['id']}", VIA_A, body={"disabled": True, "expires_at": FUTURE})
+s, h, b = call("GET", f"/k/{R9['key']}", None, headers=PUBLIC)
+check("Abgeschaltet: neutrale 404, nicht die gewählte Seite", s == 404 and b"Hier ist nichts" in b, s)
+s, h, b = call("PUT", "/api/v1/links/ref/sponsor:10", VIA_A, body={"target_url": "https://sponsor.example/x"})
+R10 = j(b).get("link") or {}
+s, h, b = call("GET", f"/k/{R10['key']}", None, headers=PUBLIC)
+check("Ohne „gültig ab“ wie bisher: aufs Ziel", s == 302 and h.get("Location") == "https://sponsor.example/x", h.get("Location"))
+app.DB.x("UPDATE links SET valid_from=? WHERE id=?", (FUTURE, R10["id"]))
+s, h, b = call("GET", f"/k/{R10['key']}", None, headers=PUBLIC)
+check("Vor Beginn ohne gewählte Seite: neutrale 404", s == 404 and b"Hier ist nichts" in b, s)
+s, h, b = call("PUT", "/api/v1/links/ref/sponsor:11", VIA_A, body={
+    "target_url": "https://sponsor.example/y", "valid_from": FUTURE, "expires_at": FUTURE})
+check("gültig ab nicht vor gültig bis: 422", s == 422, b[:200])
+s, h, b = call("PUT", "/api/v1/links/ref/sponsor:11", VIA_A, body={
+    "target_url": "https://sponsor.example/y", "fallback_url": "javascript:alert(1)"})
+check("Seite davor/danach nur http(s): 422", s == 422, b[:200])
+day = store.now_iso()[:10]
+s, h, b = call("GET", f"/api/v1/stats?day={day}", VIA_A)
+per = {l["id"]: l for l in j(b).get("links", [])}
+check("Statistik: Aufrufe vor Beginn und nach Ablauf zählen nicht als Aufrufe",
+      per.get(R9["id"], {}).get("calls", 0) == 1, per.get(R9["id"]))
+s, h, b = call("DELETE", "/api/v1/links/ref/sponsor:8:fan", VIA_A)
+check("DELETE links/ref/<ref>", s == 200 and j(b)["deleted"] == R8["id"], b[:200])
+s, h, b = call("POST", "/api/v1/links", VIA_A, body={"target_url": "https://sponsor.example/f2", "ref": "sponsor:8:fan"})
+check("... danach ist das Etikett wieder frei", s == 201, b[:200])
+s, h, b = call("GET", f"/manage/links/{R9['id']}", ADMIN)
+check("Link-Seite zeigt Etikett und Seite davor/danach", s == 200 and b"sponsor:9" in b and b"verein.example/sponsoren" in b, s)
 
 server.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)

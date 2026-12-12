@@ -44,7 +44,7 @@ import qr
 import store
 import ui
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("WEGWEISER_DATA_DIR", "/data")
@@ -61,7 +61,7 @@ PLATFORM_HOSTS = store.normalize_hosts(os.environ.get("OAAP_INSTANCE_NAMES", "")
 # Doppelpunkt, den kein Mensch tragen kann (Benutzernamen sind a-z0-9._-) und
 # den nur die Plattform anlegt. Er darf genau eine Area: die der Plattform.
 CONTRACT = "oaap.work.shortlinks"
-CONTRACT_VERSION = "0.2"
+CONTRACT_VERSION = "0.3"
 PLATFORM_PRINCIPAL = "platform:shortlinks"
 PLATFORM_AREA_CHOICES = ("k", "oaap-k")
 OWNER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -243,9 +243,23 @@ def prepare_link(who, area, data, existing=None):
         url = str(data.get("target_url") or (existing or {}).get("target_url") or "").strip()
         if not url:
             errors.append("Ziel-URL fehlt")
-        elif not (url.startswith("http://") or url.startswith("https://")) or len(url) > 2048:
+        elif not web_url(url):
             errors.append("Ziel-URL: muss mit http:// oder https:// beginnen, höchstens 2048 Zeichen")
         fields["target_url"] = url
+        # 0.10 (Vertrag 0.3): „gültig ab“ und die Seite davor und danach.
+        if "valid_from" in data or existing is None:
+            try:
+                fields["valid_from"] = parse_when(data.get("valid_from"))
+            except ValueError as e:
+                errors.append(str(e))
+        if "fallback_url" in data or existing is None:
+            fb = str(data.get("fallback_url") or "").strip()
+            if fb and not web_url(fb):
+                errors.append("Seite vor Beginn und nach Ablauf: muss mit http:// oder https:// beginnen, höchstens 2048 Zeichen")
+            fields["fallback_url"] = fb or None
+        start = fields.get("valid_from", (existing or {}).get("valid_from"))
+        if start and expires and start >= expires:
+            errors.append("Zeitraum: „gültig bis“ muss nach „gültig ab“ liegen")
     if t in ("download_once", "download_window"):
         for name in ("valid_from", "valid_until"):
             try:
@@ -289,6 +303,13 @@ def prepare_link(who, area, data, existing=None):
         if ch and ch not in store.CHANNELS:
             errors.append("Kanal: " + ", ".join(store.CHANNELS) + " oder leer")
         fields["channel"] = ch if ch in store.CHANNELS else ""
+    # 0.10 (Vertrag 0.3): ein eigenes Etikett zum Wiederfinden. Eindeutig
+    # prüft die API (409), hier nur die Form.
+    if "ref" in data or existing is None:
+        ref = str(data.get("ref") or "").strip()
+        if ref and not store.valid_ref(ref):
+            errors.append("ref: 1 bis 100 Zeichen aus A-Z, a-z, 0-9 und : . _ -, vorne Buchstabe oder Ziffer")
+        fields["ref"] = ref if store.valid_ref(ref) else ""
     # RFC-0144 §2: die Instanz, für die die Plattform den Link anlegt. Nur die
     # Plattform setzt sie; von allen anderen wird das Feld überhört.
     if who.source:
@@ -300,6 +321,24 @@ def prepare_link(who, area, data, existing=None):
             errors.append("owner: Name einer Instanz (a-z, 0-9, '-')")
         fields["owner"] = owner if OWNER_RE.match(owner) else ""
     return fields, key, pin, errors
+
+
+def web_url(url):
+    return (url.startswith("http://") or url.startswith("https://")) and len(url) <= 2048
+
+
+def ref_holder(who, fields, existing=None):
+    """Der andere lebende Link, der das Etikett aus `fields` schon trägt -- im
+    Bereich des Anlegenden (Instanz über die Plattform-Tür, sonst die Person)."""
+    ref = fields.get("ref")
+    if not ref:
+        return None
+    if existing is not None:
+        owner, creator = existing.get("owner") or "", existing["created_by"]
+    else:
+        owner, creator = fields.get("owner") or "", who.id
+    other = store.find_by_ref(DB, ref, owner, creator)
+    return other if other and (existing is None or other["id"] != existing["id"]) else None
 
 
 # RFC-0144 §4 / D5 (Vertrag 0.2): der Rücklauf. Die Plattform nennt die Namen
@@ -671,6 +710,20 @@ class Handler(BaseHTTPRequestHandler):
         downloadish = t in ("download_once", "download_window")
         if link["disabled"]:
             return deny("disabled")
+
+        def fall_back(result):
+            # 0.10 (Vertrag 0.3): eine Weiterleitung vor Beginn oder nach Ablauf
+            # führt auf die Seite, die der Anlegende gewählt hat -- sonst 404.
+            if method not in ("GET", "HEAD") or not link.get("fallback_url"):
+                return deny(result)
+            self.drain()
+            store.record_access(DB, area, link, result, client)
+            self.redirect(link["fallback_url"], 302)
+
+        if t == "redirect" and link["expires_at"] and link["expires_at"] < ts:
+            return fall_back("expired")
+        if t == "redirect" and link.get("valid_from") and link["valid_from"] > ts:
+            return fall_back("not_yet")
         if link["expires_at"] and link["expires_at"] < ts:
             return deny("expired", ui.gone_page("Nicht mehr verfügbar", "Dieser Link ist abgelaufen.") if downloadish or t == "upload_once" else None,
                         410 if downloadish or t == "upload_once" else 404)
@@ -998,30 +1051,43 @@ class Handler(BaseHTTPRequestHandler):
                             links = [l for l in links if (l.get("owner") or "") == who.source]
                     else:
                         links = store.list_links(DB) if who.is_admin and self.query.get("all") else store.list_links(DB, who.id)
+                    ref = str(self.query.get("ref") or "")
+                    if ref:
+                        links = [l for l in links if l.get("ref") == ref]
                     areas = {a["slug"]: a for a in store.list_areas(DB)}
                     self.send_json(200, {"links": [link_json(l, bases, areas.get(l["area"])) for l in links]})
                     return
                 if method == "POST":
-                    data = self.read_json()
-                    if who.is_platform and not data.get("area"):
-                        ensure_platform_area()
-                        data["area"] = platform_area_slug()
-                    area = store.get_area(DB, str(data.get("area") or ""))
-                    if area is None:
-                        raise ApiError(404, "Area unbekannt", "not_found")
-                    if not who.may_use(area):
-                        raise ApiError(403, "In dieser Area dürfen Sie keine Links anlegen", "forbidden")
-                    fields, key, pin, errors = prepare_link(who, area, data)
-                    if errors:
-                        raise ApiError(422, "; ".join(errors), "validation")
-                    link = store.create_link(DB, APP_SECRET, area, who.id, who.display or who.name, fields, key, pin)
-                    out = link_json(link, bases, area)
-                    if who.is_platform:
-                        # RFC-0144 §2: Adresse und QR-Code in einem Ruf zurück
-                        out["qr_svg"] = qr.svg(qr.encode(out["url"]), 8)
-                    self.send_json(201, {"link": out})
+                    self.api_create_link(who, self.read_json(), bases)
                     return
                 raise ApiError(405, "Methode nicht erlaubt", "method")
+            if parts[1] == "ref" and len(parts) == 3:
+                # 0.10 (Vertrag 0.3): über das eigene Etikett lesen, anlegen oder
+                # ändern (PUT = Upsert), löschen.
+                ref = parts[2]
+                if not store.valid_ref(ref):
+                    raise ApiError(422, "ref: 1 bis 100 Zeichen aus A-Z, a-z, 0-9 und : . _ -", "validation")
+                link = store.find_by_ref(DB, ref, who.source or "", who.id)
+                area = store.get_area(DB, link["area"]) if link else None
+                if link is not None and (area is None or not who.may_see(link, area)):
+                    link = None
+                if method == "PUT":
+                    data = dict(self.read_json(), ref=ref)
+                    if link is None:
+                        self.api_create_link(who, data, bases)
+                    else:
+                        self.api_change_link(who, link, area, data, bases)
+                    return
+                if link is None:
+                    raise ApiError(404, "Link unbekannt", "not_found")
+                if method == "GET":
+                    self.send_json(200, {"link": link_json(link, bases, area)})
+                    return
+                if method == "DELETE":
+                    self.delete_link(link)
+                    self.send_json(200, {"deleted": link["id"]})
+                    return
+                raise ApiError(405, "GET, PUT oder DELETE", "method")
             link = store.get_link(DB, parts[1])
             if link is None or link["deleted_at"]:
                 raise ApiError(404, "Link unbekannt", "not_found")
@@ -1034,14 +1100,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, {"link": link_json(link, bases, area)})
                     return
                 if method in ("PATCH", "PUT"):
-                    data = self.read_json()
-                    fields, _, pin, errors = prepare_link(who, area, data, existing=link)
-                    if errors:
-                        raise ApiError(422, "; ".join(errors), "validation")
-                    if "pin" in data:
-                        store.set_pin(DB, APP_SECRET, link["id"], pin or None)
-                    link = store.update_link(DB, link["id"], fields)
-                    self.send_json(200, {"link": link_json(link, bases, area)})
+                    self.api_change_link(who, link, area, self.read_json(), bases)
                     return
                 if method == "DELETE":
                     self.delete_link(link)
@@ -1139,6 +1198,47 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"campaign": c["id"], "key": c["key"], "stats": st})
             return
         raise ApiError(404, "Unbekannter API-Pfad", "not_found")
+
+    def api_create_link(self, who, data, bases):
+        if who.is_platform and not data.get("area"):
+            ensure_platform_area()
+            data["area"] = platform_area_slug()
+        area = store.get_area(DB, str(data.get("area") or ""))
+        if area is None:
+            raise ApiError(404, "Area unbekannt", "not_found")
+        if not who.may_use(area):
+            raise ApiError(403, "In dieser Area dürfen Sie keine Links anlegen", "forbidden")
+        fields, key, pin, errors = prepare_link(who, area, data)
+        if errors:
+            raise ApiError(422, "; ".join(errors), "validation")
+        if self.ref_taken(who, fields, bases):
+            return
+        link = store.create_link(DB, APP_SECRET, area, who.id, who.display or who.name, fields, key, pin)
+        out = link_json(link, bases, area)
+        if who.is_platform:
+            # RFC-0144 §2: Adresse und QR-Code in einem Ruf zurück
+            out["qr_svg"] = qr.svg(qr.encode(out["url"]), 8)
+        self.send_json(201, {"link": out})
+
+    def api_change_link(self, who, link, area, data, bases):
+        fields, _, pin, errors = prepare_link(who, area, data, existing=link)
+        if errors:
+            raise ApiError(422, "; ".join(errors), "validation")
+        if self.ref_taken(who, fields, bases, link):
+            return
+        if "pin" in data:
+            store.set_pin(DB, APP_SECRET, link["id"], pin or None)
+        link = store.update_link(DB, link["id"], fields)
+        self.send_json(200, {"link": link_json(link, bases, area)})
+
+    def ref_taken(self, who, fields, bases, existing=None):
+        """409 mit dem Link, der das Etikett schon trägt -- dann True."""
+        other = ref_holder(who, fields, existing)
+        if other is None:
+            return False
+        self.send_json(409, {"error": {"message": "ref: schon vergeben", "code": "ref_taken"},
+                             "link": link_json(other, bases, store.get_area(DB, other["area"]))})
+        return True
 
     def send_qr(self, link, base):
         """QR-Code der öffentlichen Adresse: ?format=png|svg, ?scale=2..32 (Pixel je Modul),
@@ -1310,7 +1410,8 @@ class Handler(BaseHTTPRequestHandler):
     <div><label>Kanal</label><select name="channel">{channel_options(data.get("channel", ""))}</select></div>
     <div data-for="pin"><label>PIN (optional)</label><input type="password" name="pin" autocomplete="new-password"></div>
     <div><label>Gültig bis (leer = Vorgabe der Area)</label><input type="datetime-local" name="expires_at" value="{esc(data.get("expires_at", ""))}"></div>
-    <div data-for="download"><label>Download ab</label><input type="datetime-local" name="valid_from" value="{esc(data.get("valid_from", ""))}"></div>
+    <div data-for="from"><label>Gültig ab (leer = sofort)</label><input type="datetime-local" name="valid_from" value="{esc(data.get("valid_from", ""))}"></div>
+    <div class="wide" data-for="redirect"><label>Seite vor Beginn und nach Ablauf (leer = „Hier ist nichts“)</label><input type="url" name="fallback_url" value="{esc(data.get("fallback_url", ""))}" placeholder="https://…"></div>
     <div data-for="download"><label>Download bis</label><input type="datetime-local" name="valid_until" value="{esc(data.get("valid_until", ""))}"></div>
     <div data-for="download_window"><label>Höchstzahl Downloads (leer = unbegrenzt)</label><input type="number" name="max_downloads" min="1" value="{esc(data.get("max_downloads", ""))}"></div>
     <div class="wide"><label>Notiz</label><input type="text" name="note" maxlength="2000" value="{esc(data.get("note", ""))}"></div>
@@ -1329,6 +1430,7 @@ class Handler(BaseHTTPRequestHandler):
       if(f==='custom') on=custom;
       else if(f==='pin') on=t!=='pixel';
       else if(f==='download') on=(t==='download_once'||t==='download_window');
+      else if(f==='from') on=(t==='download_once'||t==='download_window'||t==='redirect');
       else on=(f===t);
       el.style.display=on?'':'none';
     }});
@@ -1416,6 +1518,14 @@ class Handler(BaseHTTPRequestHandler):
                 ("Zugriffe", f'{link["hit_count"]}' + (f', zuletzt {ui.fmt_dt(link["last_hit_at"], TZ)}' if link["last_hit_at"] else ""))]
         if t == "redirect":
             rows.append(("Ziel", f'<a href="{esc(link["target_url"] or "")}" rel="noopener">{esc(link["target_url"] or "")}</a>'))
+            if link.get("valid_from"):
+                rows.append(("Gültig ab", ui.fmt_dt(link["valid_from"], TZ)))
+            fb = link.get("fallback_url")
+            rows.append(("Vor Beginn, nach Ablauf",
+                         f'<a href="{esc(fb)}" rel="noopener">{esc(fb)}</a>' if fb
+                         else '<span class="oaap-muted">„Hier ist nichts“ (404)</span>'))
+        if link.get("ref"):
+            rows.append(("Etikett", f'<code>{esc(link["ref"])}</code>'))
         if t in ("download_once", "download_window", "upload_once"):
             if link["file_name"]:
                 rows.append(("Datei", f'{esc(link["file_name"])} · {ui.fmt_size(link["file_size"])} · <code>{esc(link["file_sha256"] or "")}</code>'
@@ -1495,7 +1605,9 @@ class Handler(BaseHTTPRequestHandler):
     <div><label>Kampagne</label><select name="campaign">{campaign_options(link.get("campaign_id") or "", link.get("campaign_id") or "")}</select></div>
     <div><label>Kanal</label><select name="channel">{channel_options(link.get("channel") or "")}</select></div>"""
         if t == "redirect":
-            edit_fields += f'<div class="wide"><label>Ziel-URL</label><input type="url" name="target_url" value="{esc(link["target_url"] or "")}"></div>'
+            edit_fields += (f'<div class="wide"><label>Ziel-URL</label><input type="url" name="target_url" value="{esc(link["target_url"] or "")}"></div>'
+                            f'<div><label>Gültig ab</label><input type="datetime-local" name="valid_from" value="{ui.dt_input(link.get("valid_from"), TZ)}"></div>'
+                            f'<div class="wide"><label>Seite vor Beginn und nach Ablauf</label><input type="url" name="fallback_url" value="{esc(link.get("fallback_url") or "")}"></div>')
         if t in ("download_once", "download_window"):
             edit_fields += (f'<div><label>Download ab</label><input type="datetime-local" name="valid_from" value="{ui.dt_input(link["valid_from"], TZ)}"></div>'
                             f'<div><label>Download bis</label><input type="datetime-local" name="valid_until" value="{ui.dt_input(link["valid_until"], TZ)}"></div>')
@@ -2023,6 +2135,10 @@ def _mcp_link(link, area, base):
            "pin": bool(link["has_pin"])}
     if area and area["type"] == "redirect":
         out["target_url"] = link["target_url"] or ""
+        out["valid_from"] = link.get("valid_from")
+        out["fallback_url"] = link.get("fallback_url") or ""
+    if link.get("ref"):
+        out["ref"] = link["ref"]
     if area and area["type"] in ("download_once", "download_window", "upload_once"):
         out["file_name"] = link["file_name"] or ""
         out["downloads"] = link["download_count"]

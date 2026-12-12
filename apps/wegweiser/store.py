@@ -50,7 +50,9 @@ LOG_LABELS = {
     "full": "alles: volle Adresse, User-Agent, Referer, Sprache",
 }
 RESULTS = ("redirected", "pixel", "landing", "downloaded", "uploaded",
-           "pin_wrong", "pin_locked", "expired", "exhausted", "disabled", "not_found")
+           "pin_wrong", "pin_locked", "expired", "exhausted", "disabled", "not_found",
+           # 0.10: eine Weiterleitung vor ihrem „gültig ab“
+           "not_yet")
 
 # Pfadsegmente, die die App selbst braucht — als Area-Slug verboten.
 RESERVED_SLUGS = {"manage", "admin", "auth", "healthz", "static", "api", "platform"}
@@ -173,7 +175,11 @@ CREATE INDEX IF NOT EXISTS campaigns_parent ON campaigns(parent_id);
 LINK_COLUMNS_ADDED = (("campaign_id", "TEXT"), ("channel", "TEXT NOT NULL DEFAULT ''"),
                       # 0.8 (RFC-0144 §2/§3): die Instanz, für die die Plattform den Link
                       # anlegte, und wann er sich zuletzt änderte (`updated_since`).
-                      ("owner", "TEXT NOT NULL DEFAULT ''"), ("updated_at", "TEXT"))
+                      ("owner", "TEXT NOT NULL DEFAULT ''"), ("updated_at", "TEXT"),
+                      # 0.10 (Vertrag 0.3): das Etikett des Anlegenden zum Wiederfinden
+                      # und die Seite, auf die eine Weiterleitung vor Beginn und
+                      # nach Ablauf führt.
+                      ("ref", "TEXT NOT NULL DEFAULT ''"), ("fallback_url", "TEXT"))
 ACCESS_COLUMNS_ADDED = (("visitor", "TEXT"),)
 
 AREA_INT_FIELDS = ("open_for_users", "active", "key_length", "custom_keys",
@@ -478,6 +484,7 @@ def create_link(db, secret, area, user_id, user_name, fields, key=None, pin=None
         "state": "waiting" if area["type"] == "upload_once" else None,
         "campaign_id": fields.get("campaign_id"), "channel": fields.get("channel") or "",
         "owner": fields.get("owner") or "",
+        "ref": fields.get("ref") or "", "fallback_url": fields.get("fallback_url"),
     }
     row["updated_at"] = row["created_at"]
     cols = ",".join(row)
@@ -509,6 +516,27 @@ def list_links(db, user_id=None, area=None, include_deleted=False, updated_since
         params.append(area)
     sql += " ORDER BY created_at DESC"
     return [link_row(r) for r in db.q(sql, params)]
+
+
+# 0.10 (Vertrag 0.3): ein Etikett ist eindeutig je Anlegendem -- je Instanz
+# (`owner`), wenn die Plattform anlegt, sonst je Person. Gelöschte zählen nicht.
+REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$")
+
+
+def valid_ref(ref):
+    return bool(REF_RE.match(ref or ""))
+
+
+def find_by_ref(db, ref, owner="", created_by=None):
+    """Der lebende Link mit diesem Etikett im Bereich des Anlegenden, oder None."""
+    if not ref:
+        return None
+    if owner:
+        row = db.one("SELECT * FROM links WHERE ref=? AND owner=? AND deleted_at IS NULL", (ref, owner))
+    else:
+        row = db.one("SELECT * FROM links WHERE ref=? AND owner='' AND created_by=? AND deleted_at IS NULL",
+                     (ref, created_by or ""))
+    return link_row(row)
 
 
 def update_link(db, link_id, fields):
