@@ -44,7 +44,7 @@
   }
 
   // ----------------------------------------------------------- Palette
-  var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉"};
+  var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍"};
   function renderPalette() {
     $("palette").innerHTML = BOOT.blocks.map(function (b) {
       return '<button type="button" class="wb-tile" draggable="true" data-block="' + b.type + '">' +

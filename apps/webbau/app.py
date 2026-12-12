@@ -9,6 +9,9 @@ Zwei Türen in einer App:
 Der Entwurf liegt in /data/site.json, Bilder in /data/media (der Browser verkleinert sie
 vor dem Hochladen auf 1600 und 800 Pixel). Veröffentlichen schreibt alle Seiten, die
 benutzten Bilder und die Sitemap in einen neuen Ordner und tauscht ihn in einem Zug aus.
+Seit 0.3.0 das Kontaktformular: /_form/send nimmt an, was ein Besucher schickt, und
+legt daraus einen Vorgang im Mandanten an (webbau/forms.py, runtime 2.24).
+
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
 import base64
@@ -21,14 +24,14 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import appframe as af
-from webbau import model, render
+from webbau import forms, model, render
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +40,7 @@ BODY_LIMIT = 12 * 1024 * 1024
 IMG_MAX = 4 * 1024 * 1024
 ADMIN_ROLES = {"admin", "tenant_admin", "server_admin"}
 LOCK = threading.Lock()
+FORM_BODY_LIMIT = 32 * 1024
 esc = af.esc
 
 
@@ -65,6 +69,15 @@ def load_site():
 def save_site(s):
     os.makedirs(DATA, exist_ok=True)
     write_atomic(p("site.json"), json.dumps(s, ensure_ascii=False, indent=1))
+
+
+def load_published():
+    """Die zuletzt veröffentlichte Fassung (für das Formular), None vor dem ersten Mal."""
+    try:
+        with open(p("published.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def site_url():
@@ -151,6 +164,7 @@ def publish(s, by):
     os.makedirs(p("history"), exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     write_atomic(p("history", f"{stamp}.json"), json.dumps(s, ensure_ascii=False))
+    write_atomic(p("published.json"), json.dumps(s, ensure_ascii=False))
     for old_v in sorted(os.listdir(p("history")))[:-20]:     # die letzten 20 Fassungen
         os.remove(p("history", old_v))
     s = dict(s, published={"rev": s["rev"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -290,6 +304,62 @@ class Handler(BaseHTTPRequestHandler):
                          '<p>Diese Seite gibt es nicht. <a href="/">Zur Startseite</a></p>',
                          head_only=head_only)
 
+    # ------------------------------------------------------- Formular
+    def sender(self):
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return fwd or self.client_address[0]
+
+    def form_answer(self, code, site, title, text, back_title, back_href):
+        if site:
+            html_ = render.render_message(site, title, text, back_title, back_href)
+        else:
+            html_ = render.render_placeholder()
+        return self.send(code, html_, extra={"Cache-Control": "no-store"})
+
+    def form_send(self):
+        site = load_published()
+        back = "/"
+        try:
+            if "application/x-www-form-urlencoded" not in (self.headers.get("Content-Type") or ""):
+                raise forms.Refused("Das Formular kam nicht vollständig an.")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > FORM_BODY_LIMIT:
+                raise forms.Refused("Die Nachricht ist zu lang.")
+            raw = parse_qs(self.rfile.read(n).decode("utf-8", "replace"), keep_blank_values=True)
+            f = {k: v[0] for k, v in raw.items() if v}
+            page, block = forms.find_form(site, f.get("p", ""), f.get("b", ""))
+            back = render.page_href(render.Ctx(), page["slug"]) + f"#formular-{block['id']}"
+            thanks = "/_form/danke?p=" + quote(page["slug"]) + "&b=" + quote(block["id"])
+            if f.get("website"):
+                # Köder gefüllt: so tun, als sei alles gut, und nichts weitergeben.
+                return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
+            v = forms.check(f)
+            LIMITER.hit(self.sender())
+            ok = CASES.submit(forms.case_of(site, page, block, v))
+            print(f"Formular {page['slug'] or '-'}/{block['id']}: "
+                  + ("Vorgang angelegt" if ok else "wartet im Ausgang"), flush=True)
+            return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
+        except forms.Refused as e:
+            code = 429 if isinstance(e, forms.Busy) else 400
+            return self.form_answer(code, site, "Das hat nicht geklappt",
+                                    f"{e}\n\nIhre Eingaben sind noch da, wenn Sie im Browser zurückgehen.",
+                                    "Zurück", back)
+
+    def form_thanks(self):
+        site = load_published()
+        q = parse_qs(urlparse(self.path).query)
+        text, back = "Danke! Ihre Nachricht ist angekommen.", "/"
+        try:
+            page, block = forms.find_form(site, (q.get("p") or [""])[0], (q.get("b") or [""])[0])
+            text = block.get("thanks") or "Danke! Ihre Nachricht ist angekommen. Wir melden uns bald."
+            back = render.page_href(render.Ctx(), page["slug"])
+        except forms.Refused:
+            pass
+        return self.form_answer(200, site, "Nachricht gesendet", text, "Zurück zur Seite", back)
+
     # ----------------------------------------------------------- Editor
     def do_HEAD(self):
         path = urlparse(self.path).path
@@ -303,6 +373,8 @@ class Handler(BaseHTTPRequestHandler):
             return DOOR.serve(self)
         if path == "/healthz":
             return self.json(200, {"status": "ok", "version": VERSION})
+        if path == "/_form/danke":
+            return self.form_thanks()
         if not path.startswith("/edit"):
             return self.public(path)
         if path == "/edit":
@@ -330,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
             except model.OpError:
                 return self.send(404, "Diese Seite gibt es nicht (mehr).", "text/plain; charset=utf-8")
             ctx = render.Ctx(edit=True, base="/edit/preview/", media="/edit/media/", site_url=site_url(),
-                             assets="/edit/static/")
+                             assets="/edit/static/", cases=CASES.info())
             return self.send(200, render.render_page(s, page, ctx),
                              extra={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
         if path == "/edit/api/site":
@@ -341,12 +413,15 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def all_checks(s):
         url = site_url()
-        return {pg["slug"]: render.checks(s, pg, url) for pg in s["pages"]}
+        cases = CASES.info() if any(b["type"] == "form" for pg in s["pages"] for b in pg["blocks"]) else None
+        return {pg["slug"]: render.checks(s, pg, url, cases) for pg in s["pages"]}
 
     def do_POST(self):
         path = urlparse(self.path).path
         if path == "/mcp":
             return DOOR.serve(self)
+        if path == render.FORM_ACTION:
+            return self.form_send()
         if not path.startswith("/edit/api/"):
             return self.send(405, "", "text/plain; charset=utf-8", {"Allow": "GET, HEAD"})
         w = who(self.headers)
@@ -390,10 +465,13 @@ class Handler(BaseHTTPRequestHandler):
 
 import door  # noqa: E402 -- braucht die Funktionen oben
 DOOR = door.build(sys.modules[__name__])
+CASES = forms.Cases(os.environ.get("OAAP_CASES_URL", ""), os.environ.get("OAAP_CASES_KEY", ""), p("outbox"))
+LIMITER = forms.Limiter()
 
 
 def main():
     os.makedirs(DATA, exist_ok=True)
+    CASES.start_retry()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"{APP_NAME} {VERSION} auf :{PORT}", flush=True)
     srv.serve_forever()

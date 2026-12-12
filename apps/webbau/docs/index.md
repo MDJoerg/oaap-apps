@@ -19,6 +19,20 @@ ohne zu programmieren.
 
 Impressum und Datenschutz gibt es immer; sie stehen in jeder Fußzeile.
 
+## Kontaktformular
+
+Ziehen Sie den Baustein **Kontaktformular** auf eine Seite. Besucher geben Name, E-Mail,
+optional Telefon und ihre Nachricht ein. Jede Nachricht wird ein **Vorgang** in der App
+„Vorgänge“ – in dem Eingang, den Sie im Baustein auswählen. Wer den Eingang betreut, sieht
+die Nachricht in seiner Arbeitsliste und antwortet dem Besucher per E-Mail.
+
+- Den Text auf dem Knopf und den Dank nach dem Senden ändern Sie direkt im Baustein.
+- Ist die App „Vorgänge“ gerade nicht erreichbar, geht keine Nachricht verloren: Sie wartet
+  und wird nachgereicht. Der Baustein zeigt im Editor, wie viele warten.
+- Nennen Sie das Formular in Ihrer Datenschutzerklärung; die Ampel erinnert daran.
+- Gegen Werbung und Programme ist das Formular gebremst: ein unsichtbares Köderfeld, wenige
+  Nachrichten je Absender, höchstens drei Links.
+
 ## Termine aus dem Chat
 
 Unter **Assistenten** im Portal gibt es die Karte „Termine der Webseite“. Sie richtet einen

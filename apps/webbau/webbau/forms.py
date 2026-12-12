@@ -1,0 +1,246 @@
+"""Das Kontaktformular (I-84, webbau 0.3.0): was ein Besucher abschickt, wird ein
+Vorgang im Mandanten.
+
+Der Weg: das veröffentlichte Formular schickt an /_form/send (öffentlich, ohne
+Skript). Die App prüft, bremst Spam und legt über ihre eigene Tür
+`/platform/cases/submit` (OAAP_CASES_KEY, runtime 2.24) einen Vorgang der Art
+„Frage“ im Eingang an, den der Baustein nennt. Geht das gerade nicht, wartet die
+Nachricht in /data/outbox und wird nachgereicht -- verloren geht sie nicht.
+
+Gegen Spam ohne fremden Dienst und ohne Skript auf der Seite:
+  - ein Köderfeld, das Menschen nicht sehen (gefüllt → still verworfen),
+  - das Formular muss es in der veröffentlichten Fassung geben (Seite + Baustein),
+  - höchstens 5 Nachrichten je Absender in 10 Minuten, 60 je Stunde insgesamt
+    (der Absender nur als Prüfsumme im Speicher, nie auf Platte),
+  - höchstens drei Links in der Nachricht.
+Nur Standardbibliothek, kennt kein HTTP-Framework.
+"""
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from . import render
+
+EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+PER_SENDER = (5, 600)       # Anzahl, Sekunden
+OVERALL = (60, 3600)
+LINKS_MAX = 3
+OUTBOX_MAX = 500
+RETRY_EVERY = 300
+
+
+class Refused(ValueError):
+    """Ein Satz für den Besucher."""
+
+
+class Busy(Refused):
+    """Zu viel auf einmal (HTTP 429)."""
+
+
+class Limiter:
+    """Gleitende Fenster im Speicher. Neustart = vergessen, das ist gewollt."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.by = {}
+        self.all = []
+
+    def hit(self, sender, now=None):
+        now = now or time.time()
+        key = hashlib.sha256(("webbau|" + (sender or "?")).encode()).hexdigest()[:16]
+        with self.lock:
+            self.all = [t for t in self.all if now - t < OVERALL[1]]
+            mine = [t for t in self.by.get(key, []) if now - t < PER_SENDER[1]]
+            if len(mine) >= PER_SENDER[0]:
+                raise Busy("Sie haben gerade schon mehrere Nachrichten geschickt. Bitte versuchen Sie es "
+                              "in ein paar Minuten noch einmal.")
+            if len(self.all) >= OVERALL[0]:
+                raise Busy("Gerade kommen sehr viele Nachrichten an. Bitte versuchen Sie es später noch einmal.")
+            mine.append(now)
+            self.all.append(now)
+            self.by = {k: v for k, v in self.by.items() if v and now - v[-1] < PER_SENDER[1]}
+            self.by[key] = mine
+
+
+def find_form(site, slug, bid):
+    """(Seite, Baustein) des Formulars in der veröffentlichten Fassung, sonst Refused."""
+    for p in (site or {}).get("pages") or []:
+        if p["slug"] == (slug or ""):
+            for b in p["blocks"]:
+                if b["id"] == bid and b["type"] == "form":
+                    return p, b
+    raise Refused("Dieses Formular gibt es nicht mehr. Bitte laden Sie die Seite neu.")
+
+
+def check(fields):
+    """Formularfelder → saubere Werte oder Refused. Das Köderfeld prüft der Aufrufer."""
+    L = render.FORM_LIMITS
+    out = {}
+    for k in ("name", "email", "phone", "message"):
+        v = (fields.get(k) or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if k != "message":
+            v = " ".join(v.split())
+        if len(v) > L[k]:
+            raise Refused(f"Das Feld „{k}“ ist zu lang.")
+        out[k] = v
+    if not out["name"]:
+        raise Refused("Bitte geben Sie Ihren Namen an.")
+    if not EMAIL_RE.match(out["email"]):
+        raise Refused("Bitte geben Sie eine gültige E-Mail-Adresse an, damit wir antworten können.")
+    if not out["message"]:
+        raise Refused("Bitte schreiben Sie eine Nachricht.")
+    if fields.get("consent") != "1":
+        raise Refused("Bitte stimmen Sie zu, dass wir Ihre Angaben zur Bearbeitung speichern.")
+    if len(re.findall(r"https?://|www\.", out["message"], re.I)) > LINKS_MAX:
+        raise Refused(f"Bitte höchstens {LINKS_MAX} Links in der Nachricht.")
+    return out
+
+
+def case_of(site, page, block, v):
+    """Der Vorgang, wie er an /platform/cases/submit geht."""
+    where = page["title"] if page["slug"] else "Startseite"
+    lines = [f"Nachricht über das Kontaktformular der Webseite (Seite „{where}“).", "",
+             f"Name: {v['name']}", f"E-Mail: {v['email']}"]
+    if v["phone"]:
+        lines.append(f"Telefon: {v['phone']}")
+    lines += ["", v["message"]]
+    title = f"Kontakt über die Webseite: {v['name']}"
+    return {"kind": "question", "title": title[:200], "body": "\n".join(lines),
+            "queue": block.get("queue") or "",
+            "object": {"kind": "webbau.form", "id": f"{page['slug'] or '-'}/{block['id']}"}}
+
+
+class Cases:
+    """Die Tür zu den Vorgängen (runtime 2.24) und der Ausgang für später."""
+
+    def __init__(self, url, key, outbox_dir):
+        self.url, self.key, self.dir = url, key, outbox_dir
+        self.lock = threading.Lock()
+        self._info = {"at": 0, "v": None}
+
+    @property
+    def enabled(self):
+        return bool(self.url and self.key)
+
+    def _call(self, data=None, timeout=15):
+        req = urllib.request.Request(self.url, method="POST" if data is not None else "GET",
+                                     data=json.dumps(data).encode() if data is not None else None,
+                                     headers={"Authorization": f"Bearer {self.key}",
+                                              "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+
+    def info(self, max_age=120):
+        """{"ok", "queues": {id: Titel}, "default", "why"?, "waiting"} -- zwischengespeichert."""
+        now = time.time()
+        v = self._info["v"]
+        if v is None or now - self._info["at"] > max_age:
+            if not self.enabled:
+                v = {"ok": False, "why": "Diese Instanz darf keine Vorgänge anlegen (die App „Vorgänge“ "
+                                         "fehlt im Mandanten oder die Instanz ist älter als 0.3.0)."}
+            else:
+                try:
+                    j = self._call()
+                    v = {"ok": True, "default": j.get("default") or "",
+                         "queues": {q["id"]: q.get("title") or q["id"] for q in j.get("queues") or []}}
+                except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+                    code = getattr(e, "code", None)
+                    v = {"ok": False, "why": "Die Vorgänge sind gerade nicht erreichbar"
+                                             + (f" ({code})." if code else ".")}
+            self._info = {"at": now, "v": v}
+        return dict(v, waiting=self.waiting())
+
+    def submit(self, case):
+        """True = als Vorgang angelegt, False = wartet im Ausgang."""
+        if self.enabled:
+            try:
+                self._call(case)
+                return True
+            except urllib.error.HTTPError as e:
+                if 400 <= e.code < 500 and e.code not in (403, 404, 408, 429):
+                    # Die Tür lehnt den Inhalt ab (z. B. Eingang falsch geschrieben):
+                    # einmal in den Standard-Eingang, sonst warten.
+                    if case.get("queue"):
+                        try:
+                            self._call(dict(case, queue=""))
+                            return True
+                        except (urllib.error.URLError, OSError, ValueError):
+                            pass
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+        self.park(case)
+        return False
+
+    # ---------------------------------------------------------- Ausgang
+    def park(self, case):
+        with self.lock:
+            os.makedirs(self.dir, exist_ok=True)
+            names = sorted(os.listdir(self.dir))
+            if len(names) >= OUTBOX_MAX:
+                raise Busy("Die Nachricht kann gerade nicht angenommen werden. Bitte versuchen Sie es "
+                              "später noch einmal.")
+            name = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{os.urandom(4).hex()}.json"
+            tmp = os.path.join(self.dir, "." + name)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(case, f, ensure_ascii=False)
+            os.replace(tmp, os.path.join(self.dir, name))
+
+    def waiting(self):
+        try:
+            return sum(1 for n in os.listdir(self.dir) if n.endswith(".json") and not n.startswith("."))
+        except OSError:
+            return 0
+
+    def flush(self):
+        """Reicht nach, was wartet; hört beim ersten Fehler auf. → Anzahl weitergegeben."""
+        if not self.enabled:
+            return 0
+        done = 0
+        with self.lock:
+            try:
+                names = sorted(n for n in os.listdir(self.dir) if n.endswith(".json") and not n.startswith("."))
+            except OSError:
+                return 0
+            for n in names:
+                path = os.path.join(self.dir, n)
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        case = json.load(f)
+                    self._call(case)
+                except urllib.error.HTTPError as e:
+                    if e.code != 400:
+                        break
+                    try:
+                        self._call(dict(case, queue=""))
+                    except urllib.error.HTTPError as e2:
+                        if e2.code != 400:
+                            break
+                        # Die Tür lehnt den Inhalt dauerhaft ab: beiseitelegen, nicht
+                        # alles dahinter aufhalten (bleibt in /data/outbox lesbar).
+                        os.replace(path, path[:-5] + ".rejected")
+                        print(f"Nachricht {n} von den Vorgängen abgelehnt: {e2.code}", flush=True)
+                        continue
+                    except (urllib.error.URLError, OSError, ValueError):
+                        break
+                except (urllib.error.URLError, OSError, ValueError):
+                    break
+                os.remove(path)
+                done += 1
+        return done
+
+    def start_retry(self):
+        def loop():
+            while True:
+                time.sleep(RETRY_EVERY)
+                try:
+                    n = self.flush()
+                    if n:
+                        print(f"{n} Nachricht(en) aus dem Formular nachgereicht", flush=True)
+                except Exception as e:      # der Faden darf nie sterben
+                    print(f"Nachreichen fehlgeschlagen: {e}", flush=True)
+        threading.Thread(target=loop, daemon=True, name="webbau-outbox").start()

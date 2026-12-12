@@ -23,11 +23,17 @@ class Ctx:
     "/edit/preview/"). media: Wurzel der Bilder. site_url: öffentliche Adresse
     ohne Schrägstrich am Ende (für Canonical), "" wenn unbekannt."""
 
-    def __init__(self, edit=False, base="/", media="/img/", site_url="", today=None, assets=""):
+    def __init__(self, edit=False, base="/", media="/img/", site_url="", today=None, assets="",
+                 cases=None):
         self.edit, self.base, self.media, self.site_url = edit, base, media, site_url.rstrip("/")
         self.today = today or datetime.date.today()
         self.assets = assets
         self.h1_done = False
+        self.slug = ""
+        # Für das Formular im Editor: {"ok": bool, "queues": {id: Titel}, "default": id,
+        # "waiting": n} -- was die App über die Vorgänge weiß; None = unbekannt.
+        self.cases = cases
+        self.has_privacy = False
 
 
 def page_href(ctx, slug):
@@ -257,8 +263,76 @@ def b_contact(ctx, b, first):
             + f'</div><dl class="wb-dl">{"".join(rows)}</dl></div>')
 
 
+FORM_ACTION = "/_form/send"
+FORM_LIMITS = {"name": 120, "email": 200, "phone": 60, "message": 5000}
+
+
+def b_form(ctx, b, first):
+    """Veröffentlicht ein echtes Formular ohne Skript (Ziel /_form/send, das die App
+    zum Vorgang macht); im Editor dieselbe Gestalt ohne Formular, dazu der Eingang."""
+    btn_text = b.get("button_text") or ""
+    privacy = (' <a href="' + esc(page_href(ctx, "datenschutz")) + '">Datenschutz</a>') if ctx.has_privacy else ""
+    consent = ("Ich bin einverstanden, dass meine Angaben zur Bearbeitung meiner Anfrage gespeichert "
+               "werden." + privacy)
+    head = (heading(ctx, b.get("title"), "title", "Schreiben Sie uns")
+            + field(ctx, "div", b.get("text"), "text", "Wir antworten in der Regel innerhalb weniger Tage.",
+                    "wb-prose", False))
+    if ctx.edit:
+        def box(label, tag="input"):
+            inner = '<span class="wb-fake wb-fake-area"></span>' if tag == "textarea" else '<span class="wb-fake"></span>'
+            return f'<div class="wb-fl"><span>{label}</span>{inner}</div>'
+        c = ctx.cases
+        queues = (c or {}).get("queues") or {}
+        cur = b.get("queue") or ""
+        if c and c.get("ok"):
+            opts = [("", "Standard-Eingang" + (f" ({queues.get(c.get('default'), c.get('default'))})"
+                                                if c.get("default") else ""))]
+            opts += sorted(queues.items(), key=lambda x: x[1].lower())
+            if cur and cur not in queues:
+                opts.append((cur, f"{cur} (gibt es nicht mehr)"))
+            sel = "".join(f'<option value="{esc(k)}"{" selected" if k == cur else ""}>{esc(v)}</option>'
+                          for k, v in opts)
+            where = (f'<label class="wb-edit-chip wb-form-queue">Nachrichten gehen als Vorgang in: '
+                     f'<select data-wb-queue="queue">{sel}</select></label>')
+        else:
+            why = (c or {}).get("why") or "Die Vorgänge sind gerade nicht erreichbar."
+            where = (f'<p class="wb-edit-warn">{esc(why)} Nachrichten bleiben in der App liegen und werden '
+                     f'nachgereicht, sobald es geht.</p>')
+        if c and c.get("waiting"):
+            where += f'<p class="wb-edit-warn">{c["waiting"]} Nachricht(en) warten auf Weitergabe.</p>'
+        form = ('<div class="wb-form">' + box("Name") + box("E-Mail") + box("Telefon (freiwillig)")
+                + box("Nachricht", "textarea")
+                + f'<p class="wb-consent"><span class="wb-fake wb-fake-box"></span> <span>{consent}</span></p>'
+                + '<span class="wb-btn">' + field(ctx, "span", btn_text, "button_text", "Nachricht senden")
+                + '</span></div>'
+                + '<div class="wb-edit-thanks"><span>Nach dem Senden steht da:</span>'
+                + field(ctx, "div", b.get("thanks"), "thanks", "Danke! Wir melden uns bald.", "", False)
+                + '</div>' + where)
+    else:
+        L = FORM_LIMITS
+        form = (f'<form class="wb-form" method="post" action="{FORM_ACTION}">'
+                f'<input type="hidden" name="p" value="{esc(ctx.slug)}">'
+                f'<input type="hidden" name="b" value="{esc(b["id"])}">'
+                # Köder: Menschen sehen das Feld nicht, Programme füllen es aus.
+                '<div class="wb-hp" aria-hidden="true"><label>Bitte leer lassen '
+                '<input name="website" tabindex="-1" autocomplete="off"></label></div>'
+                f'<label class="wb-fl"><span>Name</span><input name="name" required maxlength="{L["name"]}" '
+                'autocomplete="name"></label>'
+                f'<label class="wb-fl"><span>E-Mail</span><input type="email" name="email" required '
+                f'maxlength="{L["email"]}" autocomplete="email"></label>'
+                f'<label class="wb-fl"><span>Telefon (freiwillig)</span><input type="tel" name="phone" '
+                f'maxlength="{L["phone"]}" autocomplete="tel"></label>'
+                f'<label class="wb-fl"><span>Nachricht</span><textarea name="message" required rows="6" '
+                f'maxlength="{L["message"]}"></textarea></label>'
+                f'<label class="wb-consent"><input type="checkbox" name="consent" value="1" required> '
+                f'<span>{consent}</span></label>'
+                f'<button class="wb-btn" type="submit">{esc(btn_text or "Nachricht senden")}</button></form>')
+    return '<div class="wb-wrap wb-narrow">' + head + form + "</div>"
+
+
 RENDER = {"hero": b_hero, "text_image": b_text_image, "text": b_text, "cta": b_cta,
-          "events": b_events, "cards": b_cards, "sponsors": b_sponsors, "contact": b_contact}
+          "events": b_events, "cards": b_cards, "sponsors": b_sponsors, "contact": b_contact,
+          "form": b_form}
 
 
 # --------------------------------------------------------------------- Seite
@@ -332,6 +406,8 @@ def first_image(page):
 
 def is_empty(b):
     """Ein Baustein ohne Text, Bild und Eintrag erscheint öffentlich nicht."""
+    if b["type"] == "form":
+        return False          # das Formular selbst ist der Inhalt
     for f, art in model.BLOCKS[b["type"]]["fields"].items():
         v = b.get(f)
         if art in ("line", "text", "image") and v:
@@ -341,16 +417,21 @@ def is_empty(b):
     return True
 
 
-def render_page(site, page, ctx):
+def render_page(site, page, ctx, noindex=False):
+    """noindex: eine Seite, die nicht in den Index gehört (Antwort auf das Formular)."""
     d = site["design"]
     ctx.h1_done = False
+    ctx.slug = page["slug"]
+    ctx.has_privacy = any(p["slug"] == "datenschutz" for p in site["pages"])
     title = d["site_name"] if not page["slug"] else f'{page["title"]} · {d["site_name"]}'
     desc = page.get("description") or ""
     head = [f"<title>{esc(title)}</title>"]
     if desc:
         head.append(f'<meta name="description" content="{esc(desc)}">')
     canonical = (ctx.site_url + "/" + (page["slug"] + "/" if page["slug"] else "")) if ctx.site_url else ""
-    if not ctx.edit:
+    if noindex:
+        head.append('<meta name="robots" content="noindex">')
+    elif not ctx.edit:
         if canonical:
             head.append(f'<link rel="canonical" href="{esc(canonical)}">')
             head.append(f'<meta property="og:url" content="{esc(canonical)}">')
@@ -387,7 +468,8 @@ def render_page(site, page, ctx):
         fn = RENDER.get(b["type"])
         if not fn or (not ctx.edit and is_empty(b)):
             continue
-        anchor = ' id="kontakt"' if b["type"] == "contact" else ""
+        anchor = (' id="kontakt"' if b["type"] == "contact" else
+                  f' id="formular-{esc(b["id"])}"' if b["type"] == "form" else "")
         data = (f' data-wb-block="{esc(b["id"])}" data-wb-type="{esc(b["type"])}"'
                 f' data-wb-label="{esc(model.BLOCKS[b["type"]]["label"])}"') if ctx.edit else ""
         blocks.append(f'<section class="wb-b wb-b-{b["type"]}"{anchor}{data}>{fn(ctx, b, i == 0)}</section>')
@@ -409,6 +491,14 @@ def render_page(site, page, ctx):
             + header + '<main>' + "".join(blocks) + '</main>' + footer + "</body></html>")
 
 
+def render_message(site, title, text, back_title, back_href):
+    """Eine Antwortseite im Design der Seite (Danke, oder was nicht ging)."""
+    page = {"slug": "_form", "title": title, "description": "", "in_menu": False,
+            "blocks": [{"id": "m", "type": "cta", "title": title, "text": text,
+                        "button_text": back_title, "button_link": back_href}]}
+    return render_page(site, page, Ctx(edit=False), noindex=True)
+
+
 def render_placeholder():
     return ('<!doctype html><html lang="de"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -427,8 +517,9 @@ def sitemap(site, site_url):
 
 
 # ------------------------------------------------------------------ Prüfung
-def checks(site, page, site_url=""):
-    """Ampel je Seite (Odoo „Optimize SEO“): [(Stufe, Satz)], Stufe ok|warn|err."""
+def checks(site, page, site_url="", cases=None):
+    """Ampel je Seite (Odoo „Optimize SEO“): [(Stufe, Satz)], Stufe ok|warn|err.
+    cases: was die App über die Vorgänge weiß (Ctx.cases), None = nicht prüfen."""
     out = []
     title = page["title"] if page["slug"] else site["design"]["site_name"]
     n = len(title) + (0 if not page["slug"] else len(site["design"]["site_name"]) + 3)
@@ -461,6 +552,19 @@ def checks(site, page, site_url=""):
         txt = " ".join(b.get("text") or "" for b in page["blocks"])
         if "…" in txt or "Name des Vereins" in txt:
             out.append(("err", "Das Impressum enthält noch Platzhalter."))
+    forms = [b for b in page["blocks"] if b["type"] == "form"]
+    if forms and cases is not None:
+        if not cases.get("ok"):
+            out.append(("err", "Das Formular kann gerade keine Vorgänge anlegen – Nachrichten bleiben "
+                               "in der App liegen."))
+        else:
+            gone = [b["queue"] for b in forms if b.get("queue") and b["queue"] not in (cases.get("queues") or {})]
+            out.append(("warn", f"Eingang „{gone[0]}“ gibt es nicht – Nachrichten landen im Standard-Eingang.")
+                       if gone else ("ok", "Nachrichten aus dem Formular werden Vorgänge"))
+    if page["slug"] == "datenschutz" and any(b["type"] == "form" for p in site["pages"] for b in p["blocks"]):
+        txt = " ".join((b.get("text") or "") + " " + (b.get("title") or "") for b in page["blocks"])
+        if "formular" not in txt.lower():
+            out.append(("warn", "Die Seite hat ein Kontaktformular – die Datenschutzerklärung sollte es nennen."))
     if not site_url:
         out.append(("warn", "Öffentliche Adresse unbekannt – ohne sie fehlen Canonical und Sitemap."))
     return out
@@ -517,6 +621,14 @@ border:1px solid #e2e8f0;border-radius:var(--r);text-align:center}.wb-sp a{color
 .wb-dl{margin:0;display:grid;gap:16px;padding:28px;background:var(--soft);border-radius:var(--r)}
 .wb-dl dt{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}.wb-dl dd{margin:0}
 .wb-addr p{margin:0}
+.wb-form{display:grid;gap:14px;margin-top:8px}.wb-fl{display:grid;gap:4px;font-weight:600;font-size:.95rem}
+.wb-fl input,.wb-fl textarea{font:inherit;font-weight:400;padding:12px 14px;border:1px solid #cbd5e1;
+border-radius:10px;background:#fff;width:100%}.wb-fl input:focus,.wb-fl textarea:focus{outline:3px solid
+color-mix(in srgb,var(--p) 35%,transparent);border-color:var(--p)}
+.wb-consent{display:flex;gap:10px;align-items:flex-start;font-size:.95rem;color:var(--mut)}
+.wb-consent input{margin-top:5px;width:18px;height:18px;flex:none}.wb-form .wb-btn{justify-self:start;border:0;
+cursor:pointer;font:inherit;font-weight:700}
+.wb-hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
 .wb-foot{margin-top:72px;background:#0f172a;color:#cbd5e1;padding:28px 0;font-size:.95rem}
 .wb-foot-in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}.wb-foot a{color:#fff}
 @media (max-width:760px){.wb-b{padding:48px 0}.wb-ti,.wb-contact{grid-template-columns:1fr;gap:28px}

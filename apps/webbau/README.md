@@ -15,7 +15,7 @@ nicht im Store-Katalog.
   mit Maßen/srcset/lazy, Impressum und Datenschutz in jeder Fußzeile. Vergangene Termine
   und leere Bausteine fallen beim Veröffentlichen heraus.
 - **Bausteine:** Kopf mit Bild, Text mit Bild, Text, Termine, Personen, Sponsoren, Aufruf,
-  Kontakt. Ein Renderer (`webbau/render.py`) für Vorschau und Veröffentlichung.
+  Kontakt, Kontaktformular. Ein Renderer (`webbau/render.py`) für Vorschau und Veröffentlichung.
 - **`/mcp` (Termine aus dem Chat):** `webbau_events_list`, `webbau_status` (lesend),
   `webbau_event_add`, `webbau_event_update`, `webbau_event_delete`, `webbau_publish`
   (schreibend, nur Administration des Mandanten). Änderungen landen im Entwurf; ein Termin
@@ -24,10 +24,26 @@ nicht im Store-Katalog.
   Werkzeug hakt die Verwaltung einzeln an (RFC-0119 D13). Route `user`, weil das Gateway
   den Katalog mit seinem eigenen Konto liest (RFC-0073 D15).
 
+- **Kontaktformular (0.3.0):** veröffentlicht ein echtes Formular ohne Skript (Name, E-Mail,
+  Telefon freiwillig, Nachricht, Zustimmung mit Link auf Datenschutz). `POST /_form/send`
+  (öffentlich) prüft und legt über die eigene Tür `/platform/cases/submit` (Manifest
+  `cases: {submit: true}`, `OAAP_CASES_KEY`, runtime 2.24) einen Vorgang der Art „Frage“ an –
+  im Eingang, den der Baustein nennt (im Editor aus der Liste der Eingänge gewählt, leer =
+  Standard). Bezug `object {kind: webbau.form, id: <seite>/<baustein>}`. Danach 303 auf
+  `/_form/danke` (Danke-Text des Bausteins, `noindex`). Sind die Vorgänge nicht erreichbar,
+  wartet die Nachricht in `/data/outbox/` und wird alle 5 Minuten nachgereicht; der Editor
+  zeigt, wie viele warten. Gegen Spam: Köderfeld (gefüllt → still verworfen), nur Formulare
+  der veröffentlichten Fassung, 5 je Absender in 10 Minuten und 60 je Stunde insgesamt (der
+  Absender nur als Prüfsumme im Speicher), höchstens 3 Links. Ampel: rot ohne Vorgänge, gelb
+  bei unbekanntem Eingang, gelb, wenn die Datenschutzerklärung das Formular nicht nennt.
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in
-einem Zug ausgetauscht), `/data/history/` (die letzten 20 veröffentlichten Fassungen).
+einem Zug ausgetauscht), `/data/published.json` (die veröffentlichte Fassung, für das
+Formular), `/data/history/` (die letzten 20 veröffentlichten Fassungen), `/data/outbox/`
+(Nachrichten, die noch kein Vorgang werden konnten; `*.rejected` = von den Vorgängen
+dauerhaft abgelehnt).
 
 ## Einrichten
 
@@ -36,7 +52,8 @@ oaap app install <oaap-apps> --path apps/webbau --name <name> --tenant <t>
 ```
 
 `WEBBAU_SITE_URL` setzen, wenn die Seite unter einer eigenen Domain läuft; sonst nimmt die
-App den ersten Namen der Instanz.
+App den ersten Namen der Instanz. Für das Kontaktformular braucht der Mandant die App
+„Vorgänge“; den Schlüssel bekommt die Instanz beim Installieren ab 0.3.0 von selbst.
 
 ## Tests
 
@@ -46,5 +63,6 @@ py -3 test_webbau.py
 
 ## Offen (vor einem RFC)
 
-Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten, Kontaktformular als
-Vorgang, mehrere Designs, Rückgängig.
+Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten, mehrere Designs,
+Rückgängig. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
+Mail), eigene Felder je Formular.

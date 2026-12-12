@@ -15,7 +15,7 @@ TMP = tempfile.mkdtemp(prefix="webbau-")
 os.environ["WEBBAU_DATA_DIR"] = TMP
 os.environ["WEBBAU_SITE_URL"] = "https://verein.example"
 
-from webbau import model, render  # noqa: E402
+from webbau import forms, model, render  # noqa: E402
 import app  # noqa: E402
 
 FAILS = []
@@ -124,7 +124,9 @@ def req(method, path, body=None, headers=None):
     c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
     h = dict(headers or {})
     data = None
-    if body is not None:
+    if isinstance(body, bytes):
+        data = body
+    elif body is not None:
         data = json.dumps(body).encode()
         h.setdefault("Content-Type", "application/json")
     c.request(method, path, data, h)
@@ -271,6 +273,164 @@ check("Prompt", "Training dienstags" in j["result"]["messages"][0]["content"]["t
 st, _, _ = req("GET", "/mcp")
 check("GET /mcp 405", st == 405)
 
+# ------------------------------------------------------------ Kontaktformular
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+from urllib.parse import urlencode  # noqa: E402
+
+FAKE = {"cases": [], "down": False, "seen_auth": set()}
+
+
+class FakeCases(BaseHTTPRequestHandler):
+    """Die Tür /platform/cases/submit, wie vorgaenge sie anbietet."""
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        FAKE["seen_auth"].add(self.headers.get("Authorization"))
+        if FAKE["down"]:
+            return self.reply(502, {})
+        self.reply(200, {"default": "eingang", "queues": [{"id": "eingang", "title": "Eingang"},
+                                                          {"id": "vorstand", "title": "Vorstand"}]})
+
+    def do_POST(self):
+        FAKE["seen_auth"].add(self.headers.get("Authorization"))
+        if FAKE["down"]:
+            return self.reply(502, {})
+        doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FAKE["cases"].append(doc)
+        self.reply(201, {"ok": True, "number": len(FAKE["cases"]), "id": "x"})
+
+
+fsrv = ThreadingHTTPServer(("127.0.0.1", 0), FakeCases)
+threading.Thread(target=fsrv.serve_forever, daemon=True).start()
+app.CASES = forms.Cases(f"http://127.0.0.1:{fsrv.server_address[1]}/platform/cases/submit", "k-test",
+                        os.path.join(TMP, "outbox"))
+FORM_CT = {"Content-Type": "application/x-www-form-urlencoded"}
+
+# Modell und Renderer
+check("Formular im Modell", "form" in model.BLOCKS and model.new_block("form")["queue"] == ""
+      and model.new_block("form")["title"] == "Schreiben Sie uns")
+check("Eingang geprüft", raises(model.clean_queue, "Vorstand!") and model.clean_queue("vorstand") == "vorstand")
+fs = model.apply(model.empty_site("TV F"), {"op": "add_block", "page": "", "type": "form"})
+fb = fs["pages"][0]["blocks"][-1]
+pub = render.render_page(fs, fs["pages"][0], render.Ctx(edit=False))
+check("leeres Formular erscheint trotzdem", 'action="/_form/send"' in pub and 'name="website"' in pub
+      and f'value="{fb["id"]}"' in pub and "<script src" not in pub)
+check("Datenschutz verlinkt", 'href="/datenschutz/">Datenschutz</a>' in pub)
+ed = render.render_page(fs, fs["pages"][0], render.Ctx(edit=True, base="/edit/preview/",
+                        cases={"ok": True, "default": "eingang", "queues": {"eingang": "Eingang", "vorstand": "Vorstand"}}))
+check("Editor: kein echtes Formular", "<form" not in ed.split("<main>")[1] and 'data-wb-queue="queue"' in ed
+      and ">Vorstand</option>" in ed)
+ed = render.render_page(fs, fs["pages"][0], render.Ctx(edit=True, cases={"ok": False, "why": "Fehlt."}))
+check("Editor: Warnung ohne Vorgänge", "wb-edit-warn" in ed and "Fehlt." in ed)
+ck = render.checks(fs, fs["pages"][0], "https://x", {"ok": False})
+check("Ampel rot ohne Vorgänge", any(l == "err" and "Formular" in t for l, t in ck))
+fs2 = model.apply(fs, {"op": "set_field", "page": "", "block": fb["id"], "path": "queue", "value": "weg"})
+ck = render.checks(fs2, fs2["pages"][0], "https://x", {"ok": True, "queues": {"eingang": "E"}})
+check("Ampel: Eingang fehlt", any(l == "warn" and "weg" in t for l, t in ck))
+old_dse = model.apply(fs, {"op": "set_field", "page": "datenschutz",
+                           "block": fs["pages"][2]["blocks"][0]["id"], "path": "text", "value": "Keine Cookies."})
+check("Ampel: Datenschutz nennt Formular nicht",
+      any("Datenschutzerklärung" in t for _, t in render.checks(old_dse, old_dse["pages"][2], "https://x")))
+check("neue Vorlage nennt Formular",
+      not any("Datenschutzerklärung" in t for _, t in render.checks(fs, fs["pages"][2], "https://x")))
+
+# Ende zu Ende: Formular in den Entwurf, noch nicht veröffentlicht
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+site = json.loads(b)["site"]
+st, _, b = req("POST", "/edit/api/op", {"op": "add_block", "page": "training", "type": "form", "rev": site["rev"]}, W)
+fid = json.loads(b)["new_block"]
+req("POST", "/edit/api/op", {"op": "set_field", "page": "training", "block": fid, "path": "queue",
+                             "value": "vorstand"}, W)
+req("POST", "/edit/api/op", {"op": "set_field", "page": "training", "block": fid, "path": "thanks",
+                             "value": "Danke, bis zum Training!"}, W)
+st, _, b = req("GET", "/edit/preview/training/", headers=ADMIN)
+check("Vorschau zeigt Eingänge", b'<option value="vorstand" selected>Vorstand</option>' in b)
+check("Schlüssel geht mit", FAKE["seen_auth"] == {"Bearer k-test"}, FAKE["seen_auth"])
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+check("Ampel grün mit Vorgängen", any("werden Vorgänge" in t for _, t in json.loads(b)["checks"]["training"]))
+
+GOOD = {"p": "training", "b": fid, "website": "", "name": "Max  Muster", "email": "max@example.org",
+        "phone": "0170 1", "message": "Darf ich mal\nmittrainieren?", "consent": "1"}
+
+
+def send(fields, headers=None):
+    return req("POST", "/_form/send", urlencode(fields).encode(), dict(FORM_CT, **(headers or {})))
+
+
+st, _, b = send(GOOD)
+check("vor dem Veröffentlichen unbekannt", st == 400 and "gibt es nicht mehr" in b.decode())
+req("POST", "/edit/api/publish", {}, W)
+st, _, b = req("GET", "/training/")
+check("Formular veröffentlicht", b'action="/_form/send"' in b and fid.encode() in b)
+st, h, _ = send(GOOD)
+check("angenommen → 303 Danke", st == 303 and h.get("Location") == f"/_form/danke?p=training&b={fid}", (st, h))
+c = FAKE["cases"][-1] if FAKE["cases"] else {}
+check("Vorgang angelegt", len(FAKE["cases"]) == 1 and c["kind"] == "question" and c["queue"] == "vorstand"
+      and c["title"] == "Kontakt über die Webseite: Max Muster" and "max@example.org" in c["body"]
+      and "mittrainieren?" in c["body"] and c["object"] == {"kind": "webbau.form", "id": f"training/{fid}"}, c)
+st, _, b = req("GET", h["Location"])
+check("Danke-Seite", st == 200 and "Danke, bis zum Training!".encode() in b and b"noindex" in b
+      and b'href="/training/"' in b)
+st, _, b = send(dict(GOOD, website="http://spam"))
+check("Köder: still verworfen", st == 303 and len(FAKE["cases"]) == 1)
+st, _, b = send(dict(GOOD, email="kein-at"))
+check("E-Mail geprüft", st == 400 and "E-Mail" in b.decode() and len(FAKE["cases"]) == 1)
+st, _, b = send(dict(GOOD, consent=""))
+check("Zustimmung nötig", st == 400)
+st, _, b = send(dict(GOOD, message="http://a http://b http://c www.d"))
+check("zu viele Links", st == 400 and "Links" in b.decode())
+st, _, b = send(dict(GOOD, b="00000000"))
+check("fremder Baustein", st == 400)
+st, _, b = req("POST", "/_form/send", json.dumps(GOOD).encode(), {"Content-Type": "application/json"})
+check("nur Formular-Kodierung", st == 400)
+st, _, b = send(dict(GOOD, message="x" * 6000))
+check("zu lang", st == 400)
+
+# Vorgänge weg: die Nachricht wartet und wird nachgereicht
+FAKE["down"] = True
+st, _, _ = send(dict(GOOD, name="Erika", email="e@example.org"), {"X-Forwarded-For": "10.0.0.2"})
+check("ohne Vorgänge trotzdem Danke", st == 303 and app.CASES.waiting() == 1)
+app.CASES._info["at"] = 0
+st, _, b = req("GET", "/edit/preview/training/", headers=ADMIN)
+check("Editor sagt: wartet", b"1 Nachricht(en) warten" in b)
+check("nachreichen scheitert leise", app.CASES.flush() == 0 and app.CASES.waiting() == 1)
+FAKE["down"] = False
+check("nachgereicht", app.CASES.flush() == 1 and app.CASES.waiting() == 0
+      and FAKE["cases"][-1]["title"].endswith("Erika"))
+
+# Bremse je Absender
+for i in range(forms.PER_SENDER[0]):
+    send(dict(GOOD, name=f"Flut {i}"), {"X-Forwarded-For": "10.0.0.9"})
+st, _, b = send(dict(GOOD, name="Flut 5"), {"X-Forwarded-For": "10.0.0.9"})
+check("sechste je Absender gebremst", st == 429 and "Minuten" in b.decode())
+st, _, _ = send(dict(GOOD, name="Andere"), {"X-Forwarded-For": "10.0.0.10"})
+check("anderer Absender geht", st == 303)
+lim = forms.Limiter()
+for i in range(forms.OVERALL[0]):
+    lim.hit(f"s{i}", now=1000 + i)
+try:
+    lim.hit("neu", now=1100)
+    check("Bremse gesamt", False)
+except forms.Busy:
+    check("Bremse gesamt", True)
+
+# ohne Schlüssel: Ausgang statt Fehler
+nok = forms.Cases("", "", os.path.join(TMP, "outbox2"))
+check("ohne Schlüssel: nicht ok", not nok.info()["ok"] and "Vorgänge" in nok.info()["why"])
+check("ohne Schlüssel: parkt", nok.submit({"kind": "question", "title": "t", "body": "b"}) is False
+      and nok.waiting() == 1)
+
+fsrv.shutdown()
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"{COUNT[0] - len(FAILS)}/{COUNT[0]} ok")

@@ -53,6 +53,11 @@ BLOCKS = {
     "contact": {"label": "Kontakt", "hint": "Adresse, Mail, Telefon, Zeiten",
                 "fields": {"title": "line", "text": "text", "address": "text", "email": "line",
                            "phone": "line", "hours": "text"}},
+    # 0.3.0: was ein Besucher abschickt, wird ein Vorgang im Mandanten (queue = Eingang
+    # der App „Vorgänge“, leer = deren Standard-Eingang).
+    "form": {"label": "Kontaktformular", "hint": "Nachricht wird ein Vorgang",
+             "fields": {"title": "line", "text": "text", "button_text": "line", "thanks": "text",
+                        "queue": "queue"}},
 }
 CHOICES = {"image_side": ("right", "left")}
 LEGAL = ("impressum", "datenschutz")
@@ -60,6 +65,7 @@ SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 IMG_RE = re.compile(r"^[a-f0-9]{16}(?:-s)?\.(?:webp|jpg|png)$")
+QUEUE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # wie QUEUE_ID in vorgaenge
 
 
 class OpError(ValueError):
@@ -85,6 +91,9 @@ def new_block(kind):
     for f, art in BLOCKS[kind]["fields"].items():
         b[f] = ([sample_item(kind)] if art == "items" else None if art == "image"
                 else CHOICES[f][0] if art == "choice" else "")
+    if kind == "form":       # sofort brauchbar, alles bleibt änderbar
+        b.update(title="Schreiben Sie uns", button_text="Nachricht senden",
+                 thanks="Danke! Ihre Nachricht ist angekommen. Wir melden uns bald.")
     return b
 
 
@@ -107,7 +116,9 @@ def empty_site(name="Unser Verein"):
                       {"slug": "datenschutz", "title": "Datenschutz", "description": "", "in_menu": False,
                        "blocks": [dict(new_block("text"), title="Datenschutzerklärung",
                                        text="Diese Seite setzt keine Cookies und bindet keine fremden "
-                                            "Dienste ein. …")]}],
+                                            "Dienste ein. …\n\nKontaktformular: Was Sie über das "
+                                            "Formular senden (Name, E-Mail, Telefon, Nachricht), "
+                                            "speichern wir nur, um Ihre Anfrage zu bearbeiten. …")]}],
             "published": None}
 
 
@@ -175,8 +186,15 @@ def clean_image(v):
     return {"src": src, "src_small": small or src, "w": w, "h": h, "alt": clean_line(v.get("alt"))}
 
 
+def clean_queue(v):
+    v = clean_line(v)
+    if v and not QUEUE_RE.match(v):
+        raise OpError("Unbekannter Eingang.")
+    return v
+
+
 CLEAN = {"line": clean_line, "text": clean_text, "link": clean_link, "date": clean_date,
-         "image": clean_image}
+         "image": clean_image, "queue": clean_queue}
 
 
 # --------------------------------------------------------------- Zugriff

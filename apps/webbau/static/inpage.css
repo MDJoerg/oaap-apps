@@ -42,3 +42,9 @@ cursor:pointer;font:600 14px system-ui,sans-serif}.wb-edit-add:hover{border-colo
 .wb-item-tools button:disabled{opacity:.3}
 .wb-ev-date input{width:100%;min-width:0;border:0;background:none;font:600 12px system-ui;text-align:center;padding:6px 2px}
 .wb-empty{padding:120px 0;text-align:center;color:#64748b;border:2px dashed #cbd5e1;margin:24px}
+.wb-fake{display:block;height:46px;border:1px solid #cbd5e1;border-radius:10px;background:#fff}
+.wb-fake-area{height:130px}.wb-fake-box{display:inline-block;width:18px;height:18px;border-radius:4px;flex:none;margin-top:4px}
+.wb-edit-thanks{margin-top:18px;padding:12px 16px;border:1px dashed #94a3b8;border-radius:10px;background:#f8fafc}
+.wb-edit-thanks>span{display:block;font:12px system-ui,sans-serif;color:#64748b;margin-bottom:4px}
+.wb-form-queue{cursor:default}.wb-form-queue select{font:inherit;border:1px solid #cbd5e1;border-radius:6px;padding:2px 4px;margin-left:4px}
+.wb-edit-warn{margin:12px 0 0;padding:10px 14px;border-radius:10px;background:#fef3c7;color:#92400e;font:14px system-ui,sans-serif}

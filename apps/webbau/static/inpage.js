@@ -110,6 +110,13 @@
     });
   });
 
+  // ------------------------------------------------------------ Eingang des Formulars
+  document.querySelectorAll("[data-wb-queue]").forEach(function (sel) {
+    sel.addEventListener("change", function () {
+      structural({op: "set_field", block: blockOf(sel).dataset.wbBlock, path: sel.dataset.wbQueue, value: sel.value});
+    });
+  });
+
   // ------------------------------------------------------------ Bilder
   function shrink(file, max) {
     return createImageBitmap(file).then(function (bmp) {
