@@ -18,9 +18,10 @@ services:
     port: 8000
 
 routes:
-  # Seiten und MCP-Tür (/mcp). Die Freigabe pflegen nur tenant_admin/admin (prüft die App).
+  # Seiten und MCP-Tür (/mcp). In Routen stehen nur App-Rollen; tenant_admin
+  # kommt über admin herein. Die Freigabe pflegen nur admin/tenant_admin (prüft die App).
   - path: /
-    roles: [user, tenant_admin, admin]
+    roles: [user, admin]
 
 # RFC-0073: die App ist eine Quelle des MCP-Gateways; jeder Aufruf mit Person (Verfahren I).
 mcp:

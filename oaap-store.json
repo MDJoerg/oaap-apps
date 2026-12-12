@@ -1356,7 +1356,6 @@
       },
       "roles": [
         "admin",
-        "tenant_admin",
         "user"
       ],
       "categories": [
