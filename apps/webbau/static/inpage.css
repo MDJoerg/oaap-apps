@@ -1,0 +1,44 @@
+/* Webbaukasten: nur in der Vorschau. Nichts davon gelangt in die veröffentlichte Seite. */
+[data-wb-f]{outline:none;border-radius:4px;transition:box-shadow .12s;min-width:2ch;cursor:text}
+[data-wb-f]:hover{box-shadow:0 0 0 2px rgba(59,130,246,.35)}
+[data-wb-f]:focus{box-shadow:0 0 0 2px #3b82f6;background:rgba(59,130,246,.06)}
+[data-wb-f]:empty::before{content:attr(data-wb-ph);opacity:.45;font-style:italic}
+[data-wb-kind="text"]{white-space:pre-wrap;display:block}
+.wb-hero [data-wb-f]:focus,.wb-cta [data-wb-f]:focus{background:rgba(255,255,255,.12)}
+[data-wb-block]{position:relative}
+[data-wb-block]:hover{box-shadow:inset 0 0 0 2px rgba(59,130,246,.5)}
+.wb-bar-block{position:absolute;top:8px;right:8px;z-index:20;display:none;gap:2px;background:#1e293b;color:#fff;
+border-radius:8px;padding:3px;font:13px/1 system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+[data-wb-block]:hover>.wb-bar-block{display:flex}
+.wb-bar-block button,.wb-grip{background:none;border:0;color:#fff;padding:6px 8px;border-radius:6px;cursor:pointer;font:inherit}
+.wb-bar-block button:hover,.wb-grip:hover{background:#334155}.wb-bar-block button:disabled{opacity:.3;cursor:default}
+.wb-grip{cursor:grab;user-select:none}
+.wb-dragging{opacity:.4}
+.wb-dropline{position:absolute;left:0;right:0;height:6px;background:#3b82f6;z-index:30;pointer-events:none;
+box-shadow:0 0 0 3px rgba(59,130,246,.25)}
+.wb-img-ph{display:grid;place-items:center;min-height:220px;border:2px dashed #94a3b8;border-radius:14px;
+color:#64748b;cursor:pointer;background:repeating-linear-gradient(45deg,#f8fafc,#f8fafc 10px,#f1f5f9 10px,#f1f5f9 20px)}
+.wb-card .wb-img-ph{min-height:0;aspect-ratio:1;border-radius:50%;margin-bottom:12px}
+.wb-sp .wb-img-ph{min-height:60px;width:100%}
+.wb-img-ph:hover{border-color:#3b82f6;color:#3b82f6}
+img[data-wb-img]{cursor:pointer}img[data-wb-img]:hover{outline:3px solid #3b82f6;outline-offset:2px}
+.wb-hero img[data-wb-img]:hover{outline-offset:-3px}
+.wb-img-menu{position:absolute;z-index:40;display:flex;flex-direction:column;background:#fff;border-radius:10px;
+box-shadow:0 10px 30px rgba(0,0,0,.25);overflow:hidden;font:14px system-ui,sans-serif}
+.wb-img-menu button{border:0;background:none;padding:10px 16px;text-align:left;cursor:pointer}
+.wb-img-menu button:hover{background:#eff6ff}
+.wb-edit-chip{display:inline-block;margin-top:10px;border:1px dashed currentColor;background:none;color:inherit;
+opacity:.7;padding:4px 10px;border-radius:999px;font:13px system-ui,sans-serif;cursor:pointer}
+.wb-edit-chip:hover{opacity:1}
+.wb-hero-pick{position:absolute;right:16px;bottom:16px;z-index:2;margin:0}
+.wb-link-chip{margin-left:8px;border:0;background:rgba(255,255,255,.85);border-radius:999px;padding:2px 6px;cursor:pointer;
+font-size:13px;vertical-align:middle}
+.wb-edit-add{margin-top:16px;border:2px dashed #94a3b8;background:none;color:#475569;padding:10px 18px;border-radius:10px;
+cursor:pointer;font:600 14px system-ui,sans-serif}.wb-edit-add:hover{border-color:#3b82f6;color:#3b82f6}
+.wb-item-tools{display:inline-flex;gap:2px;margin-left:auto;opacity:0;transition:.12s}
+.wb-ev:hover .wb-item-tools,.wb-card:hover .wb-item-tools,.wb-sp:hover .wb-item-tools{opacity:1}
+.wb-card .wb-item-tools,.wb-sp .wb-item-tools{margin:8px auto 0}
+.wb-item-tools button{border:1px solid #cbd5e1;background:#fff;border-radius:6px;padding:2px 7px;cursor:pointer;font-size:12px}
+.wb-item-tools button:disabled{opacity:.3}
+.wb-ev-date input{width:100%;min-width:0;border:0;background:none;font:600 12px system-ui;text-align:center;padding:6px 2px}
+.wb-empty{padding:120px 0;text-align:center;color:#64748b;border:2px dashed #cbd5e1;margin:24px}

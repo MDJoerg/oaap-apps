@@ -1,0 +1,57 @@
+oaap_manifest: "0.25"
+
+app:
+  id: webbau
+  name: Webbaukasten
+  version: 0.1.0
+  type: native
+  class: frontend
+  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen. Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
+
+care:
+  # Nur Standardbibliothek, beim Bau wird nichts nachgeladen.
+  rebuild: self
+
+services:
+  web:
+    build: .
+    port: 8000
+
+# Der längere Pfad gewinnt. Die Seite ist für Besucher, der Editor nur für die
+# Administration des Mandanten (tenant_admin kommt über admin herein).
+routes:
+  - path: /edit
+    roles: [admin]
+  - path: /
+    roles: [public]
+
+open:
+  - path: /edit/
+    roles: [admin]
+
+storage:
+  - name: data
+    mount: /data
+
+config:
+  - key: WEBBAU_SITE_NAME
+    label: "Name der Seite beim ersten Start (danach im Editor unter Design)"
+    default: "Unser Verein"
+  - key: WEBBAU_SITE_URL
+    label: "Öffentliche Adresse für Canonical und Sitemap (leer = erster Name der Instanz)"
+    default: ""
+
+docs:
+  - product: webbau
+    title: "Webbaukasten"
+    path: docs/
+    entry: index.md
+    lang: de
+    audience: [admin]
+    readers: [admin]
+    kinds:
+      index.md: overview
+
+health:
+  path: /healthz
+  startup_grace_seconds: 10

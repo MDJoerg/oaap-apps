@@ -1,0 +1,435 @@
+"""Das Modell einer Seite: Design, Seiten, Bausteine (I-84, Prototyp).
+
+Alles ist ein JSON-Dokument (`site.json`). Jede Änderung ist eine Operation
+(`apply`), die das Dokument prüft und eine neue Fassung zurückgibt; ungültige
+Eingaben werden mit einem Satz abgelehnt (`OpError`), nie still verändert.
+Nur Standardbibliothek, kennt weder HTTP noch Dateien.
+"""
+import copy
+import re
+import secrets
+
+TEXT_MAX = 8000
+LINE_MAX = 200
+ITEMS_MAX = 60
+BLOCKS_MAX = 40
+PAGES_MAX = 30
+
+FONTS = {
+    "modern": ("Modern", "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"),
+    "klassisch": ("Klassisch", "Georgia, 'Iowan Old Style', 'Palatino Linotype', Palatino, serif"),
+    "kraeftig": ("Kräftig", "'Avenir Next', Avenir, 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif"),
+}
+PRESETS = [  # Name, Hauptfarbe, Akzent
+    ("Vereinsblau", "#1d4ed8", "#f59e0b"),
+    ("Waldgrün", "#166534", "#ca8a04"),
+    ("Weinrot", "#9f1239", "#0f766e"),
+    ("Anthrazit", "#1f2937", "#ea580c"),
+]
+
+# Felder je Baustein: Name → Art. line = eine Zeile, text = Absätze, link = Adresse,
+# image = Bild, items = Liste mit eigenen Feldern, choice = feste Auswahl.
+ITEM_FIELDS = {
+    "events": {"date": "date", "time": "line", "title": "line", "place": "line"},
+    "cards": {"name": "line", "role": "line", "image": "image"},
+    "sponsors": {"name": "line", "link": "link", "image": "image"},
+}
+BLOCKS = {
+    "hero": {"label": "Kopf mit Bild", "hint": "Großer Titel, kurzer Satz, Knopf",
+             "fields": {"title": "line", "text": "text", "button_text": "line", "button_link": "link",
+                        "image": "image"}},
+    "text_image": {"label": "Text mit Bild", "hint": "Absatz neben einem Bild",
+                   "fields": {"title": "line", "text": "text", "image": "image", "image_side": "choice"}},
+    "text": {"label": "Text", "hint": "Überschrift und Absätze",
+             "fields": {"title": "line", "text": "text"}},
+    "events": {"label": "Termine", "hint": "Spiele, Feste, Training",
+               "fields": {"title": "line", "items": "items"}},
+    "cards": {"label": "Personen", "hint": "Mannschaft, Vorstand, Team",
+              "fields": {"title": "line", "items": "items"}},
+    "sponsors": {"label": "Sponsoren", "hint": "Logos mit Link",
+                 "fields": {"title": "line", "items": "items"}},
+    "cta": {"label": "Aufruf", "hint": "Mitmachen, Probetraining, Spenden",
+            "fields": {"title": "line", "text": "text", "button_text": "line", "button_link": "link"}},
+    "contact": {"label": "Kontakt", "hint": "Adresse, Mail, Telefon, Zeiten",
+                "fields": {"title": "line", "text": "text", "address": "text", "email": "line",
+                           "phone": "line", "hours": "text"}},
+}
+CHOICES = {"image_side": ("right", "left")}
+LEGAL = ("impressum", "datenschutz")
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+IMG_RE = re.compile(r"^[a-f0-9]{16}(?:-s)?\.(?:webp|jpg|png)$")
+
+
+class OpError(ValueError):
+    """Eine abgelehnte Änderung; der Text geht so an die Person."""
+
+
+def new_id():
+    return secrets.token_hex(4)
+
+
+def sample_item(kind):
+    if kind == "events":
+        return {"date": "", "time": "", "title": "", "place": ""}
+    if kind == "cards":
+        return {"name": "", "role": "", "image": None}
+    return {"name": "", "link": "", "image": None}
+
+
+def new_block(kind):
+    if kind not in BLOCKS:
+        raise OpError(f"Unbekannter Baustein: {kind}")
+    b = {"id": new_id(), "type": kind}
+    for f, art in BLOCKS[kind]["fields"].items():
+        b[f] = ([sample_item(kind)] if art == "items" else None if art == "image"
+                else CHOICES[f][0] if art == "choice" else "")
+    return b
+
+
+def empty_site(name="Unser Verein"):
+    home = {"slug": "", "title": "Startseite", "description": "", "in_menu": True, "blocks": [
+        dict(new_block("hero"), title=name, text="Schön, dass Sie da sind.", button_text="Kontakt",
+             button_link="#kontakt"),
+        dict(new_block("text_image"), title="Über uns"),
+        dict(new_block("events"), title="Nächste Termine"),
+        dict(new_block("contact"), title="Kontakt"),
+    ]}
+    return {"v": 1, "rev": 1,
+            "design": {"site_name": name, "primary": PRESETS[0][1], "accent": PRESETS[0][2],
+                       "font": "modern", "logo": None, "footer": ""},
+            "pages": [home,
+                      {"slug": "impressum", "title": "Impressum", "description": "", "in_menu": False,
+                       "blocks": [dict(new_block("text"), title="Impressum",
+                                       text="Angaben gemäß § 5 DDG:\n\nName des Vereins\nStraße Nr.\nPLZ Ort\n\n"
+                                            "Vertreten durch: …\nRegistergericht: …, VR …")]},
+                      {"slug": "datenschutz", "title": "Datenschutz", "description": "", "in_menu": False,
+                       "blocks": [dict(new_block("text"), title="Datenschutzerklärung",
+                                       text="Diese Seite setzt keine Cookies und bindet keine fremden "
+                                            "Dienste ein. …")]}],
+            "published": None}
+
+
+# ----------------------------------------------------------------- Prüfen
+def clean_line(v):
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise OpError("Text erwartet.")
+    v = v.replace("\r", "").replace("\n", " ").strip()
+    if len(v) > LINE_MAX:
+        raise OpError(f"Höchstens {LINE_MAX} Zeichen in einer Zeile.")
+    return v
+
+
+def clean_text(v):
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise OpError("Text erwartet.")
+    v = v.replace("\r\n", "\n").replace("\r", "\n").replace(" ", " ")
+    v = re.sub(r"\n{3,}", "\n\n", v).strip()
+    if len(v) > TEXT_MAX:
+        raise OpError(f"Höchstens {TEXT_MAX} Zeichen.")
+    return v
+
+
+def clean_link(v):
+    v = clean_line(v)
+    if not v:
+        return ""
+    low = v.lower()
+    if low.startswith(("http://", "https://", "mailto:", "tel:", "#", "/")):
+        if low.startswith("//"):
+            raise OpError("Adresse bitte mit https:// angeben.")
+        return v
+    if SLUG_RE.match(v):          # Name einer eigenen Seite
+        return "/" + v + "/"
+    if "." in v and " " not in v and ":" not in v:
+        return "https://" + v
+    raise OpError("Eine Adresse beginnt mit https://, mailto:, tel:, / oder #.")
+
+
+def clean_date(v):
+    v = clean_line(v)
+    if v and not DATE_RE.match(v):
+        raise OpError("Datum bitte als JJJJ-MM-TT.")
+    return v
+
+
+def clean_image(v):
+    if v in (None, "", {}):
+        return None
+    if not isinstance(v, dict):
+        raise OpError("Bild erwartet.")
+    src, small = v.get("src") or "", v.get("src_small") or ""
+    if not IMG_RE.match(src) or (small and not IMG_RE.match(small)):
+        raise OpError("Unbekanntes Bild.")
+    try:
+        w, h = int(v.get("w") or 0), int(v.get("h") or 0)
+    except (TypeError, ValueError):
+        raise OpError("Bildmaße fehlen.")
+    if not (0 < w <= 4000 and 0 < h <= 4000):
+        raise OpError("Bildmaße fehlen.")
+    return {"src": src, "src_small": small or src, "w": w, "h": h, "alt": clean_line(v.get("alt"))}
+
+
+CLEAN = {"line": clean_line, "text": clean_text, "link": clean_link, "date": clean_date,
+         "image": clean_image}
+
+
+# --------------------------------------------------------------- Zugriff
+def page_of(site, slug):
+    for p in site["pages"]:
+        if p["slug"] == (slug or ""):
+            return p
+    raise OpError("Diese Seite gibt es nicht (mehr).")
+
+
+def block_of(page, bid):
+    for b in page["blocks"]:
+        if b["id"] == bid:
+            return b
+    raise OpError("Diesen Baustein gibt es nicht (mehr).")
+
+
+def set_path(block, path, value):
+    """path: 'title' oder 'items.3.name'. Prüft nach der Art des Feldes."""
+    parts = str(path or "").split(".")
+    spec = BLOCKS[block["type"]]["fields"]
+    if len(parts) == 1:
+        f = parts[0]
+        art = spec.get(f)
+        if art is None or art == "items":
+            raise OpError("Dieses Feld gibt es nicht.")
+        if art == "choice":
+            if value not in CHOICES[f]:
+                raise OpError("Ungültige Auswahl.")
+            block[f] = value
+        else:
+            block[f] = CLEAN[art](value)
+        return
+    if len(parts) == 3 and parts[0] == "items" and spec.get("items") == "items":
+        try:
+            i = int(parts[1])
+            item = block["items"][i]
+        except (ValueError, IndexError):
+            raise OpError("Diesen Eintrag gibt es nicht (mehr).")
+        art = ITEM_FIELDS[block["type"]].get(parts[2])
+        if art is None:
+            raise OpError("Dieses Feld gibt es nicht.")
+        item[parts[2]] = CLEAN[art](value)
+        return
+    raise OpError("Dieses Feld gibt es nicht.")
+
+
+def _index(n, at, size):
+    if at in (None, "end"):
+        return size
+    try:
+        return max(0, min(int(at), size))
+    except (TypeError, ValueError):
+        raise OpError("Ungültige Position.")
+
+
+# ------------------------------------------------------------ Operationen
+def apply(site, op):
+    """Gibt eine geänderte Kopie zurück; `site` bleibt unberührt."""
+    s = copy.deepcopy(site)
+    kind = op.get("op")
+    fn = OPS.get(kind)
+    if not fn:
+        raise OpError(f"Unbekannte Änderung: {kind}")
+    fn(s, op)
+    s["rev"] = int(s.get("rev") or 0) + 1
+    return s
+
+
+def op_set_field(s, op):
+    b = block_of(page_of(s, op.get("page")), op.get("block"))
+    set_path(b, op.get("path"), op.get("value"))
+
+
+def op_add_block(s, op):
+    p = page_of(s, op.get("page"))
+    if len(p["blocks"]) >= BLOCKS_MAX:
+        raise OpError(f"Höchstens {BLOCKS_MAX} Bausteine je Seite.")
+    b = new_block(op.get("type"))
+    p["blocks"].insert(_index(None, op.get("at"), len(p["blocks"])), b)
+    op["_new"] = b["id"]
+
+
+def op_move_block(s, op):
+    p = page_of(s, op.get("page"))
+    b = block_of(p, op.get("block"))
+    old = p["blocks"].index(b)
+    to = _index(None, op.get("to"), len(p["blocks"]))
+    p["blocks"].pop(old)
+    if to > old:
+        to -= 1
+    p["blocks"].insert(min(to, len(p["blocks"])), b)
+
+
+def op_delete_block(s, op):
+    p = page_of(s, op.get("page"))
+    b = block_of(p, op.get("block"))
+    if p["slug"] in LEGAL and len(p["blocks"]) == 1:
+        raise OpError("Impressum und Datenschutz brauchen mindestens einen Baustein.")
+    p["blocks"].remove(b)
+
+
+def op_duplicate_block(s, op):
+    p = page_of(s, op.get("page"))
+    if len(p["blocks"]) >= BLOCKS_MAX:
+        raise OpError(f"Höchstens {BLOCKS_MAX} Bausteine je Seite.")
+    b = block_of(p, op.get("block"))
+    c = copy.deepcopy(b)
+    c["id"] = new_id()
+    p["blocks"].insert(p["blocks"].index(b) + 1, c)
+
+
+def _items(s, op):
+    b = block_of(page_of(s, op.get("page")), op.get("block"))
+    if "items" not in b:
+        raise OpError("Dieser Baustein hat keine Einträge.")
+    return b
+
+
+def op_add_item(s, op):
+    b = _items(s, op)
+    if len(b["items"]) >= ITEMS_MAX:
+        raise OpError(f"Höchstens {ITEMS_MAX} Einträge.")
+    b["items"].append(sample_item(b["type"]))
+
+
+def op_delete_item(s, op):
+    b = _items(s, op)
+    try:
+        b["items"].pop(int(op.get("index")))
+    except (TypeError, ValueError, IndexError):
+        raise OpError("Diesen Eintrag gibt es nicht (mehr).")
+
+
+def op_move_item(s, op):
+    b = _items(s, op)
+    try:
+        i, d = int(op.get("index")), int(op.get("by"))
+        j = i + (1 if d > 0 else -1)
+        if not (0 <= i < len(b["items"]) and 0 <= j < len(b["items"])):
+            return
+    except (TypeError, ValueError):
+        raise OpError("Ungültige Position.")
+    b["items"][i], b["items"][j] = b["items"][j], b["items"][i]
+
+
+def op_set_page(s, op):
+    p = page_of(s, op.get("page"))
+    if "title" in op:
+        t = clean_line(op["title"])
+        if not t:
+            raise OpError("Eine Seite braucht einen Namen.")
+        p["title"] = t
+    if "description" in op:
+        p["description"] = clean_line(op["description"])
+    if "in_menu" in op and p["slug"]:
+        p["in_menu"] = bool(op["in_menu"])
+    if "slug" in op and p["slug"] and p["slug"] not in LEGAL:
+        new = clean_line(op["slug"]).lower()
+        if not SLUG_RE.match(new):
+            raise OpError("Adresse: nur a–z, 0–9 und Bindestrich, höchstens 40 Zeichen.")
+        if new != p["slug"] and any(q["slug"] == new for q in s["pages"]):
+            raise OpError("Diese Adresse hat schon eine andere Seite.")
+        if new in ("edit", "img", "healthz", "sitemap.xml", "robots.txt"):
+            raise OpError("Diese Adresse ist reserviert.")
+        p["slug"] = new
+        op["_slug"] = new
+
+
+def slugify(title):
+    t = title.lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    t = re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:40].strip("-")
+    return t or "seite"
+
+
+def op_add_page(s, op):
+    if len(s["pages"]) >= PAGES_MAX:
+        raise OpError(f"Höchstens {PAGES_MAX} Seiten.")
+    title = clean_line(op.get("title"))
+    if not title:
+        raise OpError("Eine Seite braucht einen Namen.")
+    base = slugify(title)
+    slug, n = base, 2
+    taken = {p["slug"] for p in s["pages"]} | {"edit", "img"}
+    while slug in taken:
+        slug, n = f"{base}-{n}", n + 1
+    page = {"slug": slug, "title": title, "description": "", "in_menu": True,
+            "blocks": [dict(new_block("text"), title=title)]}
+    # vor Impressum/Datenschutz einsortieren
+    at = next((i for i, p in enumerate(s["pages"]) if p["slug"] in LEGAL), len(s["pages"]))
+    s["pages"].insert(at, page)
+    op["_slug"] = slug
+
+
+def op_delete_page(s, op):
+    p = page_of(s, op.get("page"))
+    if not p["slug"] or p["slug"] in LEGAL:
+        raise OpError("Startseite, Impressum und Datenschutz bleiben immer.")
+    s["pages"].remove(p)
+
+
+def op_move_page(s, op):
+    p = page_of(s, op.get("page"))
+    i = s["pages"].index(p)
+    j = i + (1 if int(op.get("by") or 0) > 0 else -1)
+    if i == 0 or j <= 0 or j >= len(s["pages"]):
+        return
+    s["pages"][i], s["pages"][j] = s["pages"][j], s["pages"][i]
+
+
+def op_set_design(s, op):
+    d = s["design"]
+    if "site_name" in op:
+        n = clean_line(op["site_name"])
+        if not n:
+            raise OpError("Die Seite braucht einen Namen.")
+        d["site_name"] = n
+    for k in ("primary", "accent"):
+        if k in op:
+            if not COLOR_RE.match(str(op[k] or "")):
+                raise OpError("Farbe bitte als #RRGGBB.")
+            d[k] = op[k].lower()
+    if "font" in op:
+        if op["font"] not in FONTS:
+            raise OpError("Unbekannte Schrift.")
+        d["font"] = op["font"]
+    if "logo" in op:
+        d["logo"] = clean_image(op["logo"])
+    if "footer" in op:
+        d["footer"] = clean_line(op["footer"])
+
+
+OPS = {"set_field": op_set_field, "add_block": op_add_block, "move_block": op_move_block,
+       "delete_block": op_delete_block, "duplicate_block": op_duplicate_block,
+       "add_item": op_add_item, "delete_item": op_delete_item, "move_item": op_move_item,
+       "set_page": op_set_page, "add_page": op_add_page, "delete_page": op_delete_page,
+       "move_page": op_move_page, "set_design": op_set_design}
+
+
+def images_in(site):
+    """Alle Bilddateien, die das Dokument nennt (für das Veröffentlichen)."""
+    out = set()
+
+    def take(img):
+        if img:
+            out.add(img["src"])
+            out.add(img["src_small"])
+    take(site["design"].get("logo"))
+    for p in site["pages"]:
+        for b in p["blocks"]:
+            take(b.get("image"))
+            for it in b.get("items") or []:
+                take(it.get("image"))
+    return out
