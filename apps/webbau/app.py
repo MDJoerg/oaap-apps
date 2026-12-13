@@ -37,7 +37,7 @@ from webbau import forms, indexnow, model, render, templates, undo
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -334,6 +334,43 @@ def changed_urls(s, url, new, old, key):
 
 
 # ------------------------------------------------------------------ Editor
+def voices_view(s):
+    """Die wartenden Stimmen für den Reiter, mit Seite und Baustein in Worten."""
+    out = []
+    for x in VOICES.all():
+        where, ok = "Baustein gibt es im Entwurf nicht mehr", False
+        try:
+            pg = model.page_of(s, x.get("page"))
+            b = model.block_of(pg, x.get("block"))
+            where = f"{pg['title']} · {b.get('title') or 'Stimmen'}"
+            ok = b["type"] == "quotes"
+        except model.OpError:
+            pass
+        out.append(dict(x, where=where, ok=ok))
+    return out
+
+
+def judge_voice(vid, action):
+    """Freigeben = Eintrag im Baustein (im Entwurf, rückgängig machbar), Ablehnen = weg.
+    Läuft unter LOCK."""
+    if action not in ("accept", "reject"):
+        raise model.OpError("Unbekannte Entscheidung.")
+    x = VOICES.take(str(vid or ""))
+    if x is None:
+        raise model.OpError("Diese Stimme gibt es nicht mehr.")
+    s = load_site()
+    if action == "reject":
+        return s
+    try:
+        s = model.apply(s, {"op": "put_item", "page": x.get("page"), "block": x.get("block"),
+                            "values": {k: x.get(k) or "" for k in ("text", "name", "role", "stars")}})
+    except model.OpError:
+        VOICES.put_back(x)
+        raise
+    commit(s, None, "Stimme freigegeben")
+    return s
+
+
 def editor_page(s):
     d = s["design"]
     boot = json.dumps({"blocks": [{"type": k, "label": v["label"], "hint": v["hint"]}
@@ -351,6 +388,7 @@ def editor_page(s):
       <button type="button" data-tab="pages">Seiten</button>
       <button type="button" data-tab="design">Design</button>
       <button type="button" data-tab="seen">Sichtbarkeit</button>
+      <button type="button" data-tab="voices">Stimmen <span id="voicen" class="wb-count" hidden></span></button>
       <button type="button" data-tab="versions">Fassungen</button>
     </nav>
     <section data-panel="blocks"><p class="wb-hint">Ziehen Sie einen Baustein auf die Seite – oder klicken
@@ -362,6 +400,9 @@ def editor_page(s):
       <button class="oaap-btn">Anlegen</button></form></section>
     <section data-panel="design" hidden><div id="designform"></div></section>
     <section data-panel="seen" hidden><div id="seenform"></div></section>
+    <section data-panel="voices" hidden><p class="wb-hint">Stimmen, die Besucher über einen Stimmen-Baustein
+      geschickt haben. Freigegeben kommt eine in den Baustein und erscheint nach dem nächsten Veröffentlichen.
+      Den Vorgang dazu schließen Sie in den Vorgängen.</p><ul class="wb-voices" id="voices"></ul></section>
     <section data-panel="versions" hidden><p class="wb-hint">Jedes Veröffentlichen legt eine Fassung ab (die
       letzten 20). Holen Sie eine in den Entwurf, sehen Sie sie an und veröffentlichen Sie sie – oder machen Sie
       es mit „Rückgängig“ wieder weg.</p><ul class="wb-versions" id="versions"></ul></section>
@@ -534,17 +575,58 @@ class Handler(BaseHTTPRequestHandler):
                                     f"{e}\n\nIhre Eingaben sind noch da, wenn Sie im Browser zurückgehen.",
                                     "Zurück", back)
 
+    def voice_send(self):
+        """Eine Stimme von der Seite: wartet in /data/voices.json auf Freigabe, der
+        Vorgang meldet sie der Administration."""
+        site = load_published()
+        back = "/"
+        try:
+            if "application/x-www-form-urlencoded" not in (self.headers.get("Content-Type") or ""):
+                raise forms.Refused("Das Formular kam nicht vollständig an.")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > FORM_BODY_LIMIT:
+                raise forms.Refused("Der Text ist zu lang.")
+            raw = parse_qs(self.rfile.read(n).decode("utf-8", "replace"), keep_blank_values=True)
+            f = {k: v[0] for k, v in raw.items() if v}
+            page, block = forms.find_form(site, f.get("p", ""), f.get("b", ""), "quotes")
+            back = render.page_href(render.Ctx(), page["slug"])
+            thanks = "/_form/danke?k=v&p=" + quote(page["slug"]) + "&b=" + quote(block["id"])
+            if f.get("website"):
+                return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
+            v = forms.check_voice(f)
+            LIMITER.hit(self.sender())
+            vid = VOICES.add(page, block, v)
+            url = site_url()
+            ok = CASES.submit(forms.case_of_voice(site, page, block, v, vid, url + "/edit/" if url else ""))
+            print(f"Stimme {page['slug'] or '-'}/{block['id']}: wartet auf Freigabe, "
+                  + ("Vorgang angelegt" if ok else "Meldung im Ausgang"), flush=True)
+            return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
+        except forms.Refused as e:
+            code = 429 if isinstance(e, forms.Busy) else 400
+            return self.form_answer(code, site, "Das hat nicht geklappt",
+                                    f"{e}\n\nIhre Eingaben sind noch da, wenn Sie im Browser zurückgehen.",
+                                    "Zurück", back)
+
     def form_thanks(self):
         site = load_published()
         q = parse_qs(urlparse(self.path).query)
-        text, back = "Danke! Ihre Nachricht ist angekommen.", "/"
+        voice = (q.get("k") or [""])[0] == "v"
+        text = ("Danke für Ihre Stimme! Sie erscheint auf der Seite, sobald wir sie freigegeben haben." if voice
+                else "Danke! Ihre Nachricht ist angekommen.")
+        back = "/"
         try:
-            page, block = forms.find_form(site, (q.get("p") or [""])[0], (q.get("b") or [""])[0])
-            text = block.get("thanks") or "Danke! Ihre Nachricht ist angekommen. Wir melden uns bald."
+            page, block = forms.find_form(site, (q.get("p") or [""])[0], (q.get("b") or [""])[0],
+                                          "quotes" if voice else "form")
+            if not voice:
+                text = block.get("thanks") or "Danke! Ihre Nachricht ist angekommen. Wir melden uns bald."
             back = render.page_href(render.Ctx(), page["slug"])
         except forms.Refused:
             pass
-        return self.form_answer(200, site, "Nachricht gesendet", text, "Zurück zur Seite", back)
+        return self.form_answer(200, site, "Stimme gesendet" if voice else "Nachricht gesendet", text,
+                                "Zurück zur Seite", back)
 
     # ----------------------------------------------------------- Editor
     def do_HEAD(self):
@@ -589,6 +671,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, "Diese Seite gibt es nicht (mehr).", "text/plain; charset=utf-8")
             ctx = render.Ctx(edit=True, base="/edit/preview/", media="/edit/media/", site_url=site_url(),
                              assets="/edit/static/", cases=CASES.info())
+            ctx.voices = VOICES.counts()
             return self.send(200, render.render_page(s, page, ctx),
                              extra={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
         if path == "/edit/api/site":
@@ -597,6 +680,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "history": UNDO.counts(), "indexnow": PINGER.status()})
         if path == "/edit/api/versions":
             return self.json(200, {"versions": versions()})
+        if path == "/edit/api/voices":
+            return self.json(200, {"voices": voices_view(load_site())})
         if path == "/edit/template-preview":
             try:
                 html_ = template_preview(parse_qs(urlparse(self.path).query))
@@ -608,7 +693,8 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def all_checks(s):
         url = site_url()
-        cases = CASES.info() if any(b["type"] == "form" for pg in s["pages"] for b in pg["blocks"]) else None
+        cases = CASES.info() if any(b["type"] == "form" or (b["type"] == "quotes" and b.get("collect"))
+                                    for pg in s["pages"] for b in pg["blocks"]) else None
         return {pg["slug"]: render.checks(s, pg, url, cases) for pg in s["pages"]}
 
     def do_POST(self):
@@ -617,6 +703,8 @@ class Handler(BaseHTTPRequestHandler):
             return DOOR.serve(self)
         if path == render.FORM_ACTION:
             return self.form_send()
+        if path == render.VOICE_ACTION:
+            return self.voice_send()
         if not path.startswith("/edit/api/"):
             return self.send(405, "", "text/plain; charset=utf-8", {"Allow": "GET, HEAD"})
         w = who(self.headers)
@@ -662,6 +750,10 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/edit/api/restore":
                     s = restore(body.get("id"), w["user"])
                     return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts()})
+                if path == "/edit/api/voice":
+                    s = judge_voice(body.get("id"), body.get("action"))
+                    return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts(),
+                                           "voices": voices_view(s)})
                 if path == "/edit/api/upload":
                     img = store_image(body)
                     return self.json(200, {"image": img})
@@ -680,6 +772,7 @@ CASES = forms.Cases(os.environ.get("OAAP_CASES_URL", ""), os.environ.get("OAAP_C
 LIMITER = forms.Limiter()
 UNDO = undo.History(p("undo.json"))
 PINGER = indexnow.Pinger(p("indexnow.json"))
+VOICES = forms.Voices(p("voices.json"))
 KEY_PATH = re.compile(r"^/[0-9a-f]{32}\.txt$")
 
 

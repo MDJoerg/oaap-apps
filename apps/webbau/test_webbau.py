@@ -402,7 +402,7 @@ st, _, _ = send(dict(GOOD, name="Erika", email="e@example.org"), {"X-Forwarded-F
 check("ohne Vorgänge trotzdem Danke", st == 303 and app.CASES.waiting() == 1)
 app.CASES._info["at"] = 0
 st, _, b = req("GET", "/edit/preview/training/", headers=ADMIN)
-check("Editor sagt: wartet", b"1 Nachricht(en) warten" in b)
+check("Editor sagt: wartet", "1 Meldung(en) warten".encode() in b)
 check("nachreichen scheitert leise", app.CASES.flush() == 0 and app.CASES.waiting() == 1)
 FAKE["down"] = False
 check("nachgereicht", app.CASES.flush() == 1 and app.CASES.waiting() == 0
@@ -764,7 +764,8 @@ st, h, b = req("GET", "/llms.txt")
 check("llms.txt ausgeliefert", st == 200 and b.startswith(b"# ") and "Seiten" in b.decode())
 st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
 for _ in range(50):
-    if (json.loads(b).get("indexnow") or {}).get("count"):
+    # erst das neue Ergebnis zählt (vorher steht noch das 403 von oben da)
+    if (json.loads(b).get("indexnow") or {}).get("ok"):
         break
     threading.Event().wait(0.05)
     st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
@@ -802,6 +803,103 @@ st, _, b = req("POST", "/edit/api/start", {"theme": "verein", "style": "klar", "
 check("Vorlage lässt die Sichtbarkeit stehen", st == 200 and json.loads(b)["site"]["visibility"]["ai"] == "answers"
       and json.loads(b)["site"]["visibility"]["indexnow_key"] == k2)
 isrv.shutdown()
+
+# ------------------------------------------------------------ 0.7.0 Stimmen
+nb = model.new_block("quotes")
+check("Stimmen: neu ohne Sammeln", nb["collect"] is False and nb["queue"] == "" and nb["items"][0]["stars"] == "")
+check("Stimmen: Sterne geprüft", raises(model.set_path, nb, "items.0.stars", "6")
+      and raises(model.set_path, nb, "items.0.stars", "x"))
+model.set_path(nb, "items.0.stars", 4)
+model.set_path(nb, "collect", "1")
+check("Stimmen: Sterne und Schalter", nb["items"][0]["stars"] == "4" and nb["collect"] is True)
+check("Stimmen: Schalter geprüft", raises(model.set_path, nb, "collect", "vielleicht"))
+check("Stimmen: sammelnd nie leer", render.is_empty(dict(nb, items=[])) is False
+      and render.is_empty(dict(nb, items=[], collect=False)) is True)
+old = {"id": "q0", "type": "quotes", "title": "", "items": [{"text": "Toll", "name": "A", "role": ""}]}
+check("Stimmen: alter Baustein ohne Sterne", "wb-stars" not in render.b_quotes(render.Ctx(), old, False)
+      and "/_form/voice" not in render.b_quotes(render.Ctx(), old, False))
+check("Stimmen: Sterne lesbar", 'aria-label="4 von 5 Sternen"' in render.stars("4") and render.stars("") == "")
+
+st, _, b = req("POST", "/edit/api/op", {"op": "add_block", "page": "", "type": "quotes"}, W)
+qid = json.loads(b)["new_block"]
+req("POST", "/edit/api/op", {"op": "set_field", "page": "", "block": qid, "path": "collect", "value": True}, W)
+app.CASES._info["at"] = 0
+st, _, b = req("POST", "/edit/api/op", {"op": "set_field", "page": "", "block": qid, "path": "queue",
+                                        "value": "vorstand"}, W)
+check("Stimmen: Ampel", any("warten auf Ihre Freigabe" in t for _, t in json.loads(b)["checks"][""]), json.loads(b)["checks"][""])
+check("Stimmen: Datenschutz soll es nennen",
+      any("Stimmen abgeben" in t for _, t in json.loads(b)["checks"].get("datenschutz", [])))
+st, _, b = req("GET", "/edit/preview/", headers=ADMIN)
+check("Stimmen: Editor zeigt Schalter", b'data-wb-flag="collect" checked' in b and b"data-wb-select" in b)
+req("POST", "/edit/api/publish", {}, W)
+st, _, b = req("GET", "/")
+check("Stimmen: Formular veröffentlicht", b'action="/_form/voice"' in b and qid.encode() in b and b"<details" in b)
+
+VOICE = {"p": "", "b": qid, "website": "", "name": "Anna  Beispiel", "role": "Mitglied", "stars": "5",
+         "text": "Tolle Leute,\ntolles Training.", "consent": "1"}
+
+
+def vsend(fields, ip="10.0.1.1"):
+    return req("POST", "/_form/voice", urlencode(fields).encode(), dict(FORM_CT, **{"X-Forwarded-For": ip}))
+
+
+n0 = len(FAKE["cases"])
+st, h, _ = vsend(VOICE)
+check("Stimme: 303 Danke", st == 303 and h.get("Location") == f"/_form/danke?k=v&p=&b={qid}", (st, h))
+c = FAKE["cases"][-1] if len(FAKE["cases"]) > n0 else {}
+check("Stimme: Vorgang", c.get("kind") == "question" and c.get("queue") == "vorstand"
+      and c.get("title") == "Neue Stimme für die Webseite: Anna Beispiel" and "Sterne: 5 von 5" in c.get("body", "")
+      and "freigegeben" in c.get("body", "") and c.get("object", {}).get("kind") == "webbau.voice", c)
+st, _, b = req("GET", h["Location"])
+check("Stimme: Danke-Seite", st == 200 and "sobald wir sie freigegeben".encode() in b and b"noindex" in b)
+for bad, why in ((dict(VOICE, text="siehe http://x.example"), "Link"), (dict(VOICE, consent=""), "Zustimmung"),
+                 (dict(VOICE, name=""), "Name"), (dict(VOICE, b=fid, p="training"), "fremder Baustein"),
+                 (dict(VOICE, text="x" * 1200), "zu lang")):
+    st, _, _ = vsend(bad, "10.0.1.2")
+    check(f"Stimme abgelehnt: {why}", st == 400, st)
+st, _, _ = vsend(dict(VOICE, website="x"), "10.0.1.3")
+check("Stimme: Köder still", st == 303 and len(app.VOICES.all()) == 1)
+st, _, b = req("GET", "/")
+check("Stimme: nicht vor der Freigabe", "Tolle Leute".encode() not in b)
+st, _, b = req("GET", "/edit/api/voices", headers={"X-OAAP-User": "x", "X-OAAP-Roles": "user"})
+check("Stimmen-Liste nur admin", st == 403)
+st, _, b = req("GET", "/edit/api/voices", headers=ADMIN)
+vs = json.loads(b)["voices"]
+check("Stimmen-Liste", len(vs) == 1 and vs[0]["ok"] and vs[0]["name"] == "Anna Beispiel" and vs[0]["stars"] == "5"
+      and "Startseite" in vs[0]["where"], vs)
+st, _, b = req("GET", "/edit/preview/", headers=ADMIN)
+check("Stimmen: Editor zählt", "1 Stimme wartet".encode() in b)
+st, _, b = req("POST", "/edit/api/voice", {"id": vs[0]["id"], "action": "accept"}, {"X-Webbau": "1"})
+check("Freigeben nur admin", st == 403 and len(app.VOICES.all()) == 1)
+st, _, b = req("POST", "/edit/api/voice", {"id": vs[0]["id"], "action": "accept"}, W)
+j = json.loads(b)
+blk = model.block_of(model.page_of(j["site"], ""), qid)
+check("Freigegeben: im Baustein", st == 200 and j["voices"] == [] and blk["items"][0]["text"].startswith("Tolle Leute")
+      and blk["items"][0]["stars"] == "5" and blk["items"][0]["role"] == "Mitglied" and len(blk["items"]) == 2
+      and j["history"]["undo_label"] == "Stimme freigegeben", (st, blk["items"]))
+st, _, b = req("POST", "/edit/api/voice", {"id": vs[0]["id"], "action": "accept"}, W)
+check("Freigeben zweimal", st == 400 and "gibt es nicht mehr" in json.loads(b)["error"])
+req("POST", "/edit/api/publish", {}, W)
+st, _, b = req("GET", "/")
+check("Freigegeben: öffentlich nach Veröffentlichen", "Tolle Leute".encode() in b
+      and b'aria-label="5 von 5 Sternen"' in b)
+vsend(dict(VOICE, name="Bert", text="Geht so."), "10.0.1.4")
+bid = [x for x in app.VOICES.all() if x["name"] == "Bert"][0]["id"]
+rev = json.loads(req("GET", "/edit/api/site", headers=ADMIN)[2])["site"]["rev"]
+st, _, b = req("POST", "/edit/api/voice", {"id": bid, "action": "reject"}, W)
+check("Abgelehnt: weg, Seite gleich", st == 200 and json.loads(b)["voices"] == [] and json.loads(b)["site"]["rev"] == rev)
+st, _, b = req("POST", "/edit/api/voice", {"id": bid, "action": "weg"}, W)
+check("Unbekannte Entscheidung", st == 400)
+vsend(dict(VOICE, name="Carla"), "10.0.1.5")
+req("POST", "/edit/api/op", {"op": "delete_block", "page": "", "block": qid}, W)
+vs = json.loads(req("GET", "/edit/api/voices", headers=ADMIN)[2])["voices"]
+check("Baustein gelöscht: nur Ablehnen", len(vs) == 1 and not vs[0]["ok"] and "nicht mehr" in vs[0]["where"])
+st, _, _ = req("POST", "/edit/api/voice", {"id": vs[0]["id"], "action": "accept"}, W)
+check("Baustein gelöscht: Stimme bleibt", st == 400 and len(app.VOICES.all()) == 1)
+req("POST", "/edit/api/undo", {}, W)
+v_ = forms.Voices(os.path.join(TMP, "v2.json"))
+x_ = v_.take("nix")
+check("Ablage: unbekannt", x_ is None and v_.all() == [])
 
 fsrv.shutdown()
 srv.shutdown()

@@ -111,9 +111,17 @@
   });
 
   // ------------------------------------------------------------ Eingang des Formulars
-  document.querySelectorAll("[data-wb-queue]").forEach(function (sel) {
+  // (auch: Sterne einer Stimme)
+  document.querySelectorAll("[data-wb-queue],[data-wb-select]").forEach(function (sel) {
     sel.addEventListener("change", function () {
-      structural({op: "set_field", block: blockOf(sel).dataset.wbBlock, path: sel.dataset.wbQueue, value: sel.value});
+      structural({op: "set_field", block: blockOf(sel).dataset.wbBlock,
+                  path: sel.dataset.wbQueue || sel.dataset.wbSelect, value: sel.value});
+    });
+  });
+  // ------------------------------------------------------------ Schalter (Stimmen sammeln)
+  document.querySelectorAll("[data-wb-flag]").forEach(function (box) {
+    box.addEventListener("change", function () {
+      structural({op: "set_field", block: blockOf(box).dataset.wbBlock, path: box.dataset.wbFlag, value: box.checked});
     });
   });
 

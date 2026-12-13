@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import urllib.error
@@ -67,12 +68,13 @@ class Limiter:
             self.by[key] = mine
 
 
-def find_form(site, slug, bid):
-    """(Seite, Baustein) des Formulars in der veröffentlichten Fassung, sonst Refused."""
+def find_form(site, slug, bid, kind="form"):
+    """(Seite, Baustein) des Formulars in der veröffentlichten Fassung, sonst Refused.
+    kind="quotes": ein Stimmen-Baustein, der gerade Stimmen sammelt."""
     for p in (site or {}).get("pages") or []:
         if p["slug"] == (slug or ""):
             for b in p["blocks"]:
-                if b["id"] == bid and b["type"] == "form":
+                if b["id"] == bid and b["type"] == kind and (kind != "quotes" or b.get("collect")):
                     return p, b
     raise Refused("Dieses Formular gibt es nicht mehr. Bitte laden Sie die Seite neu.")
 
@@ -113,6 +115,114 @@ def case_of(site, page, block, v):
     return {"kind": "question", "title": title[:200], "body": "\n".join(lines),
             "queue": block.get("queue") or "",
             "object": {"kind": "webbau.form", "id": f"{page['slug'] or '-'}/{block['id']}"}}
+
+
+# ------------------------------------------------------------------ Stimmen (0.7.0)
+VOICES_MAX = 200
+
+
+def check_voice(fields):
+    """Eine Stimme → saubere Werte oder Refused. Keine E-Mail: was erscheinen soll,
+    braucht keine, und was die App nicht hat, kann sie nicht verlieren."""
+    L = render.VOICE_LIMITS
+    out = {}
+    for k in ("name", "role", "text"):
+        v = (fields.get(k) or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if k != "text":
+            v = " ".join(v.split())
+        if len(v) > L[k]:
+            raise Refused(f"Das Feld „{k}“ ist zu lang.")
+        out[k] = v
+    st = (fields.get("stars") or "").strip()
+    out["stars"] = st if st in ("1", "2", "3", "4", "5") else ""
+    if not out["name"]:
+        raise Refused("Bitte geben Sie Ihren Namen an.")
+    if len(out["text"]) < 3:
+        raise Refused("Bitte schreiben Sie ein paar Worte.")
+    if fields.get("consent") != "1":
+        raise Refused("Bitte stimmen Sie zu, dass Ihr Text mit Namen auf der Seite erscheinen darf.")
+    if re.search(r"https?://|www\.", out["text"], re.I):
+        raise Refused("Bitte keine Links in der Stimme.")
+    return out
+
+
+def case_of_voice(site, page, block, v, vid, edit_url=""):
+    where = page["title"] if page["slug"] else "Startseite"
+    lines = [f"Neue Stimme über die Webseite (Seite „{where}“). Sie erscheint erst, wenn sie im "
+             "Webbaukasten freigegeben wird (Reiter „Stimmen“"
+             + (f": {edit_url}" if edit_url else "") + ").", "",
+             f"Name: {v['name']}"]
+    if v["role"]:
+        lines.append(f"Angabe: {v['role']}")
+    if v["stars"]:
+        lines.append(f"Sterne: {v['stars']} von 5")
+    lines += ["", v["text"]]
+    return {"kind": "question", "title": f"Neue Stimme für die Webseite: {v['name']}"[:200],
+            "body": "\n".join(lines), "queue": block.get("queue") or "",
+            "object": {"kind": "webbau.voice", "id": vid}}
+
+
+class Voices:
+    """Stimmen, die auf Freigabe warten (/data/voices.json). Freigeben = als Eintrag in
+    den Baustein (das macht die App über model), Ablehnen = weg."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                v = json.load(f)
+            return v if isinstance(v, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _save(self, items):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(items, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self.path)
+
+    def all(self):
+        with self.lock:
+            return self._load()
+
+    def add(self, page, block, v, now=None):
+        with self.lock:
+            items = self._load()
+            if len(items) >= VOICES_MAX:
+                raise Busy("Gerade warten sehr viele Stimmen auf Freigabe. Bitte versuchen Sie es später "
+                           "noch einmal.")
+            vid = secrets.token_hex(6)
+            items.append({"id": vid, "page": page["slug"], "block": block["id"],
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now or time.time())),
+                          **{k: v[k] for k in ("name", "role", "stars", "text")}})
+            self._save(items)
+            return vid
+
+    def take(self, vid):
+        """Nimmt eine Stimme heraus und gibt sie zurück (None = gibt es nicht mehr)."""
+        with self.lock:
+            items = self._load()
+            hit = next((x for x in items if x.get("id") == vid), None)
+            if hit is not None:
+                self._save([x for x in items if x is not hit])
+            return hit
+
+    def put_back(self, item):
+        with self.lock:
+            items = self._load()
+            if not any(x.get("id") == item.get("id") for x in items):
+                items.append(item)
+                items.sort(key=lambda x: x.get("at") or "")
+                self._save(items)
+
+    def counts(self):
+        out = {}
+        for x in self.all():
+            out[x.get("block")] = out.get(x.get("block"), 0) + 1
+        return out
 
 
 class Cases:

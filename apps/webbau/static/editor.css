@@ -122,3 +122,9 @@ border-radius:10px;background:none;font:inherit;color:inherit;cursor:pointer}.wb
 .wb-warn{font-size:13px;background:#fef3c7;color:#713f12;border-radius:8px;padding:6px 10px;margin:6px 0}
 .wb-ok{color:#15803d}.wb-bad{color:#b91c1c}
 .wb-more{margin-top:14px}.wb-more summary{cursor:pointer;font-size:13px;font-weight:600}
+.wb-count[hidden]{display:none}.wb-count{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;line-height:18px}
+.wb-voices{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.wb-voices li{padding:10px;border:1px solid var(--oaap-border,#e2e8f0);border-radius:10px}
+.wb-voices small{display:block;color:var(--oaap-muted,#64748b);font-size:12px}
+.wb-voices p{margin:6px 0;white-space:pre-wrap;font-size:14px}.wb-vstars{color:#b45309;letter-spacing:.1em}
+.wb-vact{display:flex;gap:6px}.wb-vact .oaap-btn{font-size:12px;padding:4px 8px}

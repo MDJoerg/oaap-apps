@@ -85,12 +85,27 @@ nicht im Store-Katalog.
   Mal alle) im Hintergrund an api.indexnow.org – nur Adressen, kein Inhalt, nur bei https;
   Ergebnis in `/data/indexnow.json` und im Editor. `WEBBAU_INDEXNOW_URL` lenkt um (Tests).
 
+- **Stimmen von Besuchern (0.7.0):** Der Baustein Stimmen hat Sterne je Eintrag (`stars`,
+  "" oder "1"–"5", öffentlich als Text mit `aria-label`) und den Schalter `collect`
+  („Besucher dürfen eine eigene Stimme abgeben“) mit Eingang `queue` wie beim Formular. Dann
+  steht unter den Stimmen ein Formular zum Aufklappen (`<details>`, ohne Skript, Ziel
+  `/_form/voice`): Name, Angabe (freiwillig), Sterne (freiwillig), Text, Zustimmung zur
+  Veröffentlichung. Keine E-Mail, keine Links; Köder und Bremse wie beim Formular. Die Stimme
+  wartet in `/data/voices.json` (höchstens 200), ein Vorgang der Art „Frage“ meldet sie
+  (`object.kind = webbau.voice`). Im Reiter **Stimmen** (Zahl am Reiter) gibt die
+  Administration frei (`POST /edit/api/voice`, `accept` = Op `put_item` in den Baustein, ein
+  Schritt für Rückgängig, erscheint mit dem nächsten Veröffentlichen) oder lehnt ab (gelöscht).
+  Den Vorgang schließt sie in den Vorgängen; die Tür der Vorgänge kann der App keinen Stand
+  zurückmelden, darum entscheidet der Editor, nicht der Vorgang. Ampel: Eingang, Vorgänge
+  erreichbar, Datenschutzerklärung nennt Stimmen.
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in
 einem Zug ausgetauscht), `/data/published.json` (die veröffentlichte Fassung, für das
 Formular), `/data/history/` (die letzten 20 veröffentlichten Fassungen, mit `_version {at, by}`),
-`/data/undo.json` (Rückgängig/Wiederholen), `/data/outbox/`
+`/data/undo.json` (Rückgängig/Wiederholen), `/data/voices.json` (Stimmen vor der Freigabe),
+`/data/outbox/`
 (Nachrichten, die noch kein Vorgang werden konnten; `*.rejected` = von den Vorgängen
 dauerhaft abgelehnt).
 

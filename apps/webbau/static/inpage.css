@@ -64,3 +64,6 @@ font:inherit;color:inherit}
 .wb-gal .wb-img-ph{min-height:0;aspect-ratio:4/3}.wb-hs .wb-img-ph{aspect-ratio:4/3;min-height:0}
 .wb-news-date{border:1px solid #cbd5e1;border-radius:6px;font:600 12px system-ui;padding:3px 6px;margin-bottom:8px;background:#fff;color:#0f172a}
 .wb-feat-ic[data-wb-f]{min-width:52px}
+.wb-stars-sel{display:block;margin:0 0 10px;font:13px system-ui,sans-serif;border:1px dashed #94a3b8;border-radius:6px;
+padding:2px 6px;background:transparent;color:inherit}
+.wb-voice-edit .wb-btn{margin-right:12px}.wb-voice-edit .wb-muted{font:13px system-ui,sans-serif;margin:8px 0 0}

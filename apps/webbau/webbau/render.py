@@ -36,6 +36,8 @@ class Ctx:
         # "waiting": n} -- was die App über die Vorgänge weiß; None = unbekannt.
         self.cases = cases
         self.has_privacy = False
+        # 0.7.0: {Baustein-ID: Anzahl} der Stimmen, die auf Freigabe warten (nur im Editor).
+        self.voices = {}
 
 
 def page_href(ctx, slug):
@@ -279,6 +281,30 @@ def b_contact(ctx, b, first):
             + f'</div><dl class="wb-dl">{"".join(rows)}</dl></div>')
 
 
+def queue_chip(ctx, b, label):
+    """Im Editor: in welchen Eingang der Vorgänge etwas geht (Formular, Stimmen)."""
+    c = ctx.cases
+    queues = (c or {}).get("queues") or {}
+    cur = b.get("queue") or ""
+    if c and c.get("ok"):
+        opts = [("", "Standard-Eingang" + (f" ({queues.get(c.get('default'), c.get('default'))})"
+                                            if c.get("default") else ""))]
+        opts += sorted(queues.items(), key=lambda x: x[1].lower())
+        if cur and cur not in queues:
+            opts.append((cur, f"{cur} (gibt es nicht mehr)"))
+        sel = "".join(f'<option value="{esc(k)}"{" selected" if k == cur else ""}>{esc(v)}</option>'
+                      for k, v in opts)
+        where = (f'<label class="wb-edit-chip wb-form-queue">{esc(label)}'
+                 f'<select data-wb-queue="queue">{sel}</select></label>')
+    else:
+        why = (c or {}).get("why") or "Die Vorgänge sind gerade nicht erreichbar."
+        where = (f'<p class="wb-edit-warn">{esc(why)} Was ankommt, bleibt in der App liegen und wird '
+                 f'nachgereicht, sobald es geht.</p>')
+    if c and c.get("waiting"):
+        where += f'<p class="wb-edit-warn">{c["waiting"]} Meldung(en) warten auf Weitergabe an die Vorgänge.</p>'
+    return where
+
+
 FORM_ACTION = "/_form/send"
 FORM_LIMITS = {"name": 120, "email": 200, "phone": 60, "message": 5000}
 
@@ -297,25 +323,7 @@ def b_form(ctx, b, first):
         def box(label, tag="input"):
             inner = '<span class="wb-fake wb-fake-area"></span>' if tag == "textarea" else '<span class="wb-fake"></span>'
             return f'<div class="wb-fl"><span>{label}</span>{inner}</div>'
-        c = ctx.cases
-        queues = (c or {}).get("queues") or {}
-        cur = b.get("queue") or ""
-        if c and c.get("ok"):
-            opts = [("", "Standard-Eingang" + (f" ({queues.get(c.get('default'), c.get('default'))})"
-                                                if c.get("default") else ""))]
-            opts += sorted(queues.items(), key=lambda x: x[1].lower())
-            if cur and cur not in queues:
-                opts.append((cur, f"{cur} (gibt es nicht mehr)"))
-            sel = "".join(f'<option value="{esc(k)}"{" selected" if k == cur else ""}>{esc(v)}</option>'
-                          for k, v in opts)
-            where = (f'<label class="wb-edit-chip wb-form-queue">Nachrichten gehen als Vorgang in: '
-                     f'<select data-wb-queue="queue">{sel}</select></label>')
-        else:
-            why = (c or {}).get("why") or "Die Vorgänge sind gerade nicht erreichbar."
-            where = (f'<p class="wb-edit-warn">{esc(why)} Nachrichten bleiben in der App liegen und werden '
-                     f'nachgereicht, sobald es geht.</p>')
-        if c and c.get("waiting"):
-            where += f'<p class="wb-edit-warn">{c["waiting"]} Nachricht(en) warten auf Weitergabe.</p>'
+        where = queue_chip(ctx, b, "Nachrichten gehen als Vorgang in: ")
         form = ('<div class="wb-form">' + box("Name") + box("E-Mail") + box("Telefon (freiwillig)")
                 + box("Nachricht", "textarea")
                 + f'<p class="wb-consent"><span class="wb-fake wb-fake-box"></span> <span>{consent}</span></p>'
@@ -457,19 +465,83 @@ def b_stats(ctx, b, first):
             + f'<ul class="wb-stats">{"".join(rows)}</ul>' + add_item(ctx, "Zahl") + "</div></div>")
 
 
+VOICE_ACTION = "/_form/voice"
+VOICE_LIMITS = {"name": 120, "role": 80, "text": 1000}
+STAR_WORDS = {"5": "sehr gut", "4": "gut", "3": "in Ordnung", "2": "geht so", "1": "schlecht"}
+
+
+def stars(n):
+    """Sterne als Text, lesbar auch ohne Bild und für Vorleseprogramme."""
+    n = int(n or 0)
+    if not n:
+        return ""
+    return (f'<p class="wb-stars" role="img" aria-label="{n} von 5 Sternen">{"★" * n}'
+            f'<span aria-hidden="true">{"★" * (5 - n)}</span></p>')
+
+
+def stars_select(ctx, path, cur):
+    opts = [("", "ohne Sterne")] + [(k, "★" * int(k) + " " + STAR_WORDS[k]) for k in ("5", "4", "3", "2", "1")]
+    return (f'<select class="wb-stars-sel" data-wb-select="{esc(path)}" aria-label="Sterne">'
+            + "".join(f'<option value="{k}"{" selected" if k == (cur or "") else ""}>{esc(v)}</option>'
+                      for k, v in opts) + "</select>")
+
+
+def voice_form(ctx, b):
+    """Besucher schreiben selbst eine Stimme: ohne Skript, zum Aufklappen. Sie wird ein
+    Vorgang und erscheint erst nach der Freigabe."""
+    privacy = (' <a href="' + esc(page_href(ctx, "datenschutz")) + '">Datenschutz</a>') if ctx.has_privacy else ""
+    consent = ("Ich bin einverstanden, dass mein Text mit Namen auf dieser Seite erscheint, wenn er "
+               "freigegeben wird." + privacy)
+    if ctx.edit:
+        n = ctx.voices.get(b["id"], 0)
+        waiting = (f'<p class="wb-edit-warn">{n} Stimme{"n" if n != 1 else ""} warte{"n" if n != 1 else "t"} auf '
+                   f'Ihre Freigabe – im Reiter „Stimmen“.</p>' if n else "")
+        on = bool(b.get("collect"))
+        chip = (f'<label class="wb-edit-chip"><input type="checkbox" data-wb-flag="collect"{" checked" if on else ""}>'
+                ' Besucher dürfen eine eigene Stimme abgeben</label>')
+        if not on:
+            return f'<div class="wb-voice-edit">{chip}</div>'
+        return ('<div class="wb-voice-edit"><span class="wb-btn wb-btn-ghost">Eigene Stimme abgeben</span>' + chip
+                + queue_chip(ctx, b, "Neue Stimmen gehen als Vorgang in: ")
+                + '<p class="wb-muted">Neue Stimmen erscheinen erst, wenn Sie sie im Reiter „Stimmen“ '
+                  'freigeben.</p>' + waiting + "</div>")
+    if not b.get("collect"):
+        return ""
+    L = VOICE_LIMITS
+    opts = '<option value="">keine Angabe</option>' + "".join(
+        f'<option value="{k}">{"★" * int(k)} {STAR_WORDS[k]}</option>' for k in ("5", "4", "3", "2", "1"))
+    return ('<details class="wb-voice"><summary class="wb-btn wb-btn-ghost">Eigene Stimme abgeben</summary>'
+            f'<form class="wb-form" method="post" action="{VOICE_ACTION}">'
+            f'<input type="hidden" name="p" value="{esc(ctx.slug)}">'
+            f'<input type="hidden" name="b" value="{esc(b["id"])}">'
+            '<div class="wb-hp" aria-hidden="true"><label>Bitte leer lassen '
+            '<input name="website" tabindex="-1" autocomplete="off"></label></div>'
+            f'<label class="wb-fl"><span>Ihr Name</span><input name="name" required maxlength="{L["name"]}" '
+            'autocomplete="name"></label>'
+            f'<label class="wb-fl"><span>Wer Sie sind (freiwillig, z. B. Mitglied, Gast)</span>'
+            f'<input name="role" maxlength="{L["role"]}"></label>'
+            f'<label class="wb-fl"><span>Sterne (freiwillig)</span><select name="stars">{opts}</select></label>'
+            f'<label class="wb-fl"><span>Ihre Stimme</span><textarea name="text" required rows="4" '
+            f'maxlength="{L["text"]}"></textarea></label>'
+            f'<label class="wb-consent"><input type="checkbox" name="consent" value="1" required> '
+            f'<span>{consent}</span></label>'
+            '<button class="wb-btn" type="submit">Absenden</button></form></details>')
+
+
 def b_quotes(ctx, b, first):
     items = b.get("items") or []
     rows = []
     for i, it in items_of(ctx, b, ("text",)):
         p = f"items.{i}."
-        rows.append('<li><figure class="wb-q"><blockquote>'
+        st = stars_select(ctx, p + "stars", it.get("stars")) if ctx.edit else stars(it.get("stars"))
+        rows.append('<li><figure class="wb-q">' + st + '<blockquote>'
                     + field(ctx, "div", it.get("text"), p + "text", "Was hat die Person gesagt?", "", False)
                     + "</blockquote><figcaption>" + field(ctx, "strong", it.get("name"), p + "name", "Name")
                     + field(ctx, "span", it.get("role"), p + "role", "z. B. Mitglied seit 2015", "wb-muted")
                     + "</figcaption></figure>" + items_tools(ctx, i, len(items)) + "</li>")
-    return ('<div class="wb-wrap">' + block_head(ctx, b, "Das sagen andere")
-            + f'<ul class="wb-quotes wb-quotes-{model.variant(b)}">{"".join(rows)}</ul>'
-            + add_item(ctx, "Stimme") + "</div>")
+    ul = f'<ul class="wb-quotes wb-quotes-{model.variant(b)}">{"".join(rows)}</ul>' if rows else ""
+    return ('<div class="wb-wrap">' + block_head(ctx, b, "Das sagen andere") + ul
+            + add_item(ctx, "Stimme") + voice_form(ctx, b) + "</div>")
 
 
 def long_date(d):
@@ -592,7 +664,7 @@ ESSENTIAL = {"features": ("title", "text"), "gallery": ("image",), "faq": ("ques
 
 def is_empty(b):
     """Ein Baustein ohne Text, Bild und Eintrag erscheint öffentlich nicht."""
-    if b["type"] == "form":
+    if b["type"] == "form" or (b["type"] == "quotes" and b.get("collect")):
         return False          # das Formular selbst ist der Inhalt
     if b["type"] in ESSENTIAL:
         need = ESSENTIAL[b["type"]]
@@ -870,6 +942,20 @@ def checks(site, page, site_url="", cases=None):
             gone = [b["queue"] for b in forms if b.get("queue") and b["queue"] not in (cases.get("queues") or {})]
             out.append(("warn", f"Eingang „{gone[0]}“ gibt es nicht – Nachrichten landen im Standard-Eingang.")
                        if gone else ("ok", "Nachrichten aus dem Formular werden Vorgänge"))
+    voices = [b for b in page["blocks"] if b["type"] == "quotes" and b.get("collect")]
+    if voices and cases is not None:
+        if not cases.get("ok"):
+            out.append(("warn", "Neue Stimmen werden gerade keine Vorgänge – Sie sehen sie trotzdem im Reiter "
+                                "„Stimmen“."))
+        else:
+            gone = [b["queue"] for b in voices if b.get("queue") and b["queue"] not in (cases.get("queues") or {})]
+            out.append(("warn", f"Eingang „{gone[0]}“ gibt es nicht – neue Stimmen landen im Standard-Eingang.")
+                       if gone else ("ok", "Neue Stimmen werden Vorgänge und warten auf Ihre Freigabe"))
+    if page["slug"] == "datenschutz" and any(b["type"] == "quotes" and b.get("collect")
+                                             for p in site["pages"] for b in p["blocks"]):
+        txt = " ".join((b.get("text") or "") + " " + (b.get("title") or "") for b in page["blocks"]).lower()
+        if "stimme" not in txt and "bewertung" not in txt:
+            out.append(("warn", "Besucher können Stimmen abgeben – die Datenschutzerklärung sollte das nennen."))
     if page["slug"] == "datenschutz" and any(b["type"] == "form" for p in site["pages"] for b in p["blocks"]):
         txt = " ".join((b.get("text") or "") + " " + (b.get("title") or "") for b in page["blocks"])
         if "formular" not in txt.lower():
@@ -1002,12 +1088,16 @@ font-family:var(--fh);color:var(--p);line-height:1.1;margin-top:8px}.wb-pr-dots{
 .wb-q blockquote p{margin:0 0 .6em}.wb-q figcaption strong{display:block}
 .wb-quotes-big{grid-template-columns:1fr;max-width:820px;margin:0 auto}.wb-quotes-big .wb-q{background:none;text-align:center;padding:10px 0}
 .wb-quotes-big blockquote{font-family:var(--fh);font-size:clamp(1.3rem,2.6vw,1.8rem);line-height:1.4}
+.wb-stars{margin:0 0 10px;color:var(--a);letter-spacing:.12em;font-size:1.1rem}.wb-stars span{opacity:.25}
+.wb-btn-ghost{background:transparent;color:var(--p);border:2px solid currentColor;cursor:pointer}
+.wb-voice{margin-top:28px}.wb-voice>summary{list-style:none;display:inline-block}.wb-voice>summary::-webkit-details-marker{display:none}
+.wb-voice[open]>summary{margin-bottom:8px}.wb-voice .wb-form{max-width:620px}.wb-voice-edit{margin-top:24px}
 .wb-news{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
 .wb-news-i{padding:26px;border-radius:var(--r);border:1px solid var(--line);background:var(--bg);color:var(--ink);height:100%}
 .wb-news-i time{display:block;font-size:.85rem;color:var(--a);font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
 .wb-form{display:grid;gap:14px;margin-top:8px}.wb-fl{display:grid;gap:4px;font-weight:600;font-size:.95rem}
-.wb-fl input,.wb-fl textarea{font:inherit;font-weight:400;padding:12px 14px;border:1px solid #cbd5e1;
-border-radius:10px;background:#fff;color:#0f172a;width:100%}.wb-fl input:focus,.wb-fl textarea:focus{outline:3px solid
+.wb-fl input,.wb-fl textarea,.wb-fl select{font:inherit;font-weight:400;padding:12px 14px;border:1px solid #cbd5e1;
+border-radius:10px;background:#fff;color:#0f172a;width:100%}.wb-fl input:focus,.wb-fl textarea:focus,.wb-fl select:focus{outline:3px solid
 color-mix(in srgb,var(--p) 35%,transparent);border-color:var(--p)}
 .wb-consent{display:flex;gap:10px;align-items:flex-start;font-size:.95rem;color:var(--mut)}
 .wb-consent input{margin-top:5px;width:18px;height:18px;flex:none}.wb-form .wb-btn{justify-self:start;border:0;

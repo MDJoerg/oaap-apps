@@ -56,7 +56,7 @@ ITEM_FIELDS = {
     "pricing": {"name": "line", "price": "line", "note": "line", "features": "text"},
     "hours": {"days": "line", "time": "line"},
     "stats": {"value": "line", "label": "line"},
-    "quotes": {"text": "text", "name": "line", "role": "line"},
+    "quotes": {"text": "text", "name": "line", "role": "line", "stars": "stars"},
     "news": {"date": "date", "title": "line", "text": "text"},
 }
 BLOCKS = {
@@ -91,8 +91,10 @@ BLOCKS = {
               "fields": {"title": "line", "items": "items", "note": "text"}},
     "stats": {"label": "Zahlen", "hint": "Mitglieder, Jahre, Projekte",
               "fields": {"title": "line", "items": "items"}},
-    "quotes": {"label": "Stimmen", "hint": "Was andere über uns sagen",
-               "fields": {"title": "line", "items": "items"}},
+    # 0.7.0: collect = Besucher dürfen selbst eine Stimme abgeben; sie wird ein Vorgang
+    # (queue wie beim Formular) und erscheint erst, wenn die Administration sie freigibt.
+    "quotes": {"label": "Stimmen", "hint": "Was andere über uns sagen, mit Sternen",
+               "fields": {"title": "line", "items": "items", "collect": "flag", "queue": "queue"}},
     "news": {"label": "Neuigkeiten", "hint": "Berichte und Meldungen",
              "fields": {"title": "line", "items": "items"}},
     # 0.3.0: was ein Besucher abschickt, wird ein Vorgang im Mandanten (queue = Eingang
@@ -163,7 +165,8 @@ def new_block(kind):
     b = {"id": new_id(), "type": kind}
     for f, art in BLOCKS[kind]["fields"].items():
         b[f] = ([sample_item(kind) for _ in range(BLANK_ITEMS.get(kind, 1))] if art == "items"
-                else None if art == "image" else CHOICES[f][0] if art == "choice" else "")
+                else None if art == "image" else CHOICES[f][0] if art == "choice"
+                else False if art == "flag" else "")
     if kind in VARIANTS:
         b["variant"] = VARIANTS[kind][0][0]
     if kind == "features":
@@ -265,6 +268,26 @@ def clean_image(v):
     return {"src": src, "src_small": small or src, "w": w, "h": h, "alt": clean_line(v.get("alt"))}
 
 
+def clean_flag(v):
+    if v in (True, False):
+        return v
+    if v in ("1", "true", 1):
+        return True
+    if v in ("0", "false", "", 0, None):
+        return False
+    raise OpError("Ungültige Angabe (ja oder nein).")
+
+
+def clean_stars(v):
+    """"" = ohne Sterne, sonst "1" bis "5"."""
+    v = str(v if v is not None else "").strip()
+    if v in ("", "0"):
+        return ""
+    if v not in ("1", "2", "3", "4", "5"):
+        raise OpError("Sterne: 1 bis 5 oder keine.")
+    return v
+
+
 def clean_queue(v):
     v = clean_line(v)
     if v and not QUEUE_RE.match(v):
@@ -273,7 +296,7 @@ def clean_queue(v):
 
 
 CLEAN = {"line": clean_line, "text": clean_text, "link": clean_link, "date": clean_date,
-         "image": clean_image, "queue": clean_queue}
+         "image": clean_image, "queue": clean_queue, "flag": clean_flag, "stars": clean_stars}
 
 
 # --------------------------------------------------------------- Zugriff

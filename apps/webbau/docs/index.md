@@ -83,6 +83,24 @@ die Nachricht in seiner Arbeitsliste und antwortet dem Besucher per E-Mail.
 - Gegen Werbung und Programme ist das Formular gebremst: ein unsichtbares Köderfeld, wenige
   Nachrichten je Absender, höchstens drei Links.
 
+## Stimmen und Sterne
+
+Im Baustein **Stimmen** zeigen Sie, was andere über Sie sagen – auf Wunsch mit 1 bis 5
+Sternen (Auswahl über dem Text).
+
+Setzen Sie im Baustein den Haken **„Besucher dürfen eine eigene Stimme abgeben“**, steht
+darunter der Knopf „Eigene Stimme abgeben“. Besucher schreiben Namen, auf Wunsch wer sie sind
+und wie viele Sterne, dazu ein paar Sätze. Eine E-Mail-Adresse fragen wir nicht ab.
+
+- Nichts erscheint von selbst. Jede neue Stimme wird ein **Vorgang** (im Eingang, den Sie im
+  Baustein wählen) und wartet im Reiter **Stimmen** – die Zahl am Reiter zeigt, wie viele.
+- **Freigeben** setzt die Stimme in den Baustein; sichtbar wird sie mit dem nächsten
+  **Veröffentlichen**. Mit ↶ nehmen Sie das zurück. **Ablehnen** löscht sie.
+- Den Vorgang schließen Sie danach in der App „Vorgänge“.
+- Nennen Sie die Stimmen in Ihrer Datenschutzerklärung; die Ampel erinnert daran.
+- Links in einer Stimme nehmen wir nicht an; gegen Programme gelten dieselben Bremsen wie beim
+  Kontaktformular.
+
 ## Termine aus dem Chat
 
 Unter **Assistenten** im Portal gibt es die Karte „Termine der Webseite“. Sie richtet einen

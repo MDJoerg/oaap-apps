@@ -109,6 +109,35 @@
       .then(function () { setStatus("saved", "Fassung geholt"); show(state.page); }, function () {});
   });
 
+  // ----------------------------------------------------------- Stimmen (0.7.0)
+  function loadVoices() {
+    fetch("/edit/api/voices", {credentials: "same-origin"}).then(function (r) { return r.json(); })
+      .then(function (j) { renderVoices(j.voices || []); }, function () {});
+  }
+  function renderVoices(vs) {
+    var n = $("voicen"); n.hidden = !vs.length; n.textContent = vs.length;
+    $("voices").innerHTML = vs.length ? vs.map(function (v) {
+      var st = +v.stars ? '<span class="wb-vstars" aria-label="' + v.stars + ' von 5 Sternen">' +
+        "★★★★★".slice(0, +v.stars) + "</span> " : "";
+      return '<li><div class="wb-vhead"><b>' + esc(v.name) + "</b>" + (v.role ? " · " + esc(v.role) : "") +
+        '<small>' + esc(fmt(v.at)) + " · " + esc(v.where) + "</small></div>" +
+        "<p>" + st + esc(v.text) + "</p>" +
+        '<div class="wb-vact">' + (v.ok ? '<button type="button" class="oaap-btn oaap-btn-primary" data-vok="' + esc(v.id) +
+        '">Freigeben</button>' : "") + '<button type="button" class="oaap-btn" data-vno="' + esc(v.id) + '">Ablehnen</button></div></li>';
+    }).join("") : '<li class="wb-muted">Keine Stimme wartet auf Freigabe.</li>';
+  }
+  $("voices").addEventListener("click", function (e) {
+    var ok = e.target.dataset.vok, no = e.target.dataset.vno;
+    if (!ok && !no) return;
+    if (no && !confirm("Diese Stimme ablehnen? Sie wird gelöscht und erscheint nicht.")) return;
+    settle().then(function () { return post("/edit/api/voice", {id: ok || no, action: ok ? "accept" : "reject"}); })
+      .then(function (j) {
+        renderVoices(j.voices || []);
+        setStatus("saved", ok ? "Freigegeben – erscheint nach dem Veröffentlichen" : "Abgelehnt");
+        if (ok) reloadFrame();
+      }, function () { loadVoices(); });
+  });
+
   // ----------------------------------------------------------- Palette
   var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍",
                features: "▦", gallery: "🖼", faq: "?", pricing: "€", hours: "🕑", stats: "#", quotes: "❝", news: "📰"};
@@ -386,6 +415,7 @@
       if (b.dataset.tab === "design") renderDesign();
       if (b.dataset.tab === "seen") renderSeen();
       if (b.dataset.tab === "versions") loadVersions();
+      if (b.dataset.tab === "voices") loadVoices();
     });
   });
   document.querySelectorAll("[data-dev]").forEach(function (b) {
@@ -589,4 +619,5 @@
     var skip = false; try { skip = localStorage.getItem("wb-start-skip") === "1"; } catch (x) {}
     if (BOOT.fresh && !skip) Wizard.open();
   });
+  loadVoices();
 })();
