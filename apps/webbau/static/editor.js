@@ -18,6 +18,7 @@
       .then(function (r) { return r.json().then(function (j) {
         if (!r.ok) { setStatus("error", j.error); throw new Error(j.error); }
         if (j.history) takeHistory(j.history);
+        if (j.indexnow !== undefined) state.indexnow = j.indexnow;
         setStatus("saved"); if (j.site) take(j.site, j.checks); return j; }); });
   }
   function op(o) { o.page = o.page === undefined ? state.page : o.page; return post("/edit/api/op", o); }
@@ -258,6 +259,93 @@
     });
   }
 
+  // ----------------------------------------------------------- Sichtbarkeit
+  var VIS = {search: true, ai: "yes", share_image: null, indexnow: false, indexnow_key: "", verify_google: "", verify_bing: ""};
+  function vis() { var v = {}, s = state.site.visibility || {}; for (var k in VIS) v[k] = k in s ? s[k] : VIS[k]; return v; }
+  function firstImage(p) {
+    for (var i = 0; i < p.blocks.length; i++) {
+      var b = p.blocks[i]; if (b.image) return b.image;
+      var its = b.items || []; for (var j = 0; j < its.length; j++) if (its[j].image) return its[j].image;
+    }
+    return null;
+  }
+  function host() { try { return new URL(BOOT.site_url).host; } catch (e) { return "ihre-seite.de"; } }
+  function renderSeen() {
+    var v = vis(), d = state.site.design, home = state.site.pages[0];
+    var img = v.share_image || firstImage(home) || d.logo;
+    var from = v.share_image ? "eigenes Bild" : firstImage(home) ? "erstes Bild der Startseite" : d.logo ? "Logo" : "";
+    var pub = state.site.published, live = pub && pub.rev === state.site.rev;
+    var ix = state.indexnow;
+    var base = BOOT.site_url || "";
+    $("seenform").innerHTML =
+      '<p class="wb-hint">Wer Ihre Seite finden und lesen darf. Änderungen gelten ab dem nächsten „Veröffentlichen“.</p>' +
+      '<div class="wb-lbl">Suchmaschinen</div>' +
+      '<label class="wb-check"><input type="checkbox" name="search"' + (v.search ? " checked" : "") + '> Die Seite darf bei Google, Bing &amp; Co. erscheinen</label>' +
+      (v.search ? "" : '<p class="wb-warn">Aus: Suchmaschinen und KI-Dienste werden ausgesperrt – gut, solange die Seite noch im Aufbau ist.</p>') +
+      '<div class="wb-lbl">KI-Assistenten <small class="wb-muted">ChatGPT, Claude, Perplexity, Gemini …</small></div>' +
+      '<div class="wb-ai"' + (v.search ? "" : ' aria-disabled="true"') + '>' + BOOT.ai_modes.map(function (m) {
+        return '<button type="button" class="wb-ai-opt' + (v.ai === m[0] ? " on" : "") + '" data-ai="' + m[0] + '"' + (v.search ? "" : " disabled") + '>' +
+          '<b>' + esc(m[1]) + '</b><small>' + esc(m[2]) + '</small></button>';
+      }).join("") + '</div>' +
+      '<p class="wb-hint">Seriöse Dienste halten sich an diese Bitte (robots.txt); ein Schloss ist sie nicht.' +
+      (v.ai !== "no" && v.search ? ' Für sie liegt eine kurze Übersicht der Seite unter <code>/llms.txt</code>.' : "") + '</p>' +
+      '<div class="wb-lbl">Bild für geteilte Links</div>' +
+      '<div class="wb-share"><div class="wb-share-img">' + (img ? '<img src="/edit/media/' + esc(img.src_small) + '" alt="">' : '<span>kein Bild</span>') + '</div>' +
+      '<div class="wb-share-txt"><small>' + esc(host()) + '</small><b>' + esc(d.site_name) + '</b><span>' + esc(home.description || "") + '</span></div></div>' +
+      '<p class="wb-hint">So sieht ein Link auf Ihre Startseite in WhatsApp, Signal, LinkedIn oder Mastodon aus' +
+      (from ? " (" + from + ")" : "") + '. Ein eigenes Bild wird auf 1200 × 630 zugeschnitten.</p>' +
+      '<div class="wb-row"><button type="button" class="oaap-btn" id="shareimg">' + (v.share_image ? "Anderes Bild" : "Eigenes Bild wählen") + '</button>' +
+      (v.share_image ? '<button type="button" class="oaap-btn" id="noshare">Entfernen</button>' : "") + '</div>' +
+      '<div class="wb-lbl">Sofort Bescheid geben</div>' +
+      '<label class="wb-check"><input type="checkbox" name="indexnow"' + (v.indexnow ? " checked" : "") + (v.search ? "" : " disabled") +
+      '> Nach dem Veröffentlichen Suchmaschinen melden, was neu ist (IndexNow)</label>' +
+      '<p class="wb-hint">Bing (und was Bing nutzt, etwa DuckDuckGo), Yandex und Seznam sehen Änderungen dann in Minuten statt Tagen. Gesendet werden nur die Adressen. Google nimmt nicht teil.' +
+      (ix && v.indexnow ? '<br>Zuletzt: ' + esc(fmt(ix.at)) + " · " + ix.count + " Adresse(n) · " + '<span class="' + (ix.ok ? "wb-ok" : "wb-bad") + '">' + esc(ix.says) + "</span>" : "") + '</p>' +
+      '<details class="wb-more"' + (v.verify_google || v.verify_bing ? " open" : "") + '><summary>Für Fortgeschrittene</summary>' +
+      '<label>Google Search Console: Bestätigungscode<input name="verify_google" value="' + esc(v.verify_google) + '" placeholder="Code oder &lt;meta …&gt; einfügen"></label>' +
+      '<label>Bing Webmaster Tools: Bestätigungscode<input name="verify_bing" value="' + esc(v.verify_bing) + '" placeholder="Code oder &lt;meta …&gt; einfügen"></label>' +
+      '<p class="wb-hint">Damit beweisen Sie Google oder Bing, dass die Seite Ihnen gehört, und sehen dort, wie oft sie gefunden wird.</p>' +
+      (live && base ? '<p class="wb-hint">Ansehen: <a href="/robots.txt" target="_blank" rel="noopener">robots.txt</a> · ' +
+        '<a href="/sitemap.xml" target="_blank" rel="noopener">sitemap.xml</a>' +
+        (v.ai !== "no" && v.search ? ' · <a href="/llms.txt" target="_blank" rel="noopener">llms.txt</a>' : "") + '</p>' : "") +
+      '</details>';
+    var f = $("seenform");
+    f.querySelectorAll("input").forEach(function (inp) {
+      inp.addEventListener("change", function () {
+        var o = {op: "set_visibility", page: ""};
+        o[inp.name] = inp.type === "checkbox" ? inp.checked : inp.value;
+        op(o).then(renderSeen, renderSeen);
+      });
+    });
+    f.querySelectorAll(".wb-ai-opt").forEach(function (b) {
+      b.addEventListener("click", function () { op({op: "set_visibility", page: "", ai: b.dataset.ai}).then(renderSeen); });
+    });
+    $("shareimg").addEventListener("click", function () {
+      var inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/png,image/webp,image/jpeg";
+      inp.onchange = function () {
+        var file = inp.files[0]; if (!file) return;
+        createImageBitmap(file).then(function (bmp) {
+          // füllend zuschneiden, Mitte bleibt: 1200 × 630 und 600 × 315, als JPEG (kennt jeder Messenger)
+          function cut(w, h) {
+            var c = document.createElement("canvas"); c.width = w; c.height = h;
+            var s = Math.max(w / bmp.width, h / bmp.height), dw = bmp.width * s, dh = bmp.height * s;
+            var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+            g.drawImage(bmp, (w - dw) / 2, (h - dh) / 2, dw, dh);
+            return c.toDataURL("image/jpeg", 0.86).split(",")[1];
+          }
+          return post("/edit/api/upload", {large: cut(1200, 630), small: cut(600, 315), w: 1200, h: 630});
+        }).then(function (j) {
+          j.image.alt = state.site.design.site_name;
+          return op({op: "set_visibility", page: "", share_image: j.image});
+        }).then(renderSeen, function () { setStatus("error", "Das Bild ließ sich nicht lesen."); });
+      };
+      inp.click();
+    });
+    if ($("noshare")) $("noshare").addEventListener("click", function () {
+      op({op: "set_visibility", page: "", share_image: null}).then(renderSeen);
+    });
+  }
+
   // ----------------------------------------------------------- Veröffentlichen
   function renderPub() {
     var pub = state.site.published;
@@ -275,6 +363,10 @@
     setTimeout(function () {
       post("/edit/api/publish", {}).then(function (j) {
         setStatus("saved", "Veröffentlicht"); if (j.versions) renderVersions(j.versions);
+        if (vis().indexnow && vis().search) setTimeout(function () {    // IndexNow meldet im Hintergrund
+          fetch("/edit/api/site", {credentials: "same-origin"}).then(function (r) { return r.json(); })
+            .then(function (k) { state.indexnow = k.indexnow || null; renderAll(); });
+        }, 2500);
       });
     }, 300);
   });
@@ -283,6 +375,7 @@
     if (!state.site) return;
     renderPages(); renderPageForm(); renderPub();
     if (document.querySelector('[data-panel="design"]:not([hidden])') && !document.activeElement.closest("#designform")) renderDesign();
+    if (document.querySelector('[data-panel="seen"]:not([hidden])') && !document.activeElement.closest("#seenform")) renderSeen();
   }
 
   // ----------------------------------------------------------- Reiter, Geräte
@@ -291,6 +384,7 @@
       document.querySelectorAll(".wb-side-tabs button").forEach(function (x) { x.setAttribute("aria-selected", String(x === b)); });
       document.querySelectorAll("[data-panel]").forEach(function (s) { s.hidden = s.dataset.panel !== b.dataset.tab; });
       if (b.dataset.tab === "design") renderDesign();
+      if (b.dataset.tab === "seen") renderSeen();
       if (b.dataset.tab === "versions") loadVersions();
     });
   });
@@ -490,6 +584,7 @@
 
   renderPalette();
   fetch("/edit/api/site", {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (j) {
+    state.indexnow = j.indexnow || null;
     take(j.site, j.checks); if (j.history) takeHistory(j.history); show(state.page);
     var skip = false; try { skip = localStorage.getItem("wb-start-skip") === "1"; } catch (x) {}
     if (BOOT.fresh && !skip) Wizard.open();

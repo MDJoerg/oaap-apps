@@ -65,6 +65,26 @@ nicht im Store-Katalog.
   (Stil „Klar“, erste Ansicht). Organisation in den strukturierten Daten je Thema
   (SportsOrganization, LocalBusiness, Restaurant).
 
+- **Sichtbarkeit (0.6.0):** eigener Reiter, gilt ab dem nächsten Veröffentlichen
+  (`site.visibility`, `model.vis()` mit Vorgaben für ältere Seiten, Op `set_visibility`,
+  rückgängig zu machen). **Suchmaschinen** ja/nein (nein = Baustelle: `Disallow: /`, `noindex`
+  auf jeder Seite, keine Sitemap, keine llms.txt). **KI-Assistenten**: „Ja, gern“ /
+  „Nur für Antworten“ (Trainings-Crawler wie GPTBot, ClaudeBot, Google-Extended, CCBot gesperrt,
+  Antwort-Abrufer wie OAI-SearchBot, Claude-User, PerplexityBot erlaubt) / „Nein“ (beide Listen,
+  `render.AI_TRAIN` + `AI_ANSWER`, dieselben Namen und Zwecke wie der Schalter „KI-Abrufer“ der
+  Plattform, RFC-0140). robots.txt wird beim Veröffentlichen geschrieben. Ist der Schalter am
+  Tor an, beantwortet das Tor /robots.txt selbst und weist die Abrufer mit 403 ab – das gilt
+  dann zusätzlich und streng; die App-Einstellung ist die Bitte der Seite.
+  **/llms.txt** (llmstxt.org): Name, Beschreibung, Seiten mit Adresse, nächste Termine, Kontakt,
+  Impressum/Datenschutz unter „Optional“. **Bild für geteilte Links**: im Browser auf
+  1200 × 630 zugeschnitten (JPEG), sonst erstes Bild der Seite, sonst Logo; dazu
+  `og:image:width/height/alt`, `og:locale`, `twitter:card` (groß nur bei breitem Bild), Vorschau
+  wie in einem Messenger. **Bestätigungscodes** für Google Search Console und Bing (Code oder
+  ganzes `<meta>`-Schnipsel, nur Startseite). **IndexNow** (`webbau/indexnow.py`): Schlüssel
+  als `/<schlüssel>.txt`, nach dem Veröffentlichen gehen die geänderten Adressen (beim ersten
+  Mal alle) im Hintergrund an api.indexnow.org – nur Adressen, kein Inhalt, nur bei https;
+  Ergebnis in `/data/indexnow.json` und im Editor. `WEBBAU_INDEXNOW_URL` lenkt um (Tests).
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in
@@ -92,8 +112,7 @@ py -3 test_webbau.py
 
 ## Offen (vor einem RFC)
 
-Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten. Paket 2 „Sichtbarkeit“
-(llms.txt, KI-Bots ja/nein, Vorschaubild für geteilte Links, IndexNow), Feeds (RSS für
+Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten. Feeds (RSS für
 Neuigkeiten, iCal für Termine), Seitenstatistik und Seiten-Check im Editor, geschützte Seiten
 für Mitglieder und Partner. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
 Mail), eigene Felder je Formular.

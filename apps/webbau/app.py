@@ -14,7 +14,9 @@ legt daraus einen Vorgang im Mandanten an (webbau/forms.py, runtime 2.24). Seit 
 Rückgängig/Wiederholen für jede Änderung am Entwurf (webbau/undo.py) und frühere
 Fassungen, die man in den Entwurf zurückholt. Seit 0.5.0 der Schnellstart: Thema,
 Stil, Name -- eine fertige Seite mit Beispieltexten (webbau/templates.py), dazu
-Stile für das ganze Design und acht weitere Bausteine mit Ansichten.
+Stile für das ganze Design und acht weitere Bausteine mit Ansichten. Seit 0.6.0 die
+Sichtbarkeit: Suchmaschinen ja/nein, KI-Dienste ja/nur für Antworten/nein (robots.txt,
+/llms.txt), ein Bild für geteilte Links, Bestätigungscodes und IndexNow (webbau/indexnow.py).
 
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
@@ -31,11 +33,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import appframe as af
-from webbau import forms, model, render, templates, undo
+from webbau import forms, indexnow, model, render, templates, undo
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,6 +82,7 @@ OP_LABEL = {"set_field": "Text geändert", "add_block": "Baustein eingefügt", "
             "add_item": "Eintrag hinzugefügt", "delete_item": "Eintrag entfernt", "move_item": "Eintrag verschoben",
             "put_item": "Eintrag geändert", "set_page": "Seite geändert", "add_page": "Seite angelegt",
             "delete_page": "Seite gelöscht", "move_page": "Seite verschoben", "set_design": "Design geändert"}
+OP_LABEL["set_visibility"] = "Sichtbarkeit geändert"
 FIELD_LABEL = {"variant": "Ansicht geändert", "bg": "Hintergrund geändert"}
 
 
@@ -93,7 +96,7 @@ def op_key(op):
     """Tippen in demselben Feld ist ein Schritt."""
     if op.get("op") == "set_field":
         return f"f|{op.get('page')}|{op.get('block')}|{op.get('path')}"
-    if op.get("op") in ("set_page", "set_design"):
+    if op.get("op") in ("set_page", "set_design", "set_visibility"):
         return f"{op['op']}|{op.get('page')}|" + ",".join(sorted(k for k in op if k not in ("op", "page", "rev")))
     return None
 
@@ -165,7 +168,9 @@ def from_template(body):
 
 def start(body):
     """Eine Vorlage in den Entwurf holen (unter LOCK) -- Rückgängig holt den alten zurück."""
-    new = undo.with_content(load_site(), from_template(body))
+    tpl = from_template(body)
+    tpl.pop("visibility", None)              # eine neue Vorlage schaltet die Sichtbarkeit nicht um
+    new = undo.with_content(load_site(), tpl)
     label = "Vorlage „" + templates.THEMES[body["theme"]]["label"] + "“ übernommen"
     commit(new, None, label)
     return new
@@ -267,9 +272,18 @@ def publish(s, by):
         src = p("media", name)
         if os.path.exists(src):
             shutil.copyfile(src, os.path.join(new, "img", name))
-    sm = render.sitemap(s, url)
+    v = model.vis(s)
+    sm = render.sitemap(s, url) if v["search"] else ""
     if sm:
         write_atomic(os.path.join(new, "sitemap.xml"), sm)
+    write_atomic(os.path.join(new, "robots.txt"), render.robots_txt(s, url))
+    llms = render.llms_txt(s, url)
+    if llms:
+        write_atomic(os.path.join(new, "llms.txt"), llms)
+    ping = []
+    if v["indexnow"] and v["search"] and v["indexnow_key"]:
+        write_atomic(os.path.join(new, v["indexnow_key"] + ".txt"), v["indexnow_key"])
+        ping = changed_urls(s, url, new, p("public"), v["indexnow_key"])
     old = p("public.old")
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(p("public")):
@@ -291,7 +305,32 @@ def publish(s, by):
         os.remove(p("history", old_v))
     s = dict(s, published={"rev": s["rev"], "at": at, "by": by})
     save_site(s)
+    PINGER.later(url, v["indexnow_key"], ping)
     return s
+
+
+def changed_urls(s, url, new, old, key):
+    """Die Adressen, deren Seite sich geändert hat, neu ist oder wegfiel. Ist der
+    Schlüssel neu (noch nicht öffentlich), alle -- dann kennt die Suchmaschine noch nichts."""
+    href = lambda slug: url + "/" + (slug + "/" if slug else "")           # noqa: E731
+    fresh_key = not os.path.exists(os.path.join(old, key + ".txt"))
+    out = []
+    for page in s["pages"]:
+        rel = os.path.join(page["slug"], "index.html") if page["slug"] else "index.html"
+        try:
+            with open(os.path.join(old, rel), "rb") as a, open(os.path.join(new, rel), "rb") as b:
+                same = a.read() == b.read()
+        except OSError:
+            same = False
+        if fresh_key or not same:
+            out.append(href(page["slug"]))
+    slugs = {pg["slug"] for pg in s["pages"]}
+    try:
+        gone = [n for n in os.listdir(old) if os.path.isdir(os.path.join(old, n)) and n != "img"
+                and model.SLUG_RE.match(n) and n not in slugs]
+    except OSError:
+        gone = []
+    return out + [href(n) for n in sorted(gone)]
 
 
 # ------------------------------------------------------------------ Editor
@@ -301,7 +340,8 @@ def editor_page(s):
                                   for k, v in model.BLOCKS.items()],
                        "fonts": [[k, v[0]] for k, v in model.FONTS.items()],
                        "presets": model.PRESETS, "site_url": site_url(),
-                       "templates": templates.catalog(), "fresh": fresh(s)}, ensure_ascii=False)
+                       "templates": templates.catalog(), "fresh": fresh(s),
+                       "ai_modes": model.AI_MODES}, ensure_ascii=False)
     body = f"""
 <div class="wb-ed">
   <aside class="wb-side">
@@ -310,6 +350,7 @@ def editor_page(s):
       <button type="button" data-tab="page">Seite</button>
       <button type="button" data-tab="pages">Seiten</button>
       <button type="button" data-tab="design">Design</button>
+      <button type="button" data-tab="seen">Sichtbarkeit</button>
       <button type="button" data-tab="versions">Fassungen</button>
     </nav>
     <section data-panel="blocks"><p class="wb-hint">Ziehen Sie einen Baustein auf die Seite – oder klicken
@@ -320,6 +361,7 @@ def editor_page(s):
       <form id="addpage" class="wb-row"><input name="title" placeholder="Neue Seite, z. B. Training" required>
       <button class="oaap-btn">Anlegen</button></form></section>
     <section data-panel="design" hidden><div id="designform"></div></section>
+    <section data-panel="seen" hidden><div id="seenform"></div></section>
     <section data-panel="versions" hidden><p class="wb-hint">Jedes Veröffentlichen legt eine Fassung ab (die
       letzten 20). Holen Sie eine in den Entwurf, sehen Sie sie an und veröffentlichen Sie sie – oder machen Sie
       es mit „Rückgängig“ wieder weg.</p><ul class="wb-versions" id="versions"></ul></section>
@@ -362,6 +404,7 @@ def denied_page():
 
 # ------------------------------------------------------------------- HTTP
 CTYPES = {".html": "text/html; charset=utf-8", ".xml": "application/xml; charset=utf-8",
+          ".txt": "text/plain; charset=utf-8",
           ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
           ".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png"}
 
@@ -411,10 +454,15 @@ class Handler(BaseHTTPRequestHandler):
     # -------------------------------------------------------- öffentlich
     def public(self, path, head_only=False):
         root = p("public")
-        if path in ("/robots.txt",):
-            sm = site_url()
-            txt = "User-agent: *\nAllow: /\nDisallow: /edit/\n" + (f"Sitemap: {sm}/sitemap.xml\n" if sm else "")
-            return self.send(200, txt, "text/plain; charset=utf-8", {"Cache-Control": "max-age=3600"}, head_only)
+        if path == "/robots.txt":
+            if self.file(os.path.join(root, "robots.txt"), "max-age=300", head_only):
+                return
+            return self.send(200, render.robots_txt(None, site_url()), "text/plain; charset=utf-8",
+                             {"Cache-Control": "max-age=300"}, head_only)
+        if path == "/llms.txt" or KEY_PATH.match(path):
+            if self.file(os.path.join(root, path[1:]), "max-age=300", head_only):
+                return
+            return self.send(404, "Nicht gefunden.", "text/plain; charset=utf-8", head_only=head_only)
         if not os.path.isdir(root):
             return self.send(200, render.render_placeholder(), extra={"Cache-Control": "no-store"},
                              head_only=head_only)
@@ -546,7 +594,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/edit/api/site":
             s = load_site()
             return self.json(200, {"site": s, "checks": self.all_checks(s), "site_url": site_url(),
-                                   "history": UNDO.counts()})
+                                   "history": UNDO.counts(), "indexnow": PINGER.status()})
         if path == "/edit/api/versions":
             return self.json(200, {"versions": versions()})
         if path == "/edit/template-preview":
@@ -620,7 +668,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/edit/api/publish":
                     s = publish(load_site(), w["user"])
                     return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts(),
-                                           "versions": versions()})
+                                           "versions": versions(), "indexnow": PINGER.status()})
         except model.OpError as e:
             return self.json(400, {"error": str(e)})
         return self.json(404, {"error": "Unbekannt."})
@@ -631,6 +679,8 @@ DOOR = door.build(sys.modules[__name__])
 CASES = forms.Cases(os.environ.get("OAAP_CASES_URL", ""), os.environ.get("OAAP_CASES_KEY", ""), p("outbox"))
 LIMITER = forms.Limiter()
 UNDO = undo.History(p("undo.json"))
+PINGER = indexnow.Pinger(p("indexnow.json"))
+KEY_PATH = re.compile(r"^/[0-9a-f]{32}\.txt$")
 
 
 def main():

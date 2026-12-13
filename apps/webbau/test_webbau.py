@@ -621,6 +621,188 @@ check("Start ist rückgängig zu machen", [p_["title"] for p_ in json.loads(b)["
       == [p_["title"] for p_ in before["pages"]])
 check("frische Seite", app.fresh(model.empty_site()) and not app.fresh(before))
 
+# ------------------------------------------------------- Sichtbarkeit (0.6.0)
+from webbau import indexnow, undo  # noqa: E402
+v0 = model.empty_site("TV Sicht")
+check("Sichtbarkeit: Vorgaben", model.vis(v0) == model.VISIBILITY and model.vis({"design": {}}) == model.VISIBILITY)
+check("Sichtbarkeit: unbekannte KI-Einstellung", raises(model.apply, v0, {"op": "set_visibility", "ai": "egal"}))
+vg = model.apply(v0, {"op": "set_visibility", "verify_google": '<meta name="google-site-verification" '
+                                                               'content="abcDEF_123-xyz" />'})
+check("Bestätigungscode aus Schnipsel", model.vis(vg)["verify_google"] == "abcDEF_123-xyz")
+check("Bestätigungscode geprüft", raises(model.apply, v0, {"op": "set_visibility", "verify_bing": "a\"><script>"}))
+vk = model.apply(v0, {"op": "set_visibility", "indexnow": True})
+key = model.vis(vk)["indexnow_key"]
+check("IndexNow-Schlüssel", len(key) == 32 and all(c in "0123456789abcdef" for c in key))
+vk2 = model.apply(model.apply(vk, {"op": "set_visibility", "indexnow": False}), {"op": "set_visibility",
+                                                                                 "indexnow": True})
+check("Schlüssel bleibt beim Aus- und Einschalten", model.vis(vk2)["indexnow_key"] == key)
+check("llms.txt reserviert", raises(model.apply, model.apply(v0, {"op": "add_page", "title": "Z"}),
+                                   {"op": "set_page", "page": "z", "slug": "llms.txt"}))
+
+r_yes = render.robots_txt(v0, "https://verein.example")
+check("robots: Vorgabe offen", "GPTBot" not in r_yes and "Sitemap: https://verein.example/sitemap.xml" in r_yes
+      and "Disallow: /edit/" in r_yes)
+va = model.apply(v0, {"op": "set_visibility", "ai": "answers"})
+r_ans = render.robots_txt(va, "")
+check("robots: nur Antworten", "User-agent: GPTBot" in r_ans and "User-agent: ClaudeBot" in r_ans
+      and "OAI-SearchBot" not in r_ans and "Claude-User" not in r_ans and "Sitemap" not in r_ans)
+vn = model.apply(v0, {"op": "set_visibility", "ai": "no"})
+r_no = render.robots_txt(vn, "")
+check("robots: KI nein", "User-agent: OAI-SearchBot" in r_no and "User-agent: GPTBot" in r_no
+      and r_no.index("Disallow: /\n") < r_no.index("User-agent: *"))
+vs = model.apply(v0, {"op": "set_visibility", "search": False})
+check("robots: Baustelle", render.robots_txt(vs, "x").endswith("User-agent: *\nDisallow: /\n"))
+check("robots: nie veröffentlicht", "Allow: /" in render.robots_txt(None, ""))
+
+ls = model.empty_site("TV [Sicht]")
+ls["pages"][0]["description"] = "Handball in\nMusterstadt"
+cb = next(b for b in ls["pages"][0]["blocks"] if b["type"] == "contact")
+cb.update(address="Am Platz 1\n12345 Musterstadt", email="info@tv.example", phone="0123 456", hours="Di 18 Uhr")
+eb = next(b for b in ls["pages"][0]["blocks"] if b["type"] == "events")
+eb["items"] = [{"date": (TODAY + datetime.timedelta(days=3)).isoformat(), "time": "18:00", "title": "Heimspiel",
+                "place": "Halle"},
+               {"date": (TODAY - datetime.timedelta(days=3)).isoformat(), "time": "", "title": "Vorbei", "place": ""}]
+lt = render.llms_txt(ls, "https://verein.example/", TODAY)
+check("llms.txt: Kopf", lt.startswith("# TV (Sicht)\n\n> Handball in Musterstadt\n"), lt[:80])
+check("llms.txt: Seiten mit Adresse", "- [Startseite](https://verein.example/)" in lt
+      and "## Optional\n- [Impressum](https://verein.example/impressum/)" in lt)
+check("llms.txt: nur kommende Termine", "Heimspiel (18:00, Halle)" in lt and "Vorbei" not in lt)
+check("llms.txt: Kontakt", "- Adresse: Am Platz 1, 12345 Musterstadt" in lt and "- E-Mail: info@tv.example" in lt)
+check("llms.txt: aus bei KI nein", render.llms_txt(model.apply(ls, {"op": "set_visibility", "ai": "no"}), "") == "")
+check("llms.txt: aus bei Baustelle", render.llms_txt(model.apply(ls, {"op": "set_visibility", "search": False}),
+                                                     "") == "")
+
+h0 = render.render_page(v0, v0["pages"][0], pub)
+check("Kopf: kein noindex", 'content="noindex"' not in h0 and 'twitter:card" content="summary"' in h0)
+check("Kopf: noindex auf Baustelle", 'content="noindex"' in render.render_page(vs, vs["pages"][1], pub))
+check("Prüfung: Baustelle", any("ausgesperrt" in m for _, m in render.checks(vs, vs["pages"][1], "x")))
+check("Prüfung: kein Teilbild", any("geteilte Links" in m for _, m in render.checks(v0, v0["pages"][0], "x")))
+shimg = {"src": "0123456789abcdef.jpg", "src_small": "0123456789abcdef-s.jpg", "w": 1200, "h": 630, "alt": "TV"}
+vi = model.apply(vg, {"op": "set_visibility", "share_image": shimg})
+hi = render.render_page(vi, vi["pages"][0], pub)
+check("Kopf: Teilbild", 'og:image" content="https://verein.example/img/0123456789abcdef.jpg"' in hi
+      and 'og:image:width" content="1200"' in hi and 'summary_large_image' in hi and 'og:image:alt' in hi)
+check("Kopf: Bestätigung nur Startseite", 'google-site-verification" content="abcDEF_123-xyz"' in hi
+      and "google-site-verification" not in render.render_page(vi, vi["pages"][1], pub))
+check("Kopf: Teilbild auf Unterseite", "0123456789abcdef.jpg" in render.render_page(vi, vi["pages"][1], pub))
+check("Teilbild wird veröffentlicht", "0123456789abcdef-s.jpg" in model.images_in(vi))
+check("Kopf: im Editor nichts davon", "og:image" not in render.render_page(vi, vi["pages"][0], ed))
+check("Prüfung: Teilbild da", not any("geteilte Links" in m for _, m in render.checks(vi, vi["pages"][0], "x")))
+lg = model.apply(v0, {"op": "set_design", "logo": dict(shimg, w=200, h=200)})
+check("Teilbild: sonst Logo", render.share_image(lg, lg["pages"][1])["w"] == 200
+      and 'twitter:card" content="summary"' in render.render_page(lg, lg["pages"][1], pub))
+
+# Rückgängig kennt die Sichtbarkeit, alte Stände lassen sie stehen
+check("Rückgängig: Inhalt mit Sichtbarkeit", undo.content(va)["visibility"]["ai"] == "answers")
+pre = dict(v0); pre.pop("visibility")                       # eine Seite von vor 0.6.0
+h_ = undo.History(os.path.join(TMP, "u-vis.json"))
+after = model.apply(pre, {"op": "set_visibility", "ai": "no"})
+h_.record(pre, after, "k", "Sichtbarkeit geändert")
+back = h_.step(after)
+check("Rückgängig: erste Sichtbarkeit an alter Seite", model.vis(back)["ai"] == "yes" and back["visibility"] is None)
+check("Rückgängig: alter Stand ohne Sichtbarkeit", undo.with_content(va, {"pages": v0["pages"],
+                                                                         "design": v0["design"]})["visibility"]["ai"]
+      == "answers")
+
+# IndexNow gegen eine falsche Gegenstelle
+PINGS = []
+
+
+class FakeIndexNow(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        PINGS.append(json.loads(self.rfile.read(n)))
+        code = 403 if PINGS[-1]["key"] == "f" * 32 else 202
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+isrv = ThreadingHTTPServer(("127.0.0.1", 0), FakeIndexNow)
+threading.Thread(target=isrv.serve_forever, daemon=True).start()
+app.PINGER = indexnow.Pinger(os.path.join(TMP, "indexnow.json"), f"http://127.0.0.1:{isrv.server_address[1]}/indexnow")
+st_ = app.PINGER.send("https://verein.example", "f" * 32, ["https://verein.example/"])
+check("IndexNow: 403 erklärt", not st_["ok"] and "Schlüssel" in st_["says"])
+dead = indexnow.Pinger(os.path.join(TMP, "dead.json"), "http://127.0.0.1:9/x").send("https://a.example", "k", ["u"])
+check("IndexNow: nicht erreichbar", dead["code"] == 0 and not dead["ok"])
+check("IndexNow: nie ohne https", app.PINGER.later("http://verein.example", "k", ["u"]) is None
+      and app.PINGER.later("https://verein.example", "k", []) is None)
+
+# über HTTP: einstellen, veröffentlichen, ausliefern, melden
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+cur = json.loads(b)["site"]
+st, _, b = req("POST", "/edit/api/op", {"op": "set_visibility", "ai": "answers", "indexnow": True}, W)
+j = json.loads(b)
+k2 = j["site"]["visibility"]["indexnow_key"]
+check("HTTP: Sichtbarkeit setzen", st == 200 and j["site"]["visibility"]["ai"] == "answers"
+      and j["history"]["undo_label"] == "Sichtbarkeit geändert")
+st, _, b = req("POST", "/edit/api/op", {"op": "set_visibility", "ai": "no"}, {"X-Webbau": "1"})
+check("HTTP: Sichtbarkeit nur admin", st == 403)
+st, _, b = req("GET", "/robots.txt")
+check("robots vor dem Veröffentlichen unverändert", b"GPTBot" not in b)
+PINGS.clear()
+st, _, b = req("POST", "/edit/api/publish", {}, W)
+check("HTTP: veröffentlicht", st == 200)
+for _ in range(50):
+    if PINGS:
+        break
+    threading.Event().wait(0.05)
+check("IndexNow: alle Adressen beim ersten Mal", PINGS and PINGS[-1]["key"] == k2
+      and PINGS[-1]["host"] == "verein.example" and "https://verein.example/" in PINGS[-1]["urlList"]
+      and PINGS[-1]["keyLocation"] == f"https://verein.example/{k2}.txt", PINGS[-1:] if PINGS else "keine")
+first_n = len(PINGS[-1]["urlList"]) if PINGS else 0
+st, _, b = req("GET", "/robots.txt")
+check("robots nach dem Veröffentlichen", st == 200 and b"User-agent: GPTBot" in b and b"OAI-SearchBot" not in b)
+st, h, b = req("GET", f"/{k2}.txt")
+check("Schlüsseldatei", st == 200 and b.decode() == k2 and h.get("Content-Type", "").startswith("text/plain"))
+st, _, _ = req("GET", "/" + "0" * 32 + ".txt")
+check("fremde Schlüsseldatei 404", st == 404)
+st, h, b = req("GET", "/llms.txt")
+check("llms.txt ausgeliefert", st == 200 and b.startswith(b"# ") and "Seiten" in b.decode())
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+for _ in range(50):
+    if (json.loads(b).get("indexnow") or {}).get("count"):
+        break
+    threading.Event().wait(0.05)
+    st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+ix = json.loads(b)["indexnow"]
+check("IndexNow-Ergebnis im Editor", ix and ix["ok"] and ix["count"] == first_n, ix)
+# nur Geändertes beim zweiten Mal
+home_block = cur["pages"][0]["blocks"][0]["id"]
+req("POST", "/edit/api/op", {"op": "set_field", "page": "", "block": home_block, "path": "title",
+                             "value": "Neu für IndexNow"}, W)
+PINGS.clear()
+req("POST", "/edit/api/publish", {}, W)
+for _ in range(50):
+    if PINGS:
+        break
+    threading.Event().wait(0.05)
+check("IndexNow: nur die geänderte Seite", PINGS and PINGS[-1]["urlList"] == ["https://verein.example/"],
+      PINGS[-1:] if PINGS else "keine")
+# KI nein + Baustelle
+req("POST", "/edit/api/op", {"op": "set_visibility", "search": False}, W)
+PINGS.clear()
+req("POST", "/edit/api/publish", {}, W)
+st, _, b = req("GET", "/robots.txt")
+check("Baustelle: robots sperrt alles", b.endswith(b"User-agent: *\nDisallow: /\n"))
+st, _, _ = req("GET", "/llms.txt")
+st2, _, _ = req("GET", "/sitemap.xml")
+st3, _, _ = req("GET", f"/{k2}.txt")
+check("Baustelle: llms, Sitemap, Schlüssel weg", st == 404 and st2 == 404 and st3 == 404)
+st, _, b = req("GET", "/")
+check("Baustelle: noindex", b'content="noindex"' in b)
+threading.Event().wait(0.3)
+check("Baustelle: keine Meldung", not PINGS)
+st, _, b = req("POST", "/edit/api/undo", {}, W)
+check("Sichtbarkeit rückgängig", json.loads(b)["site"]["visibility"]["search"] is True)
+st, _, b = req("POST", "/edit/api/start", {"theme": "verein", "style": "klar", "name": "TV Vorlage"}, W)
+check("Vorlage lässt die Sichtbarkeit stehen", st == 200 and json.loads(b)["site"]["visibility"]["ai"] == "answers"
+      and json.loads(b)["site"]["visibility"]["indexnow_key"] == k2)
+isrv.shutdown()
+
 fsrv.shutdown()
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)

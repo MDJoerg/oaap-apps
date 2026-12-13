@@ -618,20 +618,34 @@ def render_page(site, page, ctx, noindex=False):
     if desc:
         head.append(f'<meta name="description" content="{esc(desc)}">')
     canonical = (ctx.site_url + "/" + (page["slug"] + "/" if page["slug"] else "")) if ctx.site_url else ""
+    v = model.vis(site)
     if noindex:
         head.append('<meta name="robots" content="noindex">')
     elif not ctx.edit:
+        if not v["search"]:
+            head.append('<meta name="robots" content="noindex">')
         if canonical:
             head.append(f'<link rel="canonical" href="{esc(canonical)}">')
             head.append(f'<meta property="og:url" content="{esc(canonical)}">')
         head.append(f'<meta property="og:title" content="{esc(title)}">')
         head.append('<meta property="og:type" content="website">')
+        head.append('<meta property="og:locale" content="de_DE">')
         head.append(f'<meta property="og:site_name" content="{esc(d["site_name"])}">')
         if desc:
             head.append(f'<meta property="og:description" content="{esc(desc)}">')
-        img = first_image(page)
+        img = share_image(site, page)
         if img and ctx.site_url:
             head.append(f'<meta property="og:image" content="{esc(ctx.site_url + "/img/" + img["src"])}">')
+            head.append(f'<meta property="og:image:width" content="{img["w"]}">'
+                        f'<meta property="og:image:height" content="{img["h"]}">')
+            if img.get("alt"):
+                head.append(f'<meta property="og:image:alt" content="{esc(img["alt"])}">')
+        big = img and ctx.site_url and img["w"] >= 600 and img["w"] >= img["h"] * 1.3
+        head.append(f'<meta name="twitter:card" content="{"summary_large_image" if big else "summary"}">')
+        if not page["slug"]:
+            for k, name in (("verify_google", "google-site-verification"), ("verify_bing", "msvalidate.01")):
+                if v[k]:
+                    head.append(f'<meta name="{name}" content="{esc(v[k])}">')
         head.append(structured(site, page, ctx))
     else:
         head.append('<meta name="robots" content="noindex">')
@@ -706,6 +720,97 @@ def render_placeholder():
             'color:#334155;margin:0}</style></head><body><p>Hier entsteht eine Webseite.</p></body></html>')
 
 
+def share_image(site, page):
+    """Das Bild, das beim Teilen eines Links erscheint: das Vorschaubild der Seite
+    (Sichtbarkeit), sonst das erste Bild der Seite, sonst das Logo."""
+    return model.vis(site)["share_image"] or first_image(page) or site["design"].get("logo")
+
+
+# Bekannte Leser für KI-Dienste. TRAIN sammelt zum Lernen, ANSWER holt eine Seite,
+# um eine Frage mit Quelle zu beantworten. Dieselben Namen und Zwecke wie der Schalter
+# „KI-Abrufer“ der Plattform am Tor (oaap-reference site_stats.AI_ROBOTS, RFC-0140),
+# damit beide dasselbe meinen; ändert sich die Liste dort, hier nachziehen.
+AI_TRAIN = ("GPTBot", "ClaudeBot", "anthropic-ai", "CCBot", "Bytespider", "Amazonbot", "meta-externalagent",
+            "Google-Extended", "cohere-ai", "Applebot-Extended")
+AI_ANSWER = ("OAI-SearchBot", "ChatGPT-User", "Claude-User", "Claude-SearchBot", "PerplexityBot", "Perplexity-User",
+             "MistralAI-User")
+
+
+def robots_txt(site, site_url):
+    """robots.txt der veröffentlichten Fassung; site None = noch nie veröffentlicht."""
+    v = model.vis(site) if site else model.VISIBILITY
+    if not v["search"]:
+        return "# Diese Seite soll (noch) nicht gefunden werden.\nUser-agent: *\nDisallow: /\n"
+    out = []
+    blocked = AI_TRAIN + AI_ANSWER if v["ai"] == "no" else AI_TRAIN if v["ai"] == "answers" else ()
+    if blocked:
+        out.append("# KI-Dienste: " + ("nein" if v["ai"] == "no" else "nur für Antworten, nicht zum Lernen"))
+        out += [f"User-agent: {b}" for b in blocked]
+        out += ["Disallow: /", ""]
+    out += ["User-agent: *", "Allow: /", "Disallow: /edit/"]
+    if site_url:
+        out.append(f"Sitemap: {site_url.rstrip('/')}/sitemap.xml")
+    return "\n".join(out) + "\n"
+
+
+def md(s):
+    """Eine Zeile für Markdown: keine Zeilenumbrüche, keine Klammern, die einen Link brechen."""
+    return " ".join(str(s or "").split()).replace("[", "(").replace("]", ")")
+
+
+def llms_txt(site, site_url, today=None):
+    """/llms.txt (llmstxt.org): eine kurze Karte der Seite für KI-Assistenten –
+    wer, was, welche Seiten, nächste Termine, Kontakt. "" wenn KI-Dienste nein sagen."""
+    v = model.vis(site)
+    if not v["search"] or v["ai"] == "no":
+        return ""
+    today = today or datetime.date.today()
+    d = site["design"]
+    base = site_url.rstrip("/") if site_url else ""
+    url = lambda slug: base + "/" + (slug + "/" if slug else "")         # noqa: E731
+    home = site["pages"][0]
+    out = [f"# {md(d['site_name'])}", ""]
+    if home.get("description"):
+        out += [f"> {md(home['description'])}", ""]
+    main = [pg for pg in site["pages"] if pg["slug"] not in model.LEGAL]
+    out.append("## Seiten")
+    out += [f"- [{md(pg['title'])}]({url(pg['slug'])})" + (f": {md(pg['description'])}" if pg.get("description") else "")
+            for pg in main]
+    events = []
+    for pg in site["pages"]:
+        for b in pg["blocks"]:
+            if b["type"] != "events":
+                continue
+            for it in b.get("items") or []:
+                try:
+                    day = datetime.date.fromisoformat(it.get("date") or "")
+                except ValueError:
+                    continue
+                if it.get("title") and day >= today:
+                    events.append((day, it))
+    if events:
+        out += ["", "## Nächste Termine"]
+        for day, it in sorted(events, key=lambda e: (e[0], e[1].get("time") or ""))[:10]:
+            extra = ", ".join(md(x) for x in (it.get("time"), it.get("place")) if x)
+            out.append(f"- {day.strftime('%d.%m.%Y')}: {md(it['title'])}" + (f" ({extra})" if extra else ""))
+    contact = next((b for pg in site["pages"] for b in pg["blocks"] if b["type"] == "contact"
+                    and (b.get("address") or b.get("email") or b.get("phone"))), None)
+    if contact:
+        out += ["", "## Kontakt"]
+        if contact.get("address"):
+            out.append(f"- Adresse: {md(contact['address'].replace(chr(10), ', '))}")
+        if contact.get("email"):
+            out.append(f"- E-Mail: {md(contact['email'])}")
+        if contact.get("phone"):
+            out.append(f"- Telefon: {md(contact['phone'])}")
+        if contact.get("hours"):
+            out.append(f"- Zeiten: {md(contact['hours'].replace(chr(10), '; '))}")
+    legal = [pg for pg in site["pages"] if pg["slug"] in model.LEGAL]
+    if legal:
+        out += ["", "## Optional"] + [f"- [{md(pg['title'])}]({url(pg['slug'])})" for pg in legal]
+    return "\n".join(out) + "\n"
+
+
 def sitemap(site, site_url):
     if not site_url:
         return ""
@@ -771,6 +876,11 @@ def checks(site, page, site_url="", cases=None):
             out.append(("warn", "Die Seite hat ein Kontaktformular – die Datenschutzerklärung sollte es nennen."))
     if not site_url:
         out.append(("warn", "Öffentliche Adresse unbekannt – ohne sie fehlen Canonical und Sitemap."))
+    v = model.vis(site)
+    if not v["search"]:
+        out.append(("warn", "Suchmaschinen sind ausgesperrt (Reiter „Sichtbarkeit“) – niemand findet die Seite."))
+    elif not page["slug"] and not share_image(site, page):
+        out.append(("warn", "Kein Bild für geteilte Links – im Reiter „Sichtbarkeit“ eins wählen."))
     return out
 
 

@@ -37,6 +37,29 @@ beginnen mit einer anderen Vorlage neu – Ihr bisheriger Entwurf kommt mit ↶ 
 
 Impressum und Datenschutz gibt es immer; sie stehen in jeder Fußzeile.
 
+## Gefunden werden (Reiter „Sichtbarkeit“)
+
+Hier legen Sie fest, wer Ihre Seite finden und lesen darf. Alles gilt ab dem nächsten
+**Veröffentlichen** und lässt sich mit ↶ zurücknehmen.
+
+- **Suchmaschinen:** Solange die Seite im Aufbau ist, schalten Sie den Haken aus – dann bitten
+  wir Google, Bing und alle anderen, die Seite nicht aufzunehmen.
+- **KI-Assistenten** wie ChatGPT, Claude, Perplexity oder Gemini: „Ja, gern“ (sie dürfen
+  die Seite lesen und daraus lernen), „Nur für Antworten“ (sie dürfen Fragen mit einem Link
+  auf Ihre Seite beantworten, aber nicht daraus lernen) oder „Nein“. Seriöse Dienste halten
+  sich daran; ein Schloss ist das nicht. (Ein Schloss gibt es am Tor der Plattform: Ihre
+  Betreuung kann KI-Abrufer dort ganz abweisen.) Für KI-Assistenten liegt außerdem eine kurze
+  Übersicht unter `/llms.txt`: wer Sie sind, welche Seiten es gibt, die nächsten Termine,
+  der Kontakt.
+- **Bild für geteilte Links:** So erscheint ein Link auf Ihre Seite in WhatsApp, Signal,
+  LinkedIn oder Mastodon. Ohne eigenes Bild nehmen wir das erste Bild der Seite oder das Logo.
+  Ein eigenes Bild schneiden wir passend zu (1200 × 630).
+- **Sofort Bescheid geben (IndexNow):** Nach jedem Veröffentlichen melden wir Bing, Yandex,
+  Seznam und anderen, welche Seiten neu oder geändert sind – nur die Adressen. Google nimmt
+  daran nicht teil.
+- **Für Fortgeschrittene:** Bestätigungscodes für die Google Search Console und die Bing
+  Webmaster Tools. Dort sehen Sie, wie oft Ihre Seite gefunden wird.
+
 ## Rückgängig und frühere Fassungen
 
 - **↶** (oder Strg+Z) nimmt die letzte Änderung zurück, **↷** (oder Strg+Y) bringt sie wieder.

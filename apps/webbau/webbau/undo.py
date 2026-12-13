@@ -21,11 +21,18 @@ MERGE_SECONDS = 20
 
 
 def content(site):
-    return {"pages": copy.deepcopy(site["pages"]), "design": copy.deepcopy(site["design"])}
+    # seit 0.6.0 immer mit Sichtbarkeit, auch None (Seite von vorher) -- sonst nähme
+    # Rückgängig die erste Einstellung an einer älteren Seite nicht zurück
+    return {"pages": copy.deepcopy(site["pages"]), "design": copy.deepcopy(site["design"]),
+            "visibility": copy.deepcopy(site.get("visibility"))}
 
 
 def with_content(site, c):
+    """Stände ohne den Schlüssel (Stapel und Fassungen von vor 0.6.0, Vorlagen) lassen
+    die jetzige Sichtbarkeit stehen."""
     s = dict(site, pages=copy.deepcopy(c["pages"]), design=copy.deepcopy(c["design"]))
+    if "visibility" in c:
+        s["visibility"] = copy.deepcopy(c["visibility"])
     s["rev"] = int(site.get("rev") or 0) + 1
     return s
 

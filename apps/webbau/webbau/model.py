@@ -126,6 +126,15 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 IMG_RE = re.compile(r"^[a-f0-9]{16}(?:-s)?\.(?:webp|jpg|png)$")
 QUEUE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # wie QUEUE_ID in vorgaenge
+VERIFY_RE = re.compile(r"^[A-Za-z0-9_-]{8,100}$")
+
+# 0.6.0 Sichtbarkeit: wer die Seite finden und lesen darf. Gilt ab dem nächsten
+# Veröffentlichen (robots.txt, llms.txt, Kopf der Seiten).
+AI_MODES = (("yes", "Ja, gern", "KI-Assistenten dürfen die Seite lesen, nennen und daraus lernen."),
+            ("answers", "Nur für Antworten", "Antworten mit Link auf Ihre Seite ja – zum Trainieren nein."),
+            ("no", "Nein", "Bekannte KI-Dienste werden ausgesperrt."))
+VISIBILITY = {"search": True, "ai": "yes", "share_image": None, "indexnow": False, "indexnow_key": "",
+              "verify_google": "", "verify_bing": ""}
 
 
 class OpError(ValueError):
@@ -177,6 +186,7 @@ def empty_site(name="Unser Verein"):
     return {"v": 1, "rev": 1,
             "design": {"site_name": name, "primary": PRESETS[0][1], "accent": PRESETS[0][2],
                        "font": "modern", "logo": None, "footer": "", "style": "klar"},
+            "visibility": dict(VISIBILITY),
             "pages": [home,
                       {"slug": "impressum", "title": "Impressum", "description": "", "in_menu": False,
                        "blocks": [dict(new_block("text"), title="Impressum",
@@ -467,7 +477,7 @@ def op_set_page(s, op):
             raise OpError("Adresse: nur a–z, 0–9 und Bindestrich, höchstens 40 Zeichen.")
         if new != p["slug"] and any(q["slug"] == new for q in s["pages"]):
             raise OpError("Diese Adresse hat schon eine andere Seite.")
-        if new in ("edit", "img", "healthz", "sitemap.xml", "robots.txt"):
+        if new in ("edit", "img", "healthz", "sitemap.xml", "robots.txt", "llms.txt"):
             raise OpError("Diese Adresse ist reserviert.")
         p["slug"] = new
         op["_slug"] = new
@@ -544,12 +554,51 @@ def op_set_design(s, op):
         d["footer"] = clean_line(op["footer"])
 
 
+def vis(site):
+    """Die Sichtbarkeit mit Vorgaben (Seiten vor 0.6.0 haben keine)."""
+    return dict(VISIBILITY, **(site.get("visibility") or {}))
+
+
+def clean_verify(v):
+    """Bestätigungscode der Search Console / Bing: der Code oder das ganze
+    <meta …>-Schnipsel, aus dem der Code genommen wird."""
+    v = clean_line(v)
+    m = re.search(r'content\s*=\s*["\']([^"\']*)["\']', v)
+    if m:
+        v = m.group(1).strip()
+    if v and not VERIFY_RE.match(v):
+        raise OpError("Der Bestätigungscode besteht nur aus Buchstaben, Ziffern, - und _ "
+                      "(oder fügen Sie das ganze <meta …>-Schnipsel ein).")
+    return v
+
+
+def op_set_visibility(s, op):
+    v = vis(s)
+    if "search" in op:
+        v["search"] = bool(op["search"])
+    if "ai" in op:
+        if op["ai"] not in [m[0] for m in AI_MODES]:
+            raise OpError("Unbekannte Einstellung für KI-Dienste.")
+        v["ai"] = op["ai"]
+    if "share_image" in op:
+        v["share_image"] = clean_image(op["share_image"])
+    if "indexnow" in op:
+        v["indexnow"] = bool(op["indexnow"])
+        if v["indexnow"] and not v["indexnow_key"]:
+            v["indexnow_key"] = secrets.token_hex(16)     # bleibt, auch wenn man es wieder ausschaltet
+    for k in ("verify_google", "verify_bing"):
+        if k in op:
+            v[k] = clean_verify(op[k])
+    s["visibility"] = v
+
+
 OPS = {"set_field": op_set_field, "add_block": op_add_block, "move_block": op_move_block,
        "delete_block": op_delete_block, "duplicate_block": op_duplicate_block,
        "add_item": op_add_item, "delete_item": op_delete_item, "move_item": op_move_item,
        "put_item": op_put_item,
        "set_page": op_set_page, "add_page": op_add_page, "delete_page": op_delete_page,
-       "move_page": op_move_page, "set_design": op_set_design}
+       "move_page": op_move_page, "set_design": op_set_design,
+       "set_visibility": op_set_visibility}
 
 
 def images_in(site):
@@ -561,6 +610,7 @@ def images_in(site):
             out.add(img["src"])
             out.add(img["src_small"])
     take(site["design"].get("logo"))
+    take(vis(site)["share_image"])
     for p in site["pages"]:
         for b in p["blocks"]:
             take(b.get("image"))
