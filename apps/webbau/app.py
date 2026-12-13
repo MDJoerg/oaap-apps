@@ -17,6 +17,8 @@ Stil, Name -- eine fertige Seite mit Beispieltexten (webbau/templates.py), dazu
 Stile für das ganze Design und acht weitere Bausteine mit Ansichten. Seit 0.6.0 die
 Sichtbarkeit: Suchmaschinen ja/nein, KI-Dienste ja/nur für Antworten/nein (robots.txt,
 /llms.txt), ein Bild für geteilte Links, Bestätigungscodes und IndexNow (webbau/indexnow.py).
+Seit 0.9.0 Feeds zum Abonnieren: /feed.xml (Neuigkeiten, RSS) und /termine.ics
+(Termine für den Kalender), beide beim Veröffentlichen geschrieben (webbau/feeds.py).
 
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
@@ -33,11 +35,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import appframe as af
-from webbau import forms, indexnow, model, render, templates, undo
+from webbau import feeds, forms, indexnow, model, render, templates, undo
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -280,6 +282,9 @@ def publish(s, by):
     llms = render.llms_txt(s, url)
     if llms:
         write_atomic(os.path.join(new, "llms.txt"), llms)
+    for name, body in (("feed.xml", feeds.rss(s, url)), ("termine.ics", feeds.ics(s, url))):
+        if body:
+            write_atomic(os.path.join(new, name), body)
     ping = []
     if v["indexnow"] and v["search"] and v["indexnow_key"]:
         write_atomic(os.path.join(new, v["indexnow_key"] + ".txt"), v["indexnow_key"])
@@ -445,7 +450,7 @@ def denied_page():
 
 # ------------------------------------------------------------------- HTTP
 CTYPES = {".html": "text/html; charset=utf-8", ".xml": "application/xml; charset=utf-8",
-          ".txt": "text/plain; charset=utf-8",
+          ".txt": "text/plain; charset=utf-8", ".ics": "text/calendar; charset=utf-8",
           ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
           ".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png"}
 
@@ -500,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.send(200, render.robots_txt(None, site_url()), "text/plain; charset=utf-8",
                              {"Cache-Control": "max-age=300"}, head_only)
-        if path == "/llms.txt" or KEY_PATH.match(path):
+        if path in ("/llms.txt", "/feed.xml", "/termine.ics") or KEY_PATH.match(path):
             if self.file(os.path.join(root, path[1:]), "max-age=300", head_only):
                 return
             return self.send(404, "Nicht gefunden.", "text/plain; charset=utf-8", head_only=head_only)

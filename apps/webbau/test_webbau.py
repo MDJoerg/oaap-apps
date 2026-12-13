@@ -932,6 +932,75 @@ check("MCP-Stimme abgelehnt", not err and "Dora" in r["done"] and app.VOICES.all
 st, j = mcp("prompts/get", {"name": "stimmen"})
 check("Prompt Stimmen", "Freigabe" in j["result"]["messages"][0]["content"]["text"])
 
+# ------------------------------------------------------------ 0.9.0 Feeds
+from webbau import feeds  # noqa: E402
+fs = model.empty_site("TV Feed")
+fs["pages"][0]["blocks"] = [
+    {"id": "n1", "type": "news", "title": "", "lead": "", "items": [
+        {"date": "2026-11-02", "title": "Alt & gut", "text": "Erster <Bericht>"},
+        {"date": "2026-12-01", "title": "Neu", "text": "Zweiter"},
+        {"date": "", "title": "Ohne Datum", "text": ""}]},
+    {"id": "e1", "type": "events", "title": "", "items": [
+        {"date": "2026-12-20", "time": "18:30", "title": "Feier; mit, Zeichen", "place": "Halle\nNord"},
+        {"date": "2026-12-24", "time": "ab mittags", "title": "Heiligabend", "place": ""},
+        {"date": "2026-12-21", "time": "", "title": "", "place": "leer"}]}]
+NOW = datetime.datetime(2026, 12, 13, 9, 0, tzinfo=datetime.timezone.utc)
+x = feeds.rss(fs, "https://verein.example/", NOW)
+check("RSS: ohne Adresse keiner", feeds.rss(fs, "", NOW) == "")
+check("RSS: neueste zuerst, ohne Datum weg", x.index("<title>Neu</title>") < x.index("Alt &amp; gut")
+      and "Ohne Datum" not in x, x)
+check("RSS: maskiert", "Erster &lt;Bericht&gt;" in x and "<link>https://verein.example/</link>" in x)
+check("RSS: self-Link und Datum", 'href="https://verein.example/feed.xml"' in x
+      and "<pubDate>Tue, 01 Dec 2026 12:00:00 +0000</pubDate>" in x, x)
+import xml.dom.minidom  # noqa: E402
+try:
+    xml.dom.minidom.parseString(x.encode())
+    ok_xml = True
+except Exception:
+    ok_xml = False
+check("RSS: wohlgeformt", ok_xml)
+c = feeds.ics(fs, "https://verein.example", NOW)
+lines = c.split("\r\n")
+check("ICS: CRLF und Rahmen", c.endswith("END:VCALENDAR\r\n") and lines[0] == "BEGIN:VCALENDAR"
+      and "\n" not in c.replace("\r\n", ""), c[:80])
+check("ICS: zwei Termine, leerer weg", c.count("BEGIN:VEVENT") == 2)
+check("ICS: Uhrzeit mit Zeitzone", "DTSTART;TZID=Europe/Berlin:20261220T183000" in c and "BEGIN:VTIMEZONE" in c
+      and "DURATION:PT2H" in c)
+check("ICS: Wort statt Uhrzeit = ganztägig", "DTSTART;VALUE=DATE:20261224" in c and "DTEND;VALUE=DATE:20261225" in c
+      and "DESCRIPTION:ab mittags" in c)
+check("ICS: maskiert", "SUMMARY:Feier\; mit\\, Zeichen" in c and "LOCATION:Halle\\nNord" in c, c)
+check("ICS: UID mit Host, stabil", "@verein.example" in c and c == feeds.ics(fs, "https://verein.example", NOW))
+check("ICS: Zeilen höchstens 75 Byte", all(len(ln.encode()) <= 75 for ln in lines))
+long = feeds.fold("SUMMARY:" + "ä" * 60)
+check("ICS: Falten ohne Zeichen zu teilen", all(len(ln.encode()) <= 75 for ln in long.split("\r\n"))
+      and long.replace("\r\n ", "") == "SUMMARY:" + "ä" * 60)
+fs2 = model.empty_site("Leer")
+check("ohne Einträge keine Feeds", feeds.rss(fs2, "https://a.example") == "" and feeds.ics(fs2, "") == "")
+pg_html = render.render_page(fs, fs["pages"][0], pub)
+check("Seite: RSS im Kopf, Kalender-Link", 'type="application/rss+xml"' in pg_html
+      and 'href="webcal://verein.example/termine.ics"' in pg_html)
+ed_html = render.render_page(fs, fs["pages"][0], render.Ctx(edit=True, today=TODAY))
+check("Editor: kein Abo-Link", "termine.ics" not in ed_html and "application/rss+xml" not in ed_html)
+# über HTTP: veröffentlichen, ausliefern, wieder weg
+with app.LOCK:
+    cur = app.load_site()
+    cur["pages"][0]["blocks"] = fs["pages"][0]["blocks"] + cur["pages"][0]["blocks"]
+    app.save_site(cur)
+st, _, _ = req("POST", "/edit/api/publish", {}, W)
+st1, h1, b1 = req("GET", "/feed.xml")
+st2, h2, b2 = req("GET", "/termine.ics")
+check("HTTP: feed.xml", st1 == 200 and h1.get("Content-Type", "").startswith("application/xml")
+      and b"<title>Neu</title>" in b1, (st1, h1))
+check("HTTP: termine.ics", st2 == 200 and h2.get("Content-Type", "").startswith("text/calendar")
+      and b"BEGIN:VEVENT" in b2, (st2, h2))
+with app.LOCK:
+    cur = app.load_site()
+    for p_ in cur["pages"]:      # alle Neuigkeiten und Termine weg, auch die des Schnellstarts
+        p_["blocks"] = [b_ for b_ in p_["blocks"] if b_["type"] not in ("news", "events")]
+    app.save_site(cur)
+req("POST", "/edit/api/publish", {}, W)
+check("HTTP: ohne Einträge 404", req("GET", "/feed.xml")[0] == 404 and req("GET", "/termine.ics")[0] == 404)
+
 fsrv.shutdown()
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)

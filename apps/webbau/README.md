@@ -105,6 +105,15 @@ nicht im Store-Katalog.
   verschiebt. `webbau_status` nennt `voices_waiting`; Prompt `stimmen`. Vorlage
   `webbau-termine` 1.1.0 mit den Haken `darf_stimmen_freigeben` und `darf_stimmen_ablehnen`
   (mit „true“ verlangt das Gateway webbau ab 0.8.0).
+- **Feeds (0.9.0):** Beim Veröffentlichen schreibt `webbau/feeds.py` `/feed.xml` (RSS 2.0 aus
+  allen Neuigkeiten mit Datum und Titel, neueste zuerst, höchstens 30; nur mit öffentlicher
+  Adresse, denn RSS verlangt volle Links) und `/termine.ics` (iCalendar nach RFC 5545 aus allen
+  Terminen mit Datum und Titel, auch vergangenen; mit Uhrzeit `TZID=Europe/Berlin` und zwei
+  Stunden Dauer, sonst ganztägig, ein Wort wie „ab mittags“ landet in der Beschreibung; UID aus
+  Baustein, Datum und Titel; Zeilen gefaltet; `REFRESH-INTERVAL` 6 h). Ohne Einträge keine
+  Datei (404). Die Seiten nennen den Feed im Kopf (`rel="alternate"`), unter jedem Termine-Baustein
+  steht „Termine im Kalender abonnieren“ (`webcal://`). Unabhängig von der Sichtbarkeit: ein
+  Abo ist kein Suchergebnis.
 
 ## Ablage
 
@@ -134,7 +143,6 @@ py -3 test_webbau.py
 
 ## Offen (vor einem RFC)
 
-Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten. Feeds (RSS für
-Neuigkeiten, iCal für Termine), Seitenstatistik und Seiten-Check im Editor, geschützte Seiten
+Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten. Seitenstatistik und Seiten-Check im Editor, geschützte Seiten
 für Mitglieder und Partner. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
 Mail), eigene Felder je Formular.

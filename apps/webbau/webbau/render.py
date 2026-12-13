@@ -11,7 +11,7 @@ import html
 import json
 from urllib.parse import quote
 
-from . import model
+from . import feeds, model
 
 esc = html.escape
 MONTHS_LONG = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
@@ -215,8 +215,13 @@ def b_events(ctx, b, first):
                     + field(ctx, "span", it.get("place"), p + "place", "Wo?")
                     + "</div></div>" + items_tools(ctx, i, len(items)) + "</li>")
     empty = "" if rows or ctx.edit else '<p class="wb-muted">Zurzeit keine Termine.</p>'
+    sub = ""
+    if rows and not ctx.edit:      # 0.9.0: alle Termine der Seite im eigenen Kalender
+        host = ctx.site_url.split("://", 1)[-1] if ctx.site_url else ""
+        href = f"webcal://{host}/termine.ics" if host else "/termine.ics"
+        sub = f'<p class="wb-ev-sub"><a href="{esc(href)}">Termine im Kalender abonnieren</a></p>'
     return ('<div class="wb-wrap">' + heading(ctx, b.get("title"), "title", "Termine")
-            + f'<ul class="wb-events">{"".join(rows)}</ul>{empty}' + add_item(ctx, "Termin") + "</div>")
+            + f'<ul class="wb-events">{"".join(rows)}</ul>{empty}{sub}' + add_item(ctx, "Termin") + "</div>")
 
 
 def b_cards(ctx, b, first):
@@ -719,6 +724,9 @@ def render_page(site, page, ctx, noindex=False):
                 if v[k]:
                     head.append(f'<meta name="{name}" content="{esc(v[k])}">')
         head.append(structured(site, page, ctx))
+        if ctx.site_url and feeds.has_news(site):
+            head.append(f'<link rel="alternate" type="application/rss+xml" title="{esc(d["site_name"])}" '
+                        f'href="{esc(ctx.site_url)}/feed.xml">')
     else:
         head.append('<meta name="robots" content="noindex">')
         head.append(f'<link rel="stylesheet" href="{ctx.assets}inpage.css">')
@@ -1023,6 +1031,7 @@ background:var(--p);color:#fff;transition:transform .15s}.wb-btn:hover{transform
 padding:80px 0}.wb-cta .wb-lead{margin-left:auto;margin-right:auto}
 .wb-cta-light{background:var(--soft);color:var(--ink)}.wb-cta-light .wb-lead{color:var(--mut)}
 .wb-events{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.wb-ev-sub{margin:18px 0 0;font-size:.9rem}.wb-ev-sub a{color:var(--a)}
 .wb-ev{display:flex;gap:18px;align-items:center;padding:14px 18px;border-radius:var(--r);background:var(--soft)}
 .wb-ev-date{flex:0 0 64px;text-align:center;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 0;line-height:1.1;
 border-top:4px solid var(--a)}.wb-ev-date b{display:block;font-size:1.5rem}

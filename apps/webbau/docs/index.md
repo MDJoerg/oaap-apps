@@ -60,6 +60,21 @@ Hier legen Sie fest, wer Ihre Seite finden und lesen darf. Alles gilt ab dem nä
 - **Für Fortgeschrittene:** Bestätigungscodes für die Google Search Console und die Bing
   Webmaster Tools. Dort sehen Sie, wie oft Ihre Seite gefunden wird.
 
+## Abonnieren: Neuigkeiten und Termine
+
+Wer Ihre Seite verfolgen will, muss nicht ständig nachsehen:
+
+- **Termine im Kalender:** Unter jedem Termine-Baustein steht „Termine im Kalender
+  abonnieren“. Ein Klick trägt alle Ihre Termine in den Kalender von Handy oder Rechner ein
+  (Apple, Outlook, Thunderbird; bei Google Kalender die Adresse unter „Per URL hinzufügen“
+  einfügen). Neue und geänderte Termine kommen nach dem Veröffentlichen von selbst nach, je nach
+  Kalender nach einigen Stunden. Steht eine Uhrzeit dabei, planen wir zwei Stunden ein; ohne
+  Uhrzeit wird es ein ganztägiger Termin.
+- **Neuigkeiten als Feed:** Ihre Neuigkeiten stehen auch unter `/feed.xml` (RSS). Feed-Leser
+  und viele Vereins-Apps finden ihn von selbst, sobald man Ihre Adresse eingibt.
+
+Beides schreiben wir bei jedem **Veröffentlichen** neu; Sie müssen nichts einstellen.
+
 ## Rückgängig und frühere Fassungen
 
 - **↶** (oder Strg+Z) nimmt die letzte Änderung zurück, **↷** (oder Strg+Y) bringt sie wieder.
