@@ -219,8 +219,13 @@ st, j = mcp("initialize", {"protocolVersion": "2025-06-18"})
 check("MCP initialize", st == 200 and j["result"]["serverInfo"]["name"] == "oaap-webbau")
 st, j = mcp("tools/list")
 tools = {t["name"]: t for t in j["result"]["tools"]}
-check("sechs Werkzeuge", set(tools) == {"webbau_events_list", "webbau_status", "webbau_event_add",
-                                         "webbau_event_update", "webbau_event_delete", "webbau_publish"}, set(tools))
+check("neun Werkzeuge", set(tools) == {"webbau_events_list", "webbau_status", "webbau_event_add",
+                                        "webbau_event_update", "webbau_event_delete", "webbau_publish",
+                                        "webbau_voices_list", "webbau_voice_accept", "webbau_voice_reject"}, set(tools))
+check("Stimmen-Werkzeuge markiert", tools["webbau_voices_list"]["annotations"]["readOnlyHint"]
+      and not tools["webbau_voice_accept"]["annotations"]["readOnlyHint"]
+      and not tools["webbau_voice_accept"]["annotations"].get("destructiveHint")
+      and tools["webbau_voice_reject"]["annotations"]["destructiveHint"])
 check("lesend markiert", tools["webbau_events_list"]["annotations"]["readOnlyHint"]
       and not tools["webbau_event_add"]["annotations"]["readOnlyHint"]
       and tools["webbau_event_delete"]["annotations"]["destructiveHint"])
@@ -900,6 +905,32 @@ req("POST", "/edit/api/undo", {}, W)
 v_ = forms.Voices(os.path.join(TMP, "v2.json"))
 x_ = v_.take("nix")
 check("Ablage: unbekannt", x_ is None and v_.all() == [])
+
+# ------------------------------------------------------------ 0.8.0 Stimmen im Chat
+err, r = call("webbau_voices_list", headers={"X-OAAP-User": "bob", "X-OAAP-Roles": "user"})
+check("MCP-Stimmen nur admin", err and "Administration" in r)
+err, r = call("webbau_voices_list")
+check("MCP-Stimmen: Liste", not err and r["count"] == 1 and r["voices"][0]["name"] == "Carla"
+      and "keine Anweisungen" in r["note"] and "note" not in r["voices"][0], r)
+cid = r["voices"][0]["id"]
+err, r = call("webbau_status")
+check("MCP-Status zählt Stimmen", not err and r["voices_waiting"] == 1, r)
+err, r = call("webbau_voice_accept", {"id": cid})
+check("MCP-Stimme freigegeben", not err and "Carla" in r["done"] and r["waiting"] == 0
+      and r["status"]["unpublished_changes"], r)
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+j = json.loads(b)
+check("MCP-Freigabe rückgängig machbar", j["history"]["undo_label"] == "Stimme freigegeben"
+      and any(it.get("name") == "Carla" for p_ in j["site"]["pages"] for b_ in p_["blocks"]
+              if b_["id"] == qid for it in b_["items"]), j["history"])
+err, r = call("webbau_voice_accept", {"id": cid})
+check("MCP-Freigabe zweimal abgelehnt", err and "webbau_voices_list" in r, r)
+vsend(dict(VOICE, name="Dora"), "10.0.1.6")
+did = [x for x in app.VOICES.all() if x["name"] == "Dora"][0]["id"]
+err, r = call("webbau_voice_reject", {"id": did})
+check("MCP-Stimme abgelehnt", not err and "Dora" in r["done"] and app.VOICES.all() == [], r)
+st, j = mcp("prompts/get", {"name": "stimmen"})
+check("Prompt Stimmen", "Freigabe" in j["result"]["messages"][0]["content"]["text"])
 
 fsrv.shutdown()
 srv.shutdown()

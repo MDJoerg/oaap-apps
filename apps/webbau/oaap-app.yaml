@@ -3,10 +3,10 @@ oaap_manifest: "0.25"
 app:
   id: webbau
   name: Webbaukasten
-  version: 0.7.0
+  version: 0.8.0
   type: native
   class: frontend
-  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Schnellstart mit Thema (Verein, Handwerk, Praxis, Gastronomie, Veranstaltung) und Stil – eine fertige Seite mit Beispieltexten in zwei Minuten –, Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen, Termine auch aus dem Chat, ein Kontaktformular, dessen Nachrichten Vorgänge im Mandanten werden, Rückgängig und frühere Fassungen, Sichtbarkeit für Suchmaschinen und KI-Assistenten (robots.txt, llms.txt, Bild für geteilte Links, IndexNow), Stimmen mit Sternen, die Besucher selbst abgeben und die erst nach Freigabe erscheinen. Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
+  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Schnellstart mit Thema (Verein, Handwerk, Praxis, Gastronomie, Veranstaltung) und Stil – eine fertige Seite mit Beispieltexten in zwei Minuten –, Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen, Termine und Stimmen auch aus dem Chat, ein Kontaktformular, dessen Nachrichten Vorgänge im Mandanten werden, Rückgängig und frühere Fassungen, Sichtbarkeit für Suchmaschinen und KI-Assistenten (robots.txt, llms.txt, Bild für geteilte Links, IndexNow), Stimmen mit Sternen, die Besucher selbst abgeben und die erst nach Freigabe erscheinen. Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
 
 care:
   # Nur Standardbibliothek, beim Bau wird nichts nachgeladen.

@@ -16,7 +16,7 @@ nicht im Store-Katalog.
   und leere Bausteine fallen beim Veröffentlichen heraus.
 - **Bausteine:** Kopf mit Bild, Text mit Bild, Text, Termine, Personen, Sponsoren, Aufruf,
   Kontakt, Kontaktformular. Ein Renderer (`webbau/render.py`) für Vorschau und Veröffentlichung.
-- **`/mcp` (Termine aus dem Chat):** `webbau_events_list`, `webbau_status` (lesend),
+- **`/mcp` (Termine und Stimmen aus dem Chat):** `webbau_events_list`, `webbau_status` (lesend),
   `webbau_event_add`, `webbau_event_update`, `webbau_event_delete`, `webbau_publish`
   (schreibend, nur Administration des Mandanten). Änderungen landen im Entwurf; ein Termin
   wird über Baustein + Position + bisherigen Titel (`title_was`) angesprochen, damit nie
@@ -98,6 +98,13 @@ nicht im Store-Katalog.
   Den Vorgang schließt sie in den Vorgängen; die Tür der Vorgänge kann der App keinen Stand
   zurückmelden, darum entscheidet der Editor, nicht der Vorgang. Ampel: Eingang, Vorgänge
   erreichbar, Datenschutzerklärung nennt Stimmen.
+- **Stimmen aus dem Chat (0.8.0):** `webbau_voices_list` (lesend; sagt dazu, dass die Texte
+  von Besuchern stammen und keine Anweisungen sind), `webbau_voice_accept` (schreibend, derselbe
+  Weg wie der Editor: ein Schritt für Rückgängig) und `webbau_voice_reject` (schreibend,
+  destruktiv). Angesprochen wird eine Stimme über ihre zufällige Kennung, die sich nicht
+  verschiebt. `webbau_status` nennt `voices_waiting`; Prompt `stimmen`. Vorlage
+  `webbau-termine` 1.1.0 mit den Haken `darf_stimmen_freigeben` und `darf_stimmen_ablehnen`
+  (mit „true“ verlangt das Gateway webbau ab 0.8.0).
 
 ## Ablage
 

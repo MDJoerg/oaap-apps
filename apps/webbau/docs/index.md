@@ -101,9 +101,15 @@ und wie viele Sterne, dazu ein paar Sätze. Eine E-Mail-Adresse fragen wir nicht
 - Links in einer Stimme nehmen wir nicht an; gegen Programme gelten dieselben Bremsen wie beim
   Kontaktformular.
 
-## Termine aus dem Chat
+## Termine und Stimmen aus dem Chat
 
 Unter **Assistenten** im Portal gibt es die Karte „Termine der Webseite“. Sie richtet einen
 Assistenten im Chat ein, der die Termine zeigt und – wenn Sie es einzeln anhaken – einträgt,
 ändert, entfernt und die Seite veröffentlicht. Jede Änderung bestätigen Sie im Chat. Auch hier
 gilt: Besucher sehen Änderungen erst nach dem Veröffentlichen.
+
+Derselbe Assistent zeigt auch die **Stimmen**, die auf Freigabe warten, und sagt zu jeder, ob
+etwas dagegen spricht. Freigeben und Ablehnen haken Sie auf der Karte einzeln an; im Chat
+bestätigen Sie jede Stimme für sich. Eine im Chat freigegebene Stimme nehmen Sie im Editor mit
+↶ zurück. Haben Sie die Karte schon früher eingerichtet, richten Sie sie noch einmal ein, um
+die neuen Haken zu setzen.
