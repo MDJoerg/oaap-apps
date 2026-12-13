@@ -12,7 +12,9 @@ benutzten Bilder und die Sitemap in einen neuen Ordner und tauscht ihn in einem 
 Seit 0.3.0 das Kontaktformular: /_form/send nimmt an, was ein Besucher schickt, und
 legt daraus einen Vorgang im Mandanten an (webbau/forms.py, runtime 2.24). Seit 0.4.0
 Rückgängig/Wiederholen für jede Änderung am Entwurf (webbau/undo.py) und frühere
-Fassungen, die man in den Entwurf zurückholt.
+Fassungen, die man in den Entwurf zurückholt. Seit 0.5.0 der Schnellstart: Thema,
+Stil, Name -- eine fertige Seite mit Beispieltexten (webbau/templates.py), dazu
+Stile für das ganze Design und acht weitere Bausteine mit Ansichten.
 
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
@@ -29,11 +31,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import appframe as af
-from webbau import forms, model, render, undo
+from webbau import forms, model, render, templates, undo
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -78,6 +80,7 @@ OP_LABEL = {"set_field": "Text geändert", "add_block": "Baustein eingefügt", "
             "add_item": "Eintrag hinzugefügt", "delete_item": "Eintrag entfernt", "move_item": "Eintrag verschoben",
             "put_item": "Eintrag geändert", "set_page": "Seite geändert", "add_page": "Seite angelegt",
             "delete_page": "Seite gelöscht", "move_page": "Seite verschoben", "set_design": "Design geändert"}
+FIELD_LABEL = {"variant": "Ansicht geändert", "bg": "Hintergrund geändert"}
 
 
 def commit(new, key=None, label=""):
@@ -142,6 +145,45 @@ def restore(vid, by):
     new = undo.with_content(cur, old)
     commit(new, None, "Fassung vom " + vid[6:8] + "." + vid[4:6] + ". zurückgeholt")
     return new
+
+
+# ------------------------------------------------------------- Schnellstart
+def fresh(s):
+    """Unberührt: nie veröffentlicht und seit dem Anlegen nicht geändert."""
+    return not s.get("published") and int(s.get("rev") or 0) <= 1
+
+
+def from_template(body):
+    logo = body.get("logo")
+    if logo and not isinstance(logo, dict):
+        raise model.OpError("Bild erwartet.")
+    if logo and not os.path.exists(p("media", str(logo.get("src") or "x/"))):
+        raise model.OpError("Das Logo ist nicht (mehr) da – bitte noch einmal hochladen.")
+    return templates.build(body.get("theme"), body.get("style"), body.get("name"), body.get("place") or "",
+                           body.get("primary") or None, body.get("accent") or None, logo)
+
+
+def start(body):
+    """Eine Vorlage in den Entwurf holen (unter LOCK) -- Rückgängig holt den alten zurück."""
+    new = undo.with_content(load_site(), from_template(body))
+    label = "Vorlage „" + templates.THEMES[body["theme"]]["label"] + "“ übernommen"
+    commit(new, None, label)
+    return new
+
+
+def template_preview(q):
+    """Die Startseite einer Vorlage als fertiges HTML für die Vorschau im Assistenten."""
+    one = lambda k: (q.get(k) or [""])[0]          # noqa: E731
+    logo = None
+    if model.IMG_RE.match(one("logo")):
+        try:
+            logo = {"src": one("logo"), "src_small": one("logo"), "w": int(one("lw")), "h": int(one("lh"))}
+        except ValueError:
+            logo = None
+    s = templates.build(one("theme"), one("style"), one("name") or "Ihr Name", one("place"),
+                        one("primary") or None, one("accent") or None, logo)
+    ctx = render.Ctx(edit=False, base="#", media="/edit/media/", site_url="")
+    return render.render_page(s, s["pages"][0], ctx, noindex=True)
 
 
 def load_published():
@@ -258,7 +300,8 @@ def editor_page(s):
     boot = json.dumps({"blocks": [{"type": k, "label": v["label"], "hint": v["hint"]}
                                   for k, v in model.BLOCKS.items()],
                        "fonts": [[k, v[0]] for k, v in model.FONTS.items()],
-                       "presets": model.PRESETS, "site_url": site_url()}, ensure_ascii=False)
+                       "presets": model.PRESETS, "site_url": site_url(),
+                       "templates": templates.catalog(), "fresh": fresh(s)}, ensure_ascii=False)
     body = f"""
 <div class="wb-ed">
   <aside class="wb-side">
@@ -292,6 +335,17 @@ def editor_page(s):
       <button id="publish" type="button" class="oaap-btn oaap-btn-primary">Veröffentlichen</button>
     </div>
     <div class="wb-frame-wrap"><iframe id="frame" title="Vorschau der Seite"></iframe></div>
+  </div>
+</div>
+<div class="wb-start" id="start" hidden>
+  <div class="wb-start-box" role="dialog" aria-modal="true" aria-labelledby="start-h">
+    <header class="wb-start-head"><h2 id="start-h">Neue Webseite in drei Schritten</h2>
+      <ol class="wb-steps" id="steps"><li>Thema</li><li>Stil</li><li>Name und Farben</li></ol>
+      <button type="button" class="wb-start-x" id="start-x" aria-label="Schließen">✕</button></header>
+    <div class="wb-start-body" id="start-body"></div>
+    <footer class="wb-start-foot"><button type="button" class="oaap-btn" id="start-back">Zurück</button>
+      <span class="wb-muted" id="start-note"></span>
+      <button type="button" class="oaap-btn oaap-btn-primary" id="start-next">Weiter</button></footer>
   </div>
 </div>
 <script type="application/json" id="wb-boot">{boot.replace("</", "<\\/")}</script>
@@ -495,6 +549,12 @@ class Handler(BaseHTTPRequestHandler):
                                    "history": UNDO.counts()})
         if path == "/edit/api/versions":
             return self.json(200, {"versions": versions()})
+        if path == "/edit/template-preview":
+            try:
+                html_ = template_preview(parse_qs(urlparse(self.path).query))
+            except model.OpError as e:
+                return self.send(400, str(e), "text/plain; charset=utf-8")
+            return self.send(200, html_, extra={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
         return self.send(404, "Nicht gefunden.", "text/plain; charset=utf-8")
 
     @staticmethod
@@ -536,7 +596,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(409, {"error": "Die Seite wurde inzwischen geändert – bitte neu laden.",
                                                "site": s})
                     s = model.apply(s, body)
-                    commit(s, op_key(body), OP_LABEL.get(body.get("op"), "Änderung"))
+                    label = FIELD_LABEL.get(body.get("path")) if body.get("op") == "set_field" else None
+                    commit(s, op_key(body), label or OP_LABEL.get(body.get("op"), "Änderung"))
                     return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts(),
                                            "new_block": body.get("_new"), "slug": body.get("_slug")})
                 if path in ("/edit/api/undo", "/edit/api/redo"):
@@ -546,6 +607,9 @@ class Handler(BaseHTTPRequestHandler):
                                                                           if path.endswith("undo") else "zu wiederholen."),
                                                "history": UNDO.counts()})
                     save_site(s)
+                    return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts()})
+                if path == "/edit/api/start":
+                    s = start(body)
                     return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts()})
                 if path == "/edit/api/restore":
                     s = restore(body.get("id"), w["user"])

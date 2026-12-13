@@ -14,6 +14,8 @@ from urllib.parse import quote
 from . import model
 
 esc = html.escape
+MONTHS_LONG = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+               "November", "Dezember"]
 MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 
@@ -101,7 +103,18 @@ def button(ctx, b, cls="wb-btn"):
 
 # ----------------------------------------------------------------- Bausteine
 def b_hero(ctx, b, first):
+    v = model.variant(b)
     img = b.get("image")
+    if v == "split":
+        if img or ctx.edit:
+            pic = image(ctx, img, "image", "(max-width: 760px) 100vw, 50vw", "wb-hs-pic", eager=first,
+                        ph="Bild wählen")
+        else:
+            pic = '<div class="wb-hs-deco" aria-hidden="true"></div>'
+        return ('<div class="wb-hero wb-hero-split"><div class="wb-wrap wb-hs"><div class="wb-hs-text">'
+                + heading(ctx, b.get("title"), "title", "Großer Titel")
+                + field(ctx, "div", b.get("text"), "text", "Ein, zwei Sätze, worum es geht", "wb-lead", False)
+                + button(ctx, b, "wb-btn") + '</div><div class="wb-hs-img">' + pic + "</div></div></div>")
     bg = ""
     if img:
         bg = image(ctx, img, "image", "100vw", "wb-hero-bg", eager=first)
@@ -109,7 +122,7 @@ def b_hero(ctx, b, first):
         bg += ('<button type="button" class="wb-edit-chip wb-hero-pick" '
                + ('data-wb-img-proxy>Hintergrundbild' if img else 'data-wb-img="image">Hintergrundbild wählen')
                + '</button>')
-    return (f'<div class="wb-hero{" wb-hero-img" if img else ""}">{bg}<div class="wb-wrap wb-hero-in">'
+    return (f'<div class="wb-hero wb-hero-{v}{" wb-hero-img" if img else ""}">{bg}<div class="wb-wrap wb-hero-in">'
             + heading(ctx, b.get("title"), "title", "Großer Titel")
             + field(ctx, "div", b.get("text"), "text", "Ein, zwei Sätze, worum es geht", "wb-lead", False)
             + button(ctx, b, "wb-btn wb-btn-accent")
@@ -117,6 +130,8 @@ def b_hero(ctx, b, first):
 
 
 def b_text_image(ctx, b, first):
+    if not ctx.edit and not b.get("image"):
+        return b_text(ctx, b, first)
     side = b.get("image_side") or "right"
     flip = ""
     if ctx.edit:
@@ -138,10 +153,11 @@ def b_text(ctx, b, first):
 
 
 def b_cta(ctx, b, first):
-    return ('<div class="wb-cta"><div class="wb-wrap wb-narrow wb-center">'
+    return (f'<div class="wb-cta wb-cta-{model.variant(b)}"><div class="wb-wrap wb-narrow wb-center">'
             + heading(ctx, b.get("title"), "title", "Machen Sie mit!")
             + field(ctx, "div", b.get("text"), "text", "Ein Satz, warum es sich lohnt", "wb-lead", False)
-            + button(ctx, b, "wb-btn wb-btn-light") + "</div></div>")
+            + button(ctx, b, "wb-btn wb-btn-light" if model.variant(b) == "color" else "wb-btn")
+            + "</div></div>")
 
 
 def items_tools(ctx, i, n):
@@ -215,7 +231,7 @@ def b_cards(ctx, b, first):
                      + field(ctx, "span", it.get("role"), p + "role", "Aufgabe", "wb-muted")
                      + items_tools(ctx, i, len(items)) + "</li>")
     return ('<div class="wb-wrap">' + heading(ctx, b.get("title"), "title", "Unser Team")
-            + f'<ul class="wb-cards">{"".join(cards)}</ul>' + add_item(ctx, "Person") + "</div>")
+            + f'<ul class="wb-cards wb-cards-{model.variant(b)}">{"".join(cards)}</ul>' + add_item(ctx, "Person") + "</div>")
 
 
 def b_sponsors(ctx, b, first):
@@ -330,15 +346,169 @@ def b_form(ctx, b, first):
     return '<div class="wb-wrap wb-narrow">' + head + form + "</div>"
 
 
+def items_of(ctx, b, need):
+    """(Index, Eintrag) der Einträge, die erscheinen: im Editor alle, sonst die mit
+    einem der Felder `need`."""
+    return [(i, it) for i, it in enumerate(b.get("items") or [])
+            if ctx.edit or any(it.get(k) for k in need)]
+
+
+def block_head(ctx, b, ph, lead=True):
+    out = heading(ctx, b.get("title"), "title", ph)
+    if lead and "text" in model.BLOCKS[b["type"]]["fields"]:
+        out += field(ctx, "div", b.get("text"), "text", "Ein Satz zur Einleitung (darf leer bleiben)",
+                     "wb-intro", False)
+    return out
+
+
+def b_features(ctx, b, first):
+    items = b.get("items") or []
+    rows = []
+    for i, it in items_of(ctx, b, ("title", "text")):
+        p = f"items.{i}."
+        rows.append('<li class="wb-feat">'
+                    + field(ctx, "span", it.get("icon"), p + "icon", "★", "wb-feat-ic")
+                    + '<div>' + field(ctx, "h3", it.get("title"), p + "title", "Was bieten Sie?")
+                    + field(ctx, "div", it.get("text"), p + "text", "Ein, zwei Sätze dazu", "wb-feat-tx", False)
+                    + "</div>" + items_tools(ctx, i, len(items)) + "</li>")
+    return ('<div class="wb-wrap">' + block_head(ctx, b, "Das bieten wir")
+            + f'<ul class="wb-feats wb-feats-{model.variant(b)}">{"".join(rows)}</ul>'
+            + add_item(ctx, "Angebot") + "</div>")
+
+
+def b_gallery(ctx, b, first):
+    items = b.get("items") or []
+    figs = []
+    for i, it in items_of(ctx, b, ("image",)):
+        p = f"items.{i}."
+        pic = image(ctx, it.get("image"), p + "image", "(max-width: 760px) 50vw, 33vw", "wb-gal-img", ph="Foto")
+        if not ctx.edit:
+            pic = f'<a href="{esc(ctx.media + it["image"]["src"])}">{pic}</a>'
+        figs.append('<li><figure>' + pic + field(ctx, "figcaption", it.get("caption"), p + "caption", "Bildunterschrift")
+                    + "</figure>" + items_tools(ctx, i, len(items)) + "</li>")
+    return ('<div class="wb-wrap">' + block_head(ctx, b, "Eindrücke")
+            + f'<ul class="wb-gal wb-gal-{model.variant(b)}">{"".join(figs)}</ul>' + add_item(ctx, "Foto") + "</div>")
+
+
+def b_faq(ctx, b, first):
+    items = b.get("items") or []
+    rows = []
+    for i, it in items_of(ctx, b, ("question",)):
+        p = f"items.{i}."
+        q = field(ctx, "span", it.get("question"), p + "question", "Frage")
+        a = field(ctx, "div", it.get("answer"), p + "answer", "Antwort", "wb-faq-a", False)
+        if ctx.edit:
+            rows.append(f'<div class="wb-faq-i wb-faq-ed"><div class="wb-faq-q">{q}</div>{a}'
+                        + items_tools(ctx, i, len(items)) + "</div>")
+        else:
+            rows.append(f'<details class="wb-faq-i"><summary class="wb-faq-q">{q}</summary>{a}</details>')
+    return ('<div class="wb-wrap wb-narrow">' + block_head(ctx, b, "Häufige Fragen")
+            + f'<div class="wb-faq">{"".join(rows)}</div>' + add_item(ctx, "Frage") + "</div>")
+
+
+def b_pricing(ctx, b, first):
+    items = b.get("items") or []
+    v = model.variant(b)
+    rows = []
+    for i, it in items_of(ctx, b, ("name", "price")):
+        p = f"items.{i}."
+        feats = it.get("features") or ""
+        if ctx.edit:
+            fl = field(ctx, "div", feats, p + "features", "Was dazugehört, eine Zeile je Punkt", "wb-pr-f", False)
+        elif v == "list":
+            fl = f'<div class="wb-pr-f">{esc(feats)}</div>' if feats else ""
+        else:
+            lines = [x.strip() for x in feats.split("\n") if x.strip()]
+            fl = ('<ul class="wb-pr-f">' + "".join(f"<li>{esc(x)}</li>" for x in lines) + "</ul>") if lines else ""
+        rows.append('<li class="wb-pr">' + '<div class="wb-pr-head">'
+                    + field(ctx, "h3", it.get("name"), p + "name", "Name")
+                    + '<span class="wb-pr-dots" aria-hidden="true"></span>'
+                    + field(ctx, "strong", it.get("price"), p + "price", "Preis", "wb-pr-price")
+                    + "</div>" + field(ctx, "span", it.get("note"), p + "note", "z. B. pro Monat", "wb-muted wb-pr-note")
+                    + fl + items_tools(ctx, i, len(items)) + "</li>")
+    return ('<div class="wb-wrap">' + block_head(ctx, b, "Preise")
+            + f'<ul class="wb-prices wb-prices-{v}">{"".join(rows)}</ul>' + add_item(ctx, "Eintrag") + "</div>")
+
+
+def b_hours(ctx, b, first):
+    items = b.get("items") or []
+    rows = []
+    for i, it in items_of(ctx, b, ("days", "time")):
+        p = f"items.{i}."
+        rows.append('<div class="wb-hr">' + field(ctx, "dt", it.get("days"), p + "days", "Montag–Freitag")
+                    + field(ctx, "dd", it.get("time"), p + "time", "9–18 Uhr")
+                    + items_tools(ctx, i, len(items)) + "</div>")
+    return ('<div class="wb-wrap wb-narrow">' + block_head(ctx, b, "Öffnungszeiten")
+            + f'<dl class="wb-hours">{"".join(rows)}</dl>' + add_item(ctx, "Zeile")
+            + field(ctx, "div", b.get("note"), "note", "Hinweis, z. B. an Feiertagen geschlossen", "wb-muted wb-hr-note",
+                    False) + "</div>")
+
+
+def b_stats(ctx, b, first):
+    items = b.get("items") or []
+    rows = []
+    for i, it in items_of(ctx, b, ("value",)):
+        p = f"items.{i}."
+        rows.append('<li>' + field(ctx, "strong", it.get("value"), p + "value", "100")
+                    + field(ctx, "span", it.get("label"), p + "label", "wofür die Zahl steht")
+                    + items_tools(ctx, i, len(items)) + "</li>")
+    return (f'<div class="wb-stats-box wb-stats-{model.variant(b)}"><div class="wb-wrap">'
+            + block_head(ctx, b, "Überschrift (darf leer bleiben)")
+            + f'<ul class="wb-stats">{"".join(rows)}</ul>' + add_item(ctx, "Zahl") + "</div></div>")
+
+
+def b_quotes(ctx, b, first):
+    items = b.get("items") or []
+    rows = []
+    for i, it in items_of(ctx, b, ("text",)):
+        p = f"items.{i}."
+        rows.append('<li><figure class="wb-q"><blockquote>'
+                    + field(ctx, "div", it.get("text"), p + "text", "Was hat die Person gesagt?", "", False)
+                    + "</blockquote><figcaption>" + field(ctx, "strong", it.get("name"), p + "name", "Name")
+                    + field(ctx, "span", it.get("role"), p + "role", "z. B. Mitglied seit 2015", "wb-muted")
+                    + "</figcaption></figure>" + items_tools(ctx, i, len(items)) + "</li>")
+    return ('<div class="wb-wrap">' + block_head(ctx, b, "Das sagen andere")
+            + f'<ul class="wb-quotes wb-quotes-{model.variant(b)}">{"".join(rows)}</ul>'
+            + add_item(ctx, "Stimme") + "</div>")
+
+
+def long_date(d):
+    return f"{d.day}. {MONTHS_LONG[d.month - 1]} {d.year}"
+
+
+def b_news(ctx, b, first):
+    items = b.get("items") or []
+    shown = [(i, it, fmt_date(it.get("date"))) for i, it in items_of(ctx, b, ("title",))]
+    if not ctx.edit:      # Neuestes zuerst
+        shown.sort(key=lambda x: x[2] or datetime.date.min, reverse=True)
+    rows = []
+    for i, it, d in shown:
+        p = f"items.{i}."
+        if ctx.edit:
+            when = (f'<input type="date" class="wb-news-date" data-wb-date="{p}date" '
+                    f'value="{esc(it.get("date") or "")}" aria-label="Datum">')
+        else:
+            when = f'<time datetime="{d.isoformat()}">{long_date(d)}</time>' if d else ""
+        rows.append('<li><article class="wb-news-i">' + when
+                    + field(ctx, "h3", it.get("title"), p + "title", "Überschrift der Meldung")
+                    + field(ctx, "div", it.get("text"), p + "text", "Was gibt es Neues?", "wb-prose", False)
+                    + "</article>" + items_tools(ctx, i, len(items)) + "</li>")
+    return ('<div class="wb-wrap">' + block_head(ctx, b, "Neuigkeiten")
+            + f'<ul class="wb-news">{"".join(rows)}</ul>' + add_item(ctx, "Meldung") + "</div>")
+
+
 RENDER = {"hero": b_hero, "text_image": b_text_image, "text": b_text, "cta": b_cta,
           "events": b_events, "cards": b_cards, "sponsors": b_sponsors, "contact": b_contact,
-          "form": b_form}
+          "form": b_form, "features": b_features, "gallery": b_gallery, "faq": b_faq, "pricing": b_pricing,
+          "hours": b_hours, "stats": b_stats, "quotes": b_quotes, "news": b_news}
 
 
 # --------------------------------------------------------------------- Seite
 def css(design):
     font = model.FONTS.get(design.get("font"), model.FONTS["modern"])[1]
-    return CSS.replace("__P__", design["primary"]).replace("__A__", design["accent"]).replace("__F__", font)
+    style = design.get("style") if design.get("style") in model.STYLES else "klar"
+    return (CSS + STYLE_CSS.get(style, "")).replace("__P__", design["primary"]).replace(
+        "__A__", design["accent"]).replace("__F__", font)
 
 
 def favicon(design):
@@ -354,12 +524,17 @@ def jsonld(obj):
             + json.dumps(obj, ensure_ascii=False).replace("</", "<\\/") + "</script>")
 
 
+ORG_TYPES = {"verein": "SportsOrganization", "handwerk": "LocalBusiness", "praxis": "LocalBusiness",
+             "gastro": "Restaurant", "event": "Organization"}
+
+
 def structured(site, page, ctx):
     """Organisation auf der Startseite, Veranstaltungen überall, wo Termine stehen."""
     out = []
     d = site["design"]
     if not page["slug"]:
-        org = {"@context": "https://schema.org", "@type": "Organization", "name": d["site_name"]}
+        org = {"@context": "https://schema.org", "@type": ORG_TYPES.get(d.get("kind"), "Organization"),
+               "name": d["site_name"]}
         if ctx.site_url:
             org["url"] = ctx.site_url + "/"
         if d.get("logo") and ctx.site_url:
@@ -375,6 +550,12 @@ def structured(site, page, ctx):
                         org["address"] = b["address"].replace("\n", ", ")
                     break
         out.append(jsonld(org))
+    faq = [{"@type": "Question", "name": it["question"],
+            "acceptedAnswer": {"@type": "Answer", "text": it.get("answer") or ""}}
+           for b in page["blocks"] if b["type"] == "faq"
+           for it in b.get("items") or [] if it.get("question") and it.get("answer")]
+    if faq:
+        out.append(jsonld({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": faq}))
     for b in page["blocks"]:
         if b["type"] != "events":
             continue
@@ -404,15 +585,23 @@ def first_image(page):
     return None
 
 
+# Ohne einen Eintrag mit einem dieser Felder ist der Baustein leer, auch mit Überschrift.
+ESSENTIAL = {"features": ("title", "text"), "gallery": ("image",), "faq": ("question",), "pricing": ("name", "price"),
+             "hours": ("days", "time"), "stats": ("value",), "quotes": ("text",), "news": ("title",)}
+
+
 def is_empty(b):
     """Ein Baustein ohne Text, Bild und Eintrag erscheint öffentlich nicht."""
     if b["type"] == "form":
         return False          # das Formular selbst ist der Inhalt
+    if b["type"] in ESSENTIAL:
+        need = ESSENTIAL[b["type"]]
+        return not any(any(it.get(k) for k in need) for it in b.get("items") or [])
     for f, art in model.BLOCKS[b["type"]]["fields"].items():
         v = b.get(f)
         if art in ("line", "text", "image") and v:
             return False
-        if art == "items" and any(any(x for k, x in it.items() if k != "link") for it in v or []):
+        if art == "items" and any(any(x for k, x in it.items() if k not in model.IGNORE_EMPTY) for it in v or []):
             return False
     return True
 
@@ -470,9 +659,19 @@ def render_page(site, page, ctx, noindex=False):
             continue
         anchor = (' id="kontakt"' if b["type"] == "contact" else
                   f' id="formular-{esc(b["id"])}"' if b["type"] == "form" else "")
-        data = (f' data-wb-block="{esc(b["id"])}" data-wb-type="{esc(b["type"])}"'
-                f' data-wb-label="{esc(model.BLOCKS[b["type"]]["label"])}"') if ctx.edit else ""
-        blocks.append(f'<section class="wb-b wb-b-{b["type"]}"{anchor}{data}>{fn(ctx, b, i == 0)}</section>')
+        data = ""
+        if ctx.edit:
+            data = (f' data-wb-block="{esc(b["id"])}" data-wb-type="{esc(b["type"])}"'
+                    f' data-wb-label="{esc(model.BLOCKS[b["type"]]["label"])}"')
+            opts = {}
+            if b["type"] in model.VARIANTS:
+                opts["variant"] = [model.variant(b), model.VARIANTS[b["type"]]]
+            if b["type"] not in model.NO_BG:
+                opts["bg"] = [b.get("bg") or "", model.BGS]
+            if opts:
+                data += f' data-wb-opts="{esc(json.dumps(opts, ensure_ascii=False))}"'
+        bg = f' wb-bg-{b["bg"]}' if b.get("bg") in ("soft", "tint", "dark") and b["type"] not in model.NO_BG else ""
+        blocks.append(f'<section class="wb-b wb-b-{b["type"]}{bg}"{anchor}{data}>{fn(ctx, b, i == 0)}</section>')
     if ctx.edit and not blocks:
         blocks.append('<section class="wb-b wb-empty"><div class="wb-wrap">Ziehen Sie einen Baustein hierher '
                       'oder klicken Sie links auf einen.</div></section>')
@@ -552,6 +751,11 @@ def checks(site, page, site_url="", cases=None):
         txt = " ".join(b.get("text") or "" for b in page["blocks"])
         if "…" in txt or "Name des Vereins" in txt:
             out.append(("err", "Das Impressum enthält noch Platzhalter."))
+    dump = json.dumps(page["blocks"], ensure_ascii=False)
+    left = [m for m in model.SAMPLE_MARKERS if m in dump]
+    if left:
+        out.append(("warn", f"Noch Beispielangaben aus der Vorlage: „{left[0]}“"
+                            + (f" und {len(left) - 1} weitere" if len(left) > 1 else "") + " – bitte ersetzen."))
     forms = [b for b in page["blocks"] if b["type"] == "form"]
     if forms and cases is not None:
         if not cases.get("ok"):
@@ -571,31 +775,49 @@ def checks(site, page, site_url="", cases=None):
 
 
 CSS = """
-:root{--p:__P__;--a:__A__;--f:__F__;--ink:#0f172a;--mut:#64748b;--bg:#fff;--soft:#f1f5f9;--r:14px}
+:root{--p:__P__;--a:__A__;--f:__F__;--fh:var(--f);--hw:700;--ink:#0f172a;--mut:#64748b;--bg:#fff;--soft:#f1f5f9;
+--line:#e2e8f0;--r:14px;--btnr:999px;--sec:72px}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
 body{margin:0;font-family:var(--f);color:var(--ink);background:var(--bg);line-height:1.6;font-size:17px;
 -webkit-font-smoothing:antialiased}
 img{max-width:100%;height:auto;display:block}a{color:var(--p)}
 .wb-wrap{max-width:1120px;margin:0 auto;padding:0 24px}.wb-narrow{max-width:760px}.wb-center{text-align:center}
-h1,h2{line-height:1.15;margin:0 0 .5em;letter-spacing:-.01em}h1{font-size:clamp(2rem,5vw,3.4rem)}
-h2{font-size:clamp(1.5rem,3vw,2.2rem)}p{margin:0 0 1em}.wb-muted{color:var(--mut)}
-.wb-b{padding:72px 0}.wb-b+.wb-b{padding-top:24px}.wb-b-hero,.wb-b-cta{padding:0!important}
-.wb-b-hero+.wb-b,.wb-b-cta+.wb-b{padding-top:72px}
-.wb-top{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);
-border-bottom:1px solid #e2e8f0}
+h1,h2,h3{font-family:var(--fh);font-weight:var(--hw);line-height:1.15;margin:0 0 .5em;letter-spacing:-.01em}
+h1{font-size:clamp(2rem,5vw,3.4rem)}h2{font-size:clamp(1.5rem,3vw,2.2rem)}h3{font-size:1.15rem;margin:0 0 .3em}
+p{margin:0 0 1em}.wb-muted{color:var(--mut)}
+.wb-intro{font-size:1.1rem;color:var(--mut);max-width:60ch;margin:-.2em 0 1.6em}.wb-intro p{margin:0 0 .5em}
+.wb-b{padding:var(--sec) 0}.wb-b+.wb-b{padding-top:24px}.wb-b-hero,.wb-b-cta{padding:0!important}
+.wb-b-hero+.wb-b,.wb-b-cta+.wb-b,.wb-b[class*=wb-bg-]+.wb-b{padding-top:var(--sec)}
+.wb-b[class*=wb-bg-]{padding:var(--sec) 0}
+.wb-bg-soft{background:var(--soft)}.wb-bg-tint{background:color-mix(in srgb,var(--p) 9%,var(--bg))}
+.wb-bg-soft>*,.wb-bg-tint>*{--soft:#fff}
+.wb-bg-dark{background:#0f172a;color:#f1f5f9;--bg:#1e293b;--ink:#f8fafc;--mut:#94a3b8;--soft:rgba(255,255,255,.07);--line:rgba(255,255,255,.14)}
+.wb-bg-dark a{color:color-mix(in srgb,var(--a) 70%,#fff)}
+.wb-top{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);
+border-bottom:1px solid var(--line)}
 .wb-top-in{display:flex;align-items:center;gap:24px;min-height:64px;flex-wrap:wrap}
 .wb-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem;color:var(--ink);
 text-decoration:none;margin-right:auto}.wb-logo{width:40px;height:40px;object-fit:contain}
-.wb-nav{display:flex;gap:4px;flex-wrap:wrap}.wb-nav a{padding:8px 12px;border-radius:999px;color:var(--ink);
+.wb-nav{display:flex;gap:4px;flex-wrap:wrap}.wb-nav a{padding:8px 12px;border-radius:var(--btnr);color:var(--ink);
 text-decoration:none;font-weight:500}.wb-nav a:hover{background:var(--soft)}
 .wb-nav a[aria-current]{background:var(--p);color:#fff}
 .wb-hero{position:relative;background:var(--p);color:#fff;overflow:hidden}
 .wb-hero-in{position:relative;padding:120px 24px 110px;max-width:1120px}
 .wb-hero-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.wb-hero-full:not(.wb-hero-img),.wb-hero-center:not(.wb-hero-img){background:radial-gradient(circle at 85% 15%,
+color-mix(in srgb,var(--a) 55%,transparent),transparent 45%),linear-gradient(135deg,var(--p),color-mix(in srgb,var(--p) 65%,#000))}
 .wb-hero-img::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.62),rgba(0,0,0,.15))}
 .wb-hero-img .wb-hero-in{z-index:1}.wb-hero h1{max-width:16ch}
+.wb-hero-center .wb-hero-in{text-align:center;padding:150px 24px 140px}.wb-hero-center h1,.wb-hero-center .wb-lead{margin-left:auto;
+margin-right:auto}.wb-hero-center.wb-hero-img::after{background:rgba(0,0,0,.5)}
+.wb-hero-split{background:var(--soft);color:var(--ink)}
+.wb-hs{display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:center;padding-top:72px;padding-bottom:72px}
+.wb-hs .wb-lead{color:var(--mut)}.wb-hs-pic{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--r);
+box-shadow:0 30px 60px -30px rgba(15,23,42,.45)}
+.wb-hs-deco{aspect-ratio:4/3;border-radius:var(--r);background:radial-gradient(circle at 30% 30%,
+color-mix(in srgb,var(--a) 80%,#fff),transparent 55%),linear-gradient(135deg,var(--p),color-mix(in srgb,var(--p) 55%,var(--a)))}
 .wb-lead{font-size:1.25rem;max-width:44ch;opacity:.95;margin-bottom:1.6em}.wb-lead p{margin:0 0 .6em}
-.wb-btn{display:inline-block;padding:14px 26px;border-radius:999px;font-weight:700;text-decoration:none;
+.wb-btn{display:inline-block;padding:14px 26px;border-radius:var(--btnr);font-weight:700;text-decoration:none;
 background:var(--p);color:#fff;transition:transform .15s}.wb-btn:hover{transform:translateY(-2px)}
 .wb-btn-accent{background:var(--a);color:#111}.wb-btn-light{background:#fff;color:var(--p)}
 .wb-ti{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
@@ -603,27 +825,79 @@ background:var(--p);color:#fff;transition:transform .15s}.wb-btn:hover{transform
 .wb-prose{font-size:1.05rem}
 .wb-cta{background:linear-gradient(135deg,var(--p),color-mix(in srgb,var(--p) 70%,var(--a)));color:#fff;
 padding:80px 0}.wb-cta .wb-lead{margin-left:auto;margin-right:auto}
+.wb-cta-light{background:var(--soft);color:var(--ink)}.wb-cta-light .wb-lead{color:var(--mut)}
 .wb-events{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .wb-ev{display:flex;gap:18px;align-items:center;padding:14px 18px;border-radius:var(--r);background:var(--soft)}
-.wb-ev-date{flex:0 0 64px;text-align:center;background:#fff;border-radius:10px;padding:6px 0;line-height:1.1;
+.wb-ev-date{flex:0 0 64px;text-align:center;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 0;line-height:1.1;
 border-top:4px solid var(--a)}.wb-ev-date b{display:block;font-size:1.5rem}
+.wb-bg-dark .wb-ev-date{background:#1e293b}
 .wb-ev-date span,.wb-ev-date small{display:block;font-size:.8rem;color:var(--mut);text-transform:uppercase}
 .wb-ev>div{flex:1;min-width:0;overflow-wrap:anywhere}.wb-ev strong{display:block;font-size:1.1rem}.wb-ev-meta{color:var(--mut);display:flex;gap:14px;flex-wrap:wrap}
 .wb-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:24px}
 .wb-card{text-align:center}.wb-card-img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:50%;
 margin-bottom:12px}.wb-card strong{display:block}
+.wb-cards-square .wb-card-img{border-radius:var(--r);aspect-ratio:4/5}
 .wb-sponsors{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:18px}
 .wb-sp{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:110px;padding:18px;
-border:1px solid #e2e8f0;border-radius:var(--r);text-align:center}.wb-sp a{color:inherit;text-decoration:none}
+border:1px solid var(--line);border-radius:var(--r);text-align:center}.wb-sp a{color:inherit;text-decoration:none}
 .wb-sp-img{max-height:70px;width:auto;object-fit:contain;filter:grayscale(1);opacity:.8;transition:.2s}
 .wb-sp:hover .wb-sp-img{filter:none;opacity:1}.wb-sp-name{font-weight:600}
 .wb-contact{display:grid;grid-template-columns:1fr 1fr;gap:48px}
 .wb-dl{margin:0;display:grid;gap:16px;padding:28px;background:var(--soft);border-radius:var(--r)}
 .wb-dl dt{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}.wb-dl dd{margin:0}
 .wb-addr p{margin:0}
+.wb-feats{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px}
+.wb-feat{padding:28px;border-radius:var(--r);background:var(--soft);position:relative}
+.wb-feat-ic{display:inline-grid;place-items:center;width:52px;height:52px;border-radius:calc(var(--r) - 2px);font-size:1.5rem;
+background:color-mix(in srgb,var(--p) 14%,transparent);color:var(--p);margin-bottom:14px;line-height:1}
+.wb-bg-dark .wb-feat-ic{color:#fff}
+.wb-feat-tx{color:var(--mut)}.wb-feat-tx p{margin:0 0 .5em}
+.wb-feats-list{grid-template-columns:1fr;gap:0}.wb-feats-list .wb-feat{display:flex;gap:20px;background:none;
+border-radius:0;border-bottom:1px solid var(--line);padding:22px 0}.wb-feats-list .wb-feat-ic{flex:none;margin:0}
+.wb-gal{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.wb-gal figure{margin:0}.wb-gal-img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--r)}
+.wb-gal figcaption{font-size:.92rem;color:var(--mut);margin-top:6px}
+.wb-gal-mosaic{display:block;columns:3 240px;column-gap:14px}.wb-gal-mosaic li{break-inside:avoid;margin-bottom:14px}
+.wb-gal-mosaic .wb-gal-img{aspect-ratio:auto}
+.wb-faq{display:grid;gap:10px}.wb-faq-i{border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--ink)}
+.wb-faq-q{display:block;padding:18px 22px;font-weight:600;cursor:pointer;list-style:none;position:relative;padding-right:52px}
+.wb-faq-q::-webkit-details-marker{display:none}
+details.wb-faq-i>.wb-faq-q::after{content:"+";position:absolute;right:22px;top:50%;transform:translateY(-50%);
+font-size:1.4rem;color:var(--p);transition:transform .2s}details[open].wb-faq-i>.wb-faq-q::after{transform:translateY(-50%) rotate(45deg)}
+.wb-faq-a{padding:0 22px 18px;color:var(--mut)}.wb-faq-a p{margin:0 0 .6em}
+.wb-prices{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px}
+.wb-prices-cards .wb-pr{padding:30px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--ink)}
+.wb-prices-cards .wb-pr-head{display:flex;flex-direction:column}.wb-prices-cards .wb-pr-price{font-size:2.1rem;
+font-family:var(--fh);color:var(--p);line-height:1.1;margin-top:8px}.wb-pr-dots{display:none}
+.wb-prices-cards .wb-pr:nth-child(2){border:2px solid var(--p);box-shadow:0 24px 48px -28px color-mix(in srgb,var(--p) 70%,transparent)}
+.wb-pr-f{margin:16px 0 0;padding:0;list-style:none;color:var(--mut)}.wb-pr-f li{padding:4px 0 4px 26px;position:relative}
+.wb-pr-f li::before{content:"✓";position:absolute;left:0;color:var(--p);font-weight:700}
+.wb-prices-list{grid-template-columns:1fr;gap:18px;max-width:820px}.wb-prices-list .wb-pr-head{display:flex;align-items:baseline;gap:10px}
+.wb-prices-list h3{margin:0}.wb-prices-list .wb-pr-dots{display:block;flex:1;border-bottom:2px dotted var(--line)}
+.wb-prices-list .wb-pr-price{color:var(--p);white-space:nowrap}.wb-prices-list .wb-pr-f{margin:2px 0 0;white-space:pre-line}
+.wb-prices-list .wb-pr-note{font-size:.9rem}
+.wb-hours{margin:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--bg);color:var(--ink)}
+.wb-hr{display:flex;justify-content:space-between;gap:16px;padding:14px 22px;flex-wrap:wrap}.wb-hr+.wb-hr{border-top:1px solid var(--line)}
+.wb-hr dt{font-weight:600}.wb-hr dd{margin:0;text-align:right}.wb-hr-note{margin-top:14px}.wb-hr-note p{margin:0}
+.wb-stats{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:24px;text-align:center}
+.wb-stats strong{display:block;font-family:var(--fh);font-size:clamp(2.2rem,4.5vw,3.2rem);line-height:1.1;color:var(--p)}
+.wb-stats span{color:var(--mut)}
+.wb-stats-color{background:var(--p);color:#fff;padding:56px 0;border-radius:0}.wb-stats-color strong{color:#fff}
+.wb-stats-color span{color:rgba(255,255,255,.82)}.wb-b-stats:has(.wb-stats-color){padding:0!important}
+.wb-b-stats:has(.wb-stats-color)+.wb-b{padding-top:var(--sec)}
+.wb-quotes{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}
+.wb-q{margin:0;padding:30px;border-radius:var(--r);background:var(--soft);height:100%}
+.wb-q blockquote{margin:0 0 18px;font-size:1.08rem;position:relative}
+.wb-q blockquote::before{content:"\\201C";display:block;font-family:Georgia,serif;font-size:3.4rem;line-height:.8;color:var(--a)}
+.wb-q blockquote p{margin:0 0 .6em}.wb-q figcaption strong{display:block}
+.wb-quotes-big{grid-template-columns:1fr;max-width:820px;margin:0 auto}.wb-quotes-big .wb-q{background:none;text-align:center;padding:10px 0}
+.wb-quotes-big blockquote{font-family:var(--fh);font-size:clamp(1.3rem,2.6vw,1.8rem);line-height:1.4}
+.wb-news{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
+.wb-news-i{padding:26px;border-radius:var(--r);border:1px solid var(--line);background:var(--bg);color:var(--ink);height:100%}
+.wb-news-i time{display:block;font-size:.85rem;color:var(--a);font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
 .wb-form{display:grid;gap:14px;margin-top:8px}.wb-fl{display:grid;gap:4px;font-weight:600;font-size:.95rem}
 .wb-fl input,.wb-fl textarea{font:inherit;font-weight:400;padding:12px 14px;border:1px solid #cbd5e1;
-border-radius:10px;background:#fff;width:100%}.wb-fl input:focus,.wb-fl textarea:focus{outline:3px solid
+border-radius:10px;background:#fff;color:#0f172a;width:100%}.wb-fl input:focus,.wb-fl textarea:focus{outline:3px solid
 color-mix(in srgb,var(--p) 35%,transparent);border-color:var(--p)}
 .wb-consent{display:flex;gap:10px;align-items:flex-start;font-size:.95rem;color:var(--mut)}
 .wb-consent input{margin-top:5px;width:18px;height:18px;flex:none}.wb-form .wb-btn{justify-self:start;border:0;
@@ -631,6 +905,57 @@ cursor:pointer;font:inherit;font-weight:700}
 .wb-hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
 .wb-foot{margin-top:72px;background:#0f172a;color:#cbd5e1;padding:28px 0;font-size:.95rem}
 .wb-foot-in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}.wb-foot a{color:#fff}
-@media (max-width:760px){.wb-b{padding:48px 0}.wb-ti,.wb-contact{grid-template-columns:1fr;gap:28px}
-.wb-ti-left .wb-ti-img{order:0}.wb-hero-in{padding:80px 24px 72px}.wb-top-in{padding-top:8px;padding-bottom:8px}}
+@media (max-width:760px){.wb-b{padding:48px 0}.wb-ti,.wb-contact,.wb-hs{grid-template-columns:1fr;gap:28px}
+.wb-hs{padding-top:48px;padding-bottom:48px}
+.wb-ti-left .wb-ti-img{order:0}.wb-hero-in{padding:80px 24px 72px}.wb-hero-center .wb-hero-in{padding:96px 24px 88px}
+.wb-top-in{padding-top:8px;padding-bottom:8px}}
 """
+
+# Die Stile (model.STYLES): was sie vom Grundstil „Klar“ unterscheidet.
+STYLE_CSS = {
+    "warm": """
+:root{--fh:Georgia,'Iowan Old Style','Palatino Linotype',Palatino,serif;--hw:600;--r:22px;--btnr:14px;--bg:#fffbf5;
+--soft:#f6eee3;--line:#eadfce;--ink:#2b2118;--mut:#76675a}
+h1,h2{letter-spacing:0}.wb-top{border-bottom-color:transparent}
+.wb-btn{box-shadow:0 10px 24px -12px color-mix(in srgb,var(--p) 80%,transparent)}
+.wb-hero-split{background:linear-gradient(180deg,var(--soft),var(--bg))}
+.wb-feat{background:var(--bg);border:1px solid var(--line)}
+.wb-feat-ic{border-radius:50%;background:color-mix(in srgb,var(--a) 22%,transparent)}
+.wb-foot{background:#2b2118;color:#e7dccd}
+""",
+    "kraeftig": """
+:root{--hw:800;--r:6px;--btnr:6px;--soft:#f4f4f5;--line:#e4e4e7}
+h1{font-size:clamp(2.5rem,6.5vw,4.6rem);letter-spacing:-.035em;line-height:1.02}h2{letter-spacing:-.025em;font-size:clamp(1.7rem,3.4vw,2.6rem)}
+.wb-wrap>h2::after,.wb-wrap>h1::after,.wb-hs-text>h1::after{content:"";display:block;width:64px;height:6px;background:var(--a);margin-top:16px;border-radius:2px}
+.wb-center>h2::after,.wb-hero-center h1::after{margin-left:auto;margin-right:auto}
+.wb-top{background:#111827;border:0;backdrop-filter:none}.wb-top .wb-brand,.wb-top .wb-nav a{color:#fff}
+.wb-nav a:hover{background:rgba(255,255,255,.14)}.wb-nav a[aria-current]{background:var(--a);color:#111}
+.wb-hero-full,.wb-hero-center{clip-path:polygon(0 0,100% 0,100% 90%,0 100%)}
+.wb-hero-full .wb-hero-in{padding-bottom:140px}
+.wb-btn{text-transform:uppercase;letter-spacing:.07em;font-size:.92rem;font-weight:800}
+.wb-feat{border-top:5px solid var(--p);background:var(--bg);box-shadow:0 14px 34px -22px rgba(0,0,0,.4)}
+.wb-feats-list .wb-feat{border-top:0;box-shadow:none}
+.wb-ev-date{border-top-width:6px}.wb-stats strong{font-weight:800}
+.wb-cta{background:var(--ink)}.wb-cta-light{background:var(--a);color:#111}.wb-cta-light .wb-lead{color:#111}
+""",
+    "elegant": """
+:root{--fh:Georgia,'Times New Roman',Times,serif;--hw:400;--r:0px;--btnr:0px;--sec:104px;--soft:#f6f5f2;--line:#e7e5e0;
+--ink:#1c1917;--mut:#78716c}
+h1,h2{font-weight:400;letter-spacing:.005em}h1{font-size:clamp(2.3rem,5.2vw,4rem)}h3{font-weight:400;font-size:1.3rem}
+.wb-top{background:var(--bg)}.wb-top-in{flex-direction:column;gap:6px;padding-top:22px;padding-bottom:14px}
+.wb-brand{margin:0 auto;font-family:var(--fh);font-weight:400;font-size:1.45rem;letter-spacing:.14em;text-transform:uppercase}
+.wb-nav{justify-content:center}.wb-nav a{text-transform:uppercase;font-size:.78rem;letter-spacing:.16em}
+.wb-nav a:hover{background:none;color:var(--p)}.wb-nav a[aria-current]{background:none;color:var(--p);box-shadow:inset 0 -1px 0 var(--p)}
+.wb-btn{background:transparent;border:1px solid currentColor;color:var(--p);text-transform:uppercase;letter-spacing:.16em;
+font-size:.8rem;font-weight:600;padding:16px 30px}.wb-btn:hover{background:var(--p);color:#fff;transform:none}
+.wb-hero .wb-btn,.wb-cta-color .wb-btn{color:#fff}.wb-hero .wb-btn:hover,.wb-cta-color .wb-btn:hover{background:#fff;color:var(--ink)}
+.wb-hero-split .wb-btn{color:var(--p)}.wb-hero-split .wb-btn:hover{color:#fff}
+.wb-form .wb-btn{border:1px solid var(--p)!important}
+.wb-rounded,.wb-hs-pic{box-shadow:none}.wb-lead{font-family:var(--fh);font-style:italic}
+.wb-feat{background:none;border-top:1px solid var(--ink);padding:26px 0 0}.wb-feat-ic{background:none;width:auto;height:auto;
+font-size:1.6rem;justify-content:start}
+.wb-q{background:none;border-left:1px solid var(--p);padding:6px 0 6px 28px}.wb-quotes-big .wb-q{border:0}
+.wb-ev{background:none;border-bottom:1px solid var(--line);border-radius:0;padding:18px 0}.wb-ev-date{border-top:0;border:1px solid var(--line)}
+.wb-foot{background:var(--bg);color:var(--mut);border-top:1px solid var(--line)}.wb-foot a{color:var(--ink)}
+""",
+}

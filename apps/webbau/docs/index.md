@@ -3,16 +3,34 @@
 Mit dem Webbaukasten baut die Administration des Mandanten eine Vereins- oder Betriebsseite,
 ohne zu programmieren.
 
+## Schnellstart mit einer Vorlage
+
+Beim ersten Öffnen fragt ein Assistent drei Dinge:
+
+1. **Thema:** Verein, Handwerk und Betrieb, Praxis und Kanzlei, Gastronomie oder
+   Veranstaltung. Sie bekommen alle passenden Unterseiten mit Beispieltexten.
+2. **Stil:** Klar, Warm, Kräftig oder Elegant. Die kleinen Bilder zeigen Ihre echte Startseite
+   im jeweiligen Stil.
+3. **Name, Ort, Logo und Farben.** Laden Sie ein Logo hoch, schlagen wir passende Farben vor.
+
+Danach ändern Sie nur noch, was nicht stimmt: Texte anklicken, Fotos einsetzen, Bausteine
+entfernen oder ergänzen. Die Ampel unter **Seite** zeigt, wo noch Beispielangaben stehen
+(„Musterstraße“, „Vorname Nachname“). Unter **Design** wechseln Sie den Stil jederzeit oder
+beginnen mit einer anderen Vorlage neu – Ihr bisheriger Entwurf kommt mit ↶ zurück, und
+öffentlich ändert sich erst etwas, wenn Sie veröffentlichen.
+
 ## So geht es
 
 1. Öffnen Sie die App. Links steht die Palette, rechts Ihre Seite, so wie Besucher sie sehen.
 2. **Texte** klicken Sie an und tippen los. Gespeichert wird von selbst.
 3. **Bausteine** ziehen Sie aus der Palette an die gewünschte Stelle, oder Sie klicken sie an,
    dann kommen sie ans Ende. Fahren Sie über einen Baustein, erscheinen oben rechts die Knöpfe
-   zum Verschieben, Verdoppeln und Entfernen.
+   zum Verschieben, Verdoppeln und Entfernen. Unter **Ansicht ▾** wählen Sie, wie der Baustein
+   aussieht (zum Beispiel Kopf groß, geteilt oder mittig) und welchen Hintergrund er hat.
+   Neu sind Angebote, Bildergalerie, Fragen, Preise, Zeiten, Zahlen, Stimmen und Neuigkeiten.
 4. **Bilder** klicken Sie an: ersetzen, beschreiben oder entfernen. Große Fotos werden vor dem
    Hochladen verkleinert.
-5. Unter **Design** legen Sie Name, Farben, Schrift und Logo einmal für alle Seiten fest.
+5. Unter **Design** legen Sie Name, Stil, Farben, Schrift und Logo einmal für alle Seiten fest.
 6. Unter **Seite** stehen die Beschreibung für Suchmaschinen und eine Ampel: Rot muss nicht,
    sollte aber vor dem Veröffentlichen grün werden.
 7. **Veröffentlichen** macht den Stand für alle sichtbar. Bis dahin sieht niemand Ihre Änderungen.

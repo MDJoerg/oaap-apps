@@ -513,6 +513,114 @@ st, _, b = req("POST", "/edit/api/undo", {}, W)
 check("Holen ist rückgängig zu machen", [p_["title"] for p_ in json.loads(b)["site"]["pages"]]
       == [p_["title"] for p_ in before["pages"]])
 
+# ------------------------------------------------- Schnellstart, Stile, Bausteine (0.5.0)
+from webbau import templates  # noqa: E402
+
+pub = render.Ctx(edit=False, site_url="https://verein.example", today=TODAY)
+ed = render.Ctx(edit=True, base="/edit/preview/", media="/edit/media/", assets="/edit/static/", today=TODAY)
+for t in templates.THEMES:
+    for st_ in model.STYLES:
+        v = templates.build(t, st_, "TV Muster", "Musterstadt", today=TODAY)
+        hs = [render.render_page(v, pg, pub) for pg in v["pages"]]
+        check(f"Vorlage {t}/{st_}: je Seite eine h1", all(x.count("<h1") == 1 for x in hs))
+        check(f"Vorlage {t}/{st_}: kein data-wb", not any("data-wb" in x for x in hs))
+        check(f"Vorlage {t}/{st_}: Beschreibungen", all(70 <= len(pg["description"]) <= 160
+                                                         for pg in v["pages"] if pg["slug"] not in model.LEGAL),
+              [(pg["slug"], len(pg["description"])) for pg in v["pages"]])
+        check(f"Vorlage {t}/{st_}: Stil und Kopf", v["design"]["style"] == st_ and all(
+            b["variant"] == model.STYLES[st_]["hero"] for pg in v["pages"] for b in pg["blocks"] if b["type"] == "hero"))
+        check(f"Vorlage {t}/{st_}: Impressum, Datenschutz", [pg["slug"] for pg in v["pages"]][-2:] == list(model.LEGAL))
+        check(f"Vorlage {t}/{st_}: Stil-CSS", (render.STYLE_CSS.get(st_, "")[:40] in hs[0]))
+v = templates.build("verein", "klar", "TV Muster", "Musterstadt", today=TODAY)
+check("Vorlage: Thema-Farben", v["design"]["primary"] == templates.preset("verein")[1])
+check("Vorlage: Ort im Text", "in Musterstadt" in json.dumps(v, ensure_ascii=False))
+check("Vorlage ohne Ort", "bei Ihnen vor Ort" in json.dumps(templates.build("gastro", "warm", "Zur Linde"),
+                                                            ensure_ascii=False))
+check("Vorlage: Termine in der Zukunft", all(model.DATE_RE.match(it["date"]) and it["date"] > TODAY.isoformat()
+                                              for b in v["pages"][0]["blocks"] if b["type"] == "events" for it in b["items"]))
+check("Vorlage: unbekanntes Thema", raises(templates.build, "casino", "klar", "X"))
+check("Vorlage: unbekannter Stil", raises(templates.build, "verein", "neon", "X"))
+check("Vorlage: Name nötig", raises(templates.build, "verein", "klar", "  "))
+check("Vorlage: Farbe geprüft", raises(templates.build, "verein", "klar", "X", "", "red"))
+check("Vorlage: Name escaped", "<script>x</script>" not in render.render_page(
+    templates.build("verein", "klar", "<script>x</script>"), templates.build("verein", "klar", "<script>x</script>")["pages"][0], pub))
+hv = render.render_page(v, v["pages"][0], pub)
+check("Organisation als Sportverein", '"@type": "SportsOrganization"' in hv)
+mp = next(pg for pg in v["pages"] if pg["slug"] == "mitmachen")
+hm = render.render_page(v, mp, pub)
+check("FAQ als details", hm.count("<details") == 3 and '"@type": "FAQPage"' in hm)
+check("Preise als Liste mit Haken", "wb-prices-cards" in hm and "<li>Alle Gruppen</li>" in hm)
+check("Ampel: Beispielangaben", any("Beispielangaben" in m for _, m in render.checks(v, v["pages"][0], "x")))
+check("Ampel: Formular-Seite ohne Beispiel", not any("Beispielangaben" in m for _, m in render.checks(v, mp, "x")))
+check("Neuigkeiten: neueste zuerst", hv.index("Neue Trainingszeiten") < hv.index("Rückblick"))
+check("Neuigkeiten: Datum lang", "Dezember 2026" in hv or "November 2026" in hv)
+
+# neue Bausteine: leer unsichtbar, Ansicht und Hintergrund geprüft
+e = model.empty_site("X")
+for t in ("features", "gallery", "faq", "pricing", "hours", "stats", "quotes", "news"):
+    e = model.apply(e, {"op": "add_block", "page": "", "type": t})
+he = render.render_page(e, e["pages"][0], pub)
+check("leere neue Bausteine erscheinen nicht", not any(f'class="wb-b wb-b-{t}' in he for t in
+                                                         ("features", "gallery", "faq", "pricing", "hours", "stats",
+                                                          "quotes", "news")))
+hed = render.render_page(e, e["pages"][0], ed)
+g = model.apply(e, {"op": "set_field", "page": "", "block": next(b["id"] for b in e["pages"][0]["blocks"]
+                                                               if b["type"] == "gallery"), "path": "title", "value": "Fotos"})
+check("Galerie ohne Foto erscheint nicht", 'class="wb-b wb-b-gallery' not in render.render_page(g, g["pages"][0], pub))
+check("neue Bausteine im Editor", all(f'data-wb-type="{t}"' in hed for t in ("features", "gallery", "news")))
+check("Ansicht im Editor angeboten", "data-wb-opts=" in hed and "&quot;variant&quot;" in hed)
+fb = next(b for b in e["pages"][0]["blocks"] if b["type"] == "features")
+e2 = model.apply(e, {"op": "set_field", "page": "", "block": fb["id"], "path": "variant", "value": "list"})
+e2 = model.apply(e2, {"op": "set_field", "page": "", "block": fb["id"], "path": "bg", "value": "dark"})
+e2 = model.apply(e2, {"op": "set_field", "page": "", "block": fb["id"], "path": "items.0.title", "value": "Kurse"})
+h2 = render.render_page(e2, e2["pages"][0], pub)
+check("Ansicht und Hintergrund", "wb-feats-list" in h2 and "wb-b-features wb-bg-dark" in h2)
+check("Ansicht geprüft", raises(model.apply, e, {"op": "set_field", "page": "", "block": fb["id"], "path": "variant",
+                                                 "value": "<x>"}))
+check("Hintergrund geprüft", raises(model.apply, e, {"op": "set_field", "page": "", "block": fb["id"], "path": "bg",
+                                                     "value": "red"}))
+hero_id = e["pages"][0]["blocks"][0]["id"]
+check("Kopf ohne Hintergrund", raises(model.apply, e, {"op": "set_field", "page": "", "block": hero_id, "path": "bg",
+                                                      "value": "soft"}))
+e3 = model.apply(e, {"op": "set_field", "page": "", "block": hero_id, "path": "variant", "value": "split"})
+check("Kopf geteilt ohne Bild mit Muster", "wb-hs-deco" in render.render_page(e3, e3["pages"][0], pub))
+check("Stil setzt Schrift", model.apply(e, {"op": "set_design", "style": "elegant"})["design"]["font"] == "klassisch")
+check("Stil geprüft", raises(model.apply, e, {"op": "set_design", "style": "x"}))
+old = {"id": "a", "type": "hero", "title": "Alt", "text": "", "button_text": "", "button_link": "", "image": None}
+check("alter Baustein ohne Ansicht", model.variant(old) == "full")
+
+# Schnellstart über HTTP
+st, _, b = req("GET", "/edit/template-preview?theme=handwerk&style=kraeftig&name=Meier&place=Ort", headers=ADMIN)
+check("Vorlagen-Vorschau", st == 200 and b"Meier" in b and b"noindex" in b and b"data-wb" not in b)
+st, _, b = req("GET", "/edit/template-preview?theme=handwerk&style=kraeftig")
+check("Vorlagen-Vorschau nur admin", st == 403)
+st, _, b = req("GET", "/edit/template-preview?theme=nix&style=klar", headers=ADMIN)
+check("Vorlagen-Vorschau prüft", st == 400)
+st, _, b = req("GET", "/edit/", headers=ADMIN)
+check("Editor kennt Vorlagen", b'"themes"' in b and b'"fresh": false' in b)
+st, _, b = req("GET", "/edit/api/site", headers=ADMIN)
+before = json.loads(b)["site"]
+st, _, b = req("POST", "/edit/api/start", {"theme": "praxis", "style": "elegant", "name": "Praxis Dr. Muster",
+                                            "place": "Musterstadt", "logo": {"src": "0123456789abcdef.png", "w": 1,
+                                                                             "h": 1}}, W)
+check("Start: fremdes Logo abgelehnt", st == 400)
+st, _, b = req("POST", "/edit/api/start", {"theme": "praxis", "style": "elegant", "name": "Praxis Dr. Muster",
+                                            "place": "Musterstadt", "logo": img}, W)
+j = json.loads(b)
+check("Start: Vorlage übernommen", st == 200 and j["site"]["design"]["style"] == "elegant"
+      and j["site"]["design"]["logo"]["src"] == img["src"] and j["site"]["published"] == before["published"]
+      and "Vorlage" in j["history"]["undo_label"], j.get("history"))
+check("Start: Seiten der Praxis", [p_["slug"] for p_ in j["site"]["pages"]] == ["", "team", "leistungen", "kontakt",
+                                                                               "impressum", "datenschutz"])
+st, _, b = req("GET", "/")
+check("Start ändert die öffentliche Seite nicht", b"Praxis Dr. Muster" not in b)
+st, _, b = req("POST", "/edit/api/start", {"theme": "praxis", "style": "elegant", "name": "X"}, {"X-Webbau": "1"})
+check("Start nur admin", st == 403)
+st, _, b = req("POST", "/edit/api/undo", {}, W)
+check("Start ist rückgängig zu machen", [p_["title"] for p_ in json.loads(b)["site"]["pages"]]
+      == [p_["title"] for p_ in before["pages"]])
+check("frische Seite", app.fresh(model.empty_site()) and not app.fresh(before))
+
 fsrv.shutdown()
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)

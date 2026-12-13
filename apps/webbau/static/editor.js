@@ -109,7 +109,8 @@
   });
 
   // ----------------------------------------------------------- Palette
-  var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍"};
+  var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍",
+               features: "▦", gallery: "🖼", faq: "?", pricing: "€", hours: "🕑", stats: "#", quotes: "❝", news: "📰"};
   function renderPalette() {
     $("palette").innerHTML = BOOT.blocks.map(function (b) {
       return '<button type="button" class="wb-tile" draggable="true" data-block="' + b.type + '">' +
@@ -197,8 +198,14 @@
   // ----------------------------------------------------------- Design
   function renderDesign() {
     var d = state.site.design;
+    var styles = BOOT.templates.styles;
     $("designform").innerHTML =
+      '<button type="button" class="oaap-btn wb-restart" id="restart">✨ Mit einer Vorlage neu beginnen …</button>' +
       '<label>Name der Seite<input name="site_name" value="' + esc(d.site_name) + '"></label>' +
+      '<div class="wb-lbl">Stil</div><div class="wb-styles">' + styles.map(function (st) {
+        return '<button type="button" class="wb-style' + ((d.style || "klar") === st.id ? " on" : "") + '" data-style="' + st.id + '">' +
+          '<b>' + esc(st.label) + '</b><small>' + esc(st.hint) + '</small></button>';
+      }).join("") + '</div>' +
       '<div class="wb-lbl">Farben</div><div class="wb-presets">' + BOOT.presets.map(function (p) {
         var on = p[1] === d.primary && p[2] === d.accent;
         return '<button type="button" class="wb-preset' + (on ? " on" : "") + '" data-p="' + p[1] + '" data-a="' + p[2] + '" title="' + esc(p[0]) + '">' +
@@ -221,6 +228,12 @@
         op(o).then(reloadFrame, function () { renderDesign(); });
       });
     });
+    f.querySelectorAll(".wb-style").forEach(function (b) {
+      b.addEventListener("click", function () {
+        op({op: "set_design", page: "", style: b.dataset.style}).then(function () { reloadFrame(); renderDesign(); });
+      });
+    });
+    $("restart").addEventListener("click", function () { Wizard.open(); });
     f.querySelectorAll(".wb-preset").forEach(function (b) {
       b.addEventListener("click", function () {
         op({op: "set_design", page: "", primary: b.dataset.p, accent: b.dataset.a}).then(reloadFrame);
@@ -304,8 +317,181 @@
     }
   });
 
+  // ----------------------------------------------------------- Schnellstart
+  // Thema → Stil → Name, Ort, Logo und Farben. Die Vorschauen sind die echte
+  // Startseite der Vorlage (/edit/template-preview), verkleinert.
+  var Wizard = (function () {
+    var T = BOOT.templates, w = {step: 0, theme: null, style: "klar", name: "", place: "", primary: "", accent: "", logo: null};
+    var box = $("start"), body = $("start-body");
+    function themeOf(id) { return T.themes.filter(function (t) { return t.id === id; })[0]; }
+    function previewUrl(style) {
+      var q = {theme: w.theme, style: style || w.style, name: w.name || "Ihr Name", place: w.place,
+               primary: w.primary, accent: w.accent};
+      if (w.logo) { q.logo = w.logo.src_small; q.lw = w.logo.w; q.lh = w.logo.h; }
+      return "/edit/template-preview?" + Object.keys(q).map(function (k) {
+        return k + "=" + encodeURIComponent(q[k] == null ? "" : q[k]); }).join("&");
+    }
+    function scaleThumbs() {
+      body.querySelectorAll(".wb-thumb").forEach(function (t) {
+        t.style.setProperty("--s", String(t.clientWidth / 1280));
+      });
+    }
+    function open() {
+      w.step = 0;
+      var d = state.site && state.site.design;
+      if (d && !BOOT.fresh) w.name = d.site_name;
+      draw(); box.hidden = false;
+    }
+    function close() { box.hidden = true; body.innerHTML = ""; }
+    function draw() {
+      $("steps").querySelectorAll("li").forEach(function (li, i) {
+        li.className = i === w.step ? "cur" : i < w.step ? "done" : "";
+      });
+      $("start-back").hidden = w.step === 0;
+      $("start-next").textContent = w.step === 2 ? "Webseite anlegen" : "Weiter";
+      $("start-next").disabled = (w.step === 0 && !w.theme) || (w.step === 2 && !w.name.trim());
+      $("start-note").textContent = "";
+      if (w.step === 0) {
+        body.innerHTML = '<p class="wb-start-lead">Wofür ist die Seite? Sie bekommen alle passenden Unterseiten mit ' +
+          'Beispieltexten – danach ändern Sie nur noch, was nicht stimmt.</p><div class="wb-themes">' +
+          T.themes.map(function (t) {
+            return '<button type="button" class="wb-theme' + (w.theme === t.id ? " on" : "") + '" data-theme="' + t.id + '">' +
+              '<span class="wb-theme-ic">' + t.icon + '</span><b>' + esc(t.label) + '</b><small>' + esc(t.hint) + '</small>' +
+              '<span class="wb-theme-pages">' + t.pages.map(esc).join(" · ") + ' · Impressum · Datenschutz</span></button>';
+          }).join("") + '</div>' + (BOOT.fresh ? '<p class="wb-start-skip"><a href="#" id="start-empty">Ohne Vorlage mit einer ' +
+          'leeren Seite beginnen</a></p>' : "");
+        body.querySelectorAll(".wb-theme").forEach(function (b) {
+          b.addEventListener("click", function () {
+            w.theme = b.dataset.theme; var t = themeOf(w.theme);
+            w.primary = t.primary; w.accent = t.accent; w.step = 1; draw();
+          });
+        });
+        if ($("start-empty")) $("start-empty").addEventListener("click", function (e) {
+          e.preventDefault(); try { localStorage.setItem("wb-start-skip", "1"); } catch (x) {} close();
+        });
+      }
+      if (w.step === 1) {
+        body.innerHTML = '<p class="wb-start-lead">Wie soll die Seite wirken? Den Stil können Sie später unter ' +
+          '„Design“ jederzeit wechseln.</p><div class="wb-stylepick">' + T.styles.map(function (st) {
+            return '<button type="button" class="wb-stylecard' + (w.style === st.id ? " on" : "") + '" data-style="' + st.id + '">' +
+              '<span class="wb-thumb"><iframe tabindex="-1" scrolling="no" loading="lazy" title="Vorschau ' + esc(st.label) + '" src="' +
+              esc(previewUrl(st.id)) + '"></iframe></span><b>' + esc(st.label) + '</b><small>' + esc(st.hint) + '</small></button>';
+          }).join("") + '</div>';
+        body.querySelectorAll(".wb-stylecard").forEach(function (b) {
+          b.addEventListener("click", function () {
+            w.style = b.dataset.style;
+            body.querySelectorAll(".wb-stylecard").forEach(function (x) { x.classList.toggle("on", x === b); });
+          });
+        });
+        scaleThumbs();
+      }
+      if (w.step === 2) {
+        body.innerHTML = '<div class="wb-start-2"><div class="wb-start-form">' +
+          '<label>Name <input id="w-name" value="' + esc(w.name) + '" placeholder="z. B. TV Musterstadt 1923 e. V." maxlength="200"></label>' +
+          '<label>Ort <input id="w-place" value="' + esc(w.place) + '" placeholder="z. B. Musterstadt" maxlength="200"></label>' +
+          '<div class="wb-lbl">Logo (freiwillig)</div><div class="wb-row">' +
+          (w.logo ? '<img class="wb-logo-prev" src="/edit/media/' + esc(w.logo.src_small) + '" alt="">' : "") +
+          '<button type="button" class="oaap-btn" id="w-logo">' + (w.logo ? "Anderes Logo" : "Logo hochladen") + '</button></div>' +
+          '<p class="wb-hint" id="w-logo-note">' + (w.logo ? "Die Farben haben wir aus Ihrem Logo vorgeschlagen." :
+            "Mit Logo schlagen wir passende Farben vor.") + '</p>' +
+          '<div class="wb-lbl">Farben</div><div class="wb-presets">' + BOOT.presets.map(function (p) {
+            var on = p[1] === w.primary && p[2] === w.accent;
+            return '<button type="button" class="wb-preset' + (on ? " on" : "") + '" data-p="' + p[1] + '" data-a="' + p[2] + '">' +
+              '<span style="background:' + p[1] + '"></span><span style="background:' + p[2] + '"></span><small>' + esc(p[0]) + '</small></button>';
+          }).join("") + '</div><div class="wb-row"><label>Hauptfarbe<input type="color" id="w-primary" value="' + esc(w.primary) + '"></label>' +
+          '<label>Akzent<input type="color" id="w-accent" value="' + esc(w.accent) + '"></label></div></div>' +
+          '<div class="wb-start-prev"><span class="wb-thumb wb-thumb-big"><iframe tabindex="-1" scrolling="no" title="Vorschau" id="w-prev" src="' +
+          esc(previewUrl()) + '"></iframe></span><small class="wb-muted">So sieht Ihre Startseite aus. Alle Texte und Bilder ' +
+          'ändern Sie danach direkt auf der Seite.</small></div></div>';
+        var t = null;
+        var refresh = function () { clearTimeout(t); t = setTimeout(function () { $("w-prev").src = previewUrl(); }, 450); };
+        $("w-name").addEventListener("input", function () { w.name = this.value; $("start-next").disabled = !w.name.trim(); refresh(); });
+        $("w-place").addEventListener("input", function () { w.place = this.value; refresh(); });
+        ["primary", "accent"].forEach(function (k) {
+          $("w-" + k).addEventListener("input", function () { w[k] = this.value; markPreset(); refresh(); });
+        });
+        body.querySelectorAll(".wb-preset").forEach(function (b) {
+          b.addEventListener("click", function () {
+            w.primary = b.dataset.p; w.accent = b.dataset.a;
+            $("w-primary").value = w.primary; $("w-accent").value = w.accent; markPreset(); refresh();
+          });
+        });
+        $("w-logo").addEventListener("click", pickLogo);
+        scaleThumbs(); $("w-name").focus();
+      }
+    }
+    function markPreset() {
+      body.querySelectorAll(".wb-preset").forEach(function (b) {
+        b.classList.toggle("on", b.dataset.p === w.primary && b.dataset.a === w.accent);
+      });
+    }
+    // Farben aus dem Logo: die häufigsten kräftigen Farbtöne, Haupt- und Akzentfarbe weit auseinander.
+    function logoColors(bmp) {
+      var c = document.createElement("canvas"), n = 64; c.width = n; c.height = n;
+      var g = c.getContext("2d"); g.drawImage(bmp, 0, 0, n, n);
+      var px = g.getImageData(0, 0, n, n).data, buckets = {};
+      for (var i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 128) continue;
+        var r = px[i], gg = px[i + 1], b = px[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+        if (mx - mn < 40 || mx < 40 || mn > 225) continue;        // grau, fast schwarz, fast weiß
+        var k = (r >> 5) + "," + (gg >> 5) + "," + (b >> 5);
+        var e = buckets[k] || (buckets[k] = {n: 0, r: 0, g: 0, b: 0});
+        e.n++; e.r += r; e.g += gg; e.b += b;
+      }
+      var list = Object.keys(buckets).map(function (k) { var e = buckets[k];
+        return {n: e.n, r: e.r / e.n, g: e.g / e.n, b: e.b / e.n}; }).sort(function (a, b) { return b.n - a.n; });
+      if (!list.length) return null;
+      function hue(x) { var r = x.r / 255, g = x.g / 255, b = x.b / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+        if (!d) return 0; var h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360; }
+      function hex(x, dark) { var f = dark ? 0.78 : 1;
+        return "#" + [x.r, x.g, x.b].map(function (v) { return ("0" + Math.round(Math.min(255, v * f)).toString(16)).slice(-2); }).join(""); }
+      function lum(x) { return (0.299 * x.r + 0.587 * x.g + 0.114 * x.b) / 255; }
+      var p = list[0], a = list.filter(function (x) { var d = Math.abs(hue(x) - hue(p)); return Math.min(d, 360 - d) > 40; })[0];
+      return [hex(p, lum(p) > 0.55), a ? hex(a) : null];          // zu helle Hauptfarbe abdunkeln (weiße Schrift)
+    }
+    function pickLogo() {
+      var inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/png,image/webp,image/jpeg";
+      inp.onchange = function () {
+        var file = inp.files[0]; if (!file) return;
+        var bmp;
+        createImageBitmap(file).then(function (b) {
+          bmp = b;
+          var s = Math.min(1, 256 / Math.max(b.width, b.height));
+          var c = document.createElement("canvas"); c.width = Math.round(b.width * s); c.height = Math.round(b.height * s);
+          c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+          return post("/edit/api/upload", {large: c.toDataURL("image/png").split(",")[1], w: c.width, h: c.height});
+        }).then(function (j) {
+          w.logo = j.image;
+          var cols = logoColors(bmp);
+          if (cols) { w.primary = cols[0]; if (cols[1]) w.accent = cols[1]; }
+          draw();
+        }, function () { $("start-note").textContent = "Das Logo ließ sich nicht hochladen."; });
+      };
+      inp.click();
+    }
+    function finish() {
+      if (!BOOT.fresh && !confirm("Ihr jetziger Entwurf wird durch die Vorlage ersetzt. Mit „Rückgängig“ holen Sie ihn " +
+                                  "zurück. Öffentlich ändert sich erst etwas, wenn Sie veröffentlichen.")) return;
+      $("start-next").disabled = true; $("start-note").textContent = "Wird angelegt …";
+      settle().then(function () {
+        return post("/edit/api/start", {theme: w.theme, style: w.style, name: w.name.trim(), place: w.place.trim(),
+                                        primary: w.primary, accent: w.accent, logo: w.logo});
+      }).then(function () {
+        BOOT.fresh = false; close(); setStatus("saved", "Vorlage übernommen"); show("");
+      }, function (e) { $("start-next").disabled = false; $("start-note").textContent = e.message || "Fehler"; });
+    }
+    $("start-next").addEventListener("click", function () { if (w.step === 2) finish(); else { w.step++; draw(); } });
+    $("start-back").addEventListener("click", function () { if (w.step > 0) { w.step--; draw(); } });
+    $("start-x").addEventListener("click", close);
+    box.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+    window.addEventListener("resize", function () { if (!box.hidden) scaleThumbs(); });
+    return {open: open};
+  })();
+
   renderPalette();
   fetch("/edit/api/site", {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (j) {
     take(j.site, j.checks); if (j.history) takeHistory(j.history); show(state.page);
+    var skip = false; try { skip = localStorage.getItem("wb-start-skip") === "1"; } catch (x) {}
+    if (BOOT.fresh && !skip) Wizard.open();
   });
 })();

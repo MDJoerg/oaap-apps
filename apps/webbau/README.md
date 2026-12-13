@@ -48,6 +48,23 @@ nicht im Store-Katalog.
   `POST /edit/api/undo|redo|restore`, `GET /edit/api/versions`. Der Stapel gilt für alle
   Bearbeitenden gemeinsam.
 
+- **Schnellstart, Stile, Bausteine (0.5.0):** ein Assistent beim ersten Öffnen (und unter
+  „Design“ jederzeit): **Thema** (Verein, Handwerk und Betrieb, Praxis und Kanzlei,
+  Gastronomie, Veranstaltung) → **Stil** (Klar, Warm, Kräftig, Elegant; Vorschau = die echte
+  Startseite, `GET /edit/template-preview`) → **Name, Ort, Logo, Farben** (aus dem Logo
+  vorgeschlagen, im Browser gerechnet). `POST /edit/api/start` legt alle Unterseiten mit
+  Beispieltexten, Seitenbeschreibungen und Terminen in der Zukunft an (`webbau/templates.py`);
+  das ist ein Schritt für Rückgängig, öffentlich ändert sich nichts. Die Ampel meldet
+  Beispielangaben, die noch dastehen (`model.SAMPLE_MARKERS`). Ein **Stil** (`design.style`)
+  legt Überschriften-Schrift, Formen, Kopfzeile und Knöpfe fest (CSS-Variablen +
+  `render.STYLE_CSS`); die Farben bleiben eigene, keine fremden Schriftdienste. Acht neue
+  Bausteine: Angebote, Bildergalerie, Fragen (aufklappbar, FAQPage-Daten), Preise
+  (Karten oder Speisekarte), Zeiten, Zahlen, Stimmen, Neuigkeiten. Jeder Baustein hat im
+  Editor ein Menü **Ansicht** (Odoo „Optionen“, `variant`: z. B. Kopf groß/geteilt/mittig) und
+  **Hintergrund** (`bg`: weiß, hell, Farbton, dunkel). Ältere Seiten rendern unverändert
+  (Stil „Klar“, erste Ansicht). Organisation in den strukturierten Daten je Thema
+  (SportsOrganization, LocalBusiness, Restaurant).
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in
@@ -75,5 +92,8 @@ py -3 test_webbau.py
 
 ## Offen (vor einem RFC)
 
-Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten, mehrere Designs. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
+Fassungen im Forgejo des Mandanten, Termine aus Daten des Mandanten. Paket 2 „Sichtbarkeit“
+(llms.txt, KI-Bots ja/nein, Vorschaubild für geteilte Links, IndexNow), Feeds (RSS für
+Neuigkeiten, iCal für Termine), Seitenstatistik und Seiten-Check im Editor, geschützte Seiten
+für Mitglieder und Partner. Beim Formular: Antwort an den Besucher aus dem Vorgang heraus (heute per eigener
 Mail), eigene Felder je Formular.

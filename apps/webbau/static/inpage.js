@@ -214,6 +214,7 @@
       b.dataset.wbLabel.replace(/[<&]/g, "") + '</span>' +
       '<button type="button" data-a="up" title="Nach oben"' + (i === 0 ? " disabled" : "") + '>↑</button>' +
       '<button type="button" data-a="down" title="Nach unten"' + (i === blocks.length - 1 ? " disabled" : "") + '>↓</button>' +
+      (b.dataset.wbOpts ? '<button type="button" data-a="opts" title="Ansicht und Hintergrund">Ansicht ▾</button>' : "") +
       '<button type="button" data-a="dup" title="Verdoppeln">⧉</button>' +
       '<button type="button" data-a="del" title="Entfernen">✕</button>';
     b.appendChild(bar);
@@ -223,6 +224,7 @@
       if (a === "up") structural({op: "move_block", block: id, to: i - 1});
       if (a === "down") structural({op: "move_block", block: id, to: i + 2});
       if (a === "dup") structural({op: "duplicate_block", block: id});
+      if (a === "opts") { e.stopPropagation(); optsMenu(b, e.target); }
       if (a === "del" && confirm("Baustein „" + b.dataset.wbLabel + "“ entfernen?"))
         structural({op: "delete_block", block: id});
     });
@@ -233,6 +235,33 @@
     });
     bar.querySelector(".wb-grip").addEventListener("dragend", function () { b.classList.remove("wb-dragging"); hideLine(); });
   });
+
+  // Ansicht (Odoo „Optionen“) und Hintergrund eines Bausteins
+  var optMenu = null;
+  function closeOpts() { if (optMenu) { optMenu.remove(); optMenu = null; } }
+  document.addEventListener("click", function (e) { if (optMenu && !e.target.closest(".wb-opt-menu")) closeOpts(); });
+  function optsMenu(b, btn) {
+    closeOpts();
+    var o = JSON.parse(b.dataset.wbOpts), id = b.dataset.wbBlock;
+    optMenu = document.createElement("div"); optMenu.className = "wb-opt-menu";
+    [["variant", "Ansicht"], ["bg", "Hintergrund"]].forEach(function (k) {
+      if (!o[k[0]]) return;
+      var h = document.createElement("h4"); h.textContent = k[1]; optMenu.appendChild(h);
+      o[k[0]][1].forEach(function (c) {
+        var x = document.createElement("button"); x.type = "button"; x.textContent = c[1];
+        if (c[0] === o[k[0]][0]) x.className = "on";
+        x.onclick = function () {
+          closeOpts();
+          if (c[0] !== o[k[0]][0]) structural({op: "set_field", block: id, path: k[0], value: c[0]});
+        };
+        optMenu.appendChild(x);
+      });
+    });
+    var r = btn.getBoundingClientRect();
+    optMenu.style.top = (window.scrollY + r.bottom + 6) + "px";
+    optMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 220)) + "px";
+    document.body.appendChild(optMenu);
+  }
 
   // Einfügelinie: aus der Palette (text/x-wb-block) oder Verschieben (text/x-wb-move)
   var line = document.createElement("div"); line.className = "wb-dropline"; line.hidden = true;

@@ -25,7 +25,23 @@ PRESETS = [  # Name, Hauptfarbe, Akzent
     ("Waldgrün", "#166534", "#ca8a04"),
     ("Weinrot", "#9f1239", "#0f766e"),
     ("Anthrazit", "#1f2937", "#ea580c"),
+    ("Petrol", "#0f766e", "#f59e0b"),
+    ("Terrakotta", "#9a3412", "#65a30d"),
+    ("Aubergine", "#6b21a8", "#f43f5e"),
+    ("Nachtblau", "#1e3b8f", "#06b6d4"),
 ]
+# 0.5.0: Stile (Odoo „Layouts“). Ein Stil legt Schrift, Formen, Kopfzeile und die
+# Art des großen Kopfes fest; die Farben bleiben die eigenen.
+STYLES = {
+    "klar": {"label": "Klar", "hint": "Hell, aufgeräumt, modern", "font": "modern", "hero": "full",
+             "cta": "color"},
+    "warm": {"label": "Warm", "hint": "Weiche Formen, Serifen, freundlich", "font": "modern", "hero": "split",
+             "cta": "color"},
+    "kraeftig": {"label": "Kräftig", "hint": "Große Schrift, starke Farben", "font": "kraeftig", "hero": "full",
+                 "cta": "color"},
+    "elegant": {"label": "Elegant", "hint": "Viel Weißraum, feine Linien", "font": "klassisch", "hero": "center",
+                "cta": "light"},
+}
 
 # Felder je Baustein: Name → Art. line = eine Zeile, text = Absätze, link = Adresse,
 # image = Bild, items = Liste mit eigenen Feldern, choice = feste Auswahl.
@@ -33,6 +49,15 @@ ITEM_FIELDS = {
     "events": {"date": "date", "time": "line", "title": "line", "place": "line"},
     "cards": {"name": "line", "role": "line", "image": "image"},
     "sponsors": {"name": "line", "link": "link", "image": "image"},
+    # 0.5.0
+    "features": {"icon": "line", "title": "line", "text": "text"},
+    "gallery": {"image": "image", "caption": "line"},
+    "faq": {"question": "line", "answer": "text"},
+    "pricing": {"name": "line", "price": "line", "note": "line", "features": "text"},
+    "hours": {"days": "line", "time": "line"},
+    "stats": {"value": "line", "label": "line"},
+    "quotes": {"text": "text", "name": "line", "role": "line"},
+    "news": {"date": "date", "title": "line", "text": "text"},
 }
 BLOCKS = {
     "hero": {"label": "Kopf mit Bild", "hint": "Großer Titel, kurzer Satz, Knopf",
@@ -53,6 +78,23 @@ BLOCKS = {
     "contact": {"label": "Kontakt", "hint": "Adresse, Mail, Telefon, Zeiten",
                 "fields": {"title": "line", "text": "text", "address": "text", "email": "line",
                            "phone": "line", "hours": "text"}},
+    # 0.5.0: die Bausteine, die Odoo und andere Baukästen mitbringen
+    "features": {"label": "Angebote", "hint": "Leistungen, Schwerpunkte, Kurse",
+                 "fields": {"title": "line", "text": "text", "items": "items"}},
+    "gallery": {"label": "Bildergalerie", "hint": "Fotos vom Fest, Referenzen",
+                "fields": {"title": "line", "items": "items"}},
+    "faq": {"label": "Fragen", "hint": "Häufige Fragen, zum Aufklappen",
+            "fields": {"title": "line", "items": "items"}},
+    "pricing": {"label": "Preise", "hint": "Beiträge, Tarife, Speisekarte",
+                "fields": {"title": "line", "text": "text", "items": "items"}},
+    "hours": {"label": "Zeiten", "hint": "Öffnungs-, Sprech-, Trainingszeiten",
+              "fields": {"title": "line", "items": "items", "note": "text"}},
+    "stats": {"label": "Zahlen", "hint": "Mitglieder, Jahre, Projekte",
+              "fields": {"title": "line", "items": "items"}},
+    "quotes": {"label": "Stimmen", "hint": "Was andere über uns sagen",
+               "fields": {"title": "line", "items": "items"}},
+    "news": {"label": "Neuigkeiten", "hint": "Berichte und Meldungen",
+             "fields": {"title": "line", "items": "items"}},
     # 0.3.0: was ein Besucher abschickt, wird ein Vorgang im Mandanten (queue = Eingang
     # der App „Vorgänge“, leer = deren Standard-Eingang).
     "form": {"label": "Kontaktformular", "hint": "Nachricht wird ein Vorgang",
@@ -60,6 +102,24 @@ BLOCKS = {
                         "queue": "queue"}},
 }
 CHOICES = {"image_side": ("right", "left")}
+# 0.5.0: Ansichten je Baustein (Odoo „Optionen“), die erste ist der Standard.
+VARIANTS = {
+    "hero": (("full", "Bild groß"), ("split", "Geteilt"), ("center", "Mittig")),
+    "features": (("tiles", "Kacheln"), ("list", "Liste")),
+    "cards": (("round", "Fotos rund"), ("square", "Fotos eckig")),
+    "gallery": (("grid", "Raster"), ("mosaic", "Mosaik")),
+    "pricing": (("cards", "Karten"), ("list", "Liste wie eine Speisekarte")),
+    "stats": (("light", "Hell"), ("color", "Farbig")),
+    "quotes": (("cards", "Karten"), ("big", "Groß, eine Spalte")),
+    "cta": (("color", "Farbig"), ("light", "Hell")),
+}
+# Hintergrund eines Abschnitts; Kopf und Aufruf haben ihren eigenen.
+BGS = (("", "Weiß"), ("soft", "Hell"), ("tint", "Farbton"), ("dark", "Dunkel"))
+NO_BG = ("hero", "cta")
+BLANK_ITEMS = {"features": 3, "stats": 3, "gallery": 3, "pricing": 3, "quotes": 2, "hours": 2, "faq": 2}
+IGNORE_EMPTY = ("link", "icon")    # zählen nicht als Inhalt
+# Beispielangaben aus den Vorlagen (templates.py), die ersetzt werden müssen
+SAMPLE_MARKERS = ("Musterstraße", "Vorname Nachname", "beispiel.de", "Ihr Unterstützer", "Ihr Partner")
 LEGAL = ("impressum", "datenschutz")
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -77,11 +137,15 @@ def new_id():
 
 
 def sample_item(kind):
-    if kind == "events":
-        return {"date": "", "time": "", "title": "", "place": ""}
-    if kind == "cards":
-        return {"name": "", "role": "", "image": None}
-    return {"name": "", "link": "", "image": None}
+    return {f: (None if art == "image" else "") for f, art in ITEM_FIELDS[kind].items()}
+
+
+def variant(b):
+    """Die Ansicht eines Bausteins (ältere Bausteine haben keine: die erste)."""
+    vs = VARIANTS.get(b.get("type"))
+    if not vs:
+        return ""
+    return b.get("variant") if b.get("variant") in dict(vs) else vs[0][0]
 
 
 def new_block(kind):
@@ -89,8 +153,13 @@ def new_block(kind):
         raise OpError(f"Unbekannter Baustein: {kind}")
     b = {"id": new_id(), "type": kind}
     for f, art in BLOCKS[kind]["fields"].items():
-        b[f] = ([sample_item(kind)] if art == "items" else None if art == "image"
-                else CHOICES[f][0] if art == "choice" else "")
+        b[f] = ([sample_item(kind) for _ in range(BLANK_ITEMS.get(kind, 1))] if art == "items"
+                else None if art == "image" else CHOICES[f][0] if art == "choice" else "")
+    if kind in VARIANTS:
+        b["variant"] = VARIANTS[kind][0][0]
+    if kind == "features":
+        for it, icon in zip(b["items"], ("★", "✓", "♥")):
+            it["icon"] = icon
     if kind == "form":       # sofort brauchbar, alles bleibt änderbar
         b.update(title="Schreiben Sie uns", button_text="Nachricht senden",
                  thanks="Danke! Ihre Nachricht ist angekommen. Wir melden uns bald.")
@@ -107,7 +176,7 @@ def empty_site(name="Unser Verein"):
     ]}
     return {"v": 1, "rev": 1,
             "design": {"site_name": name, "primary": PRESETS[0][1], "accent": PRESETS[0][2],
-                       "font": "modern", "logo": None, "footer": ""},
+                       "font": "modern", "logo": None, "footer": "", "style": "klar"},
             "pages": [home,
                       {"slug": "impressum", "title": "Impressum", "description": "", "in_menu": False,
                        "blocks": [dict(new_block("text"), title="Impressum",
@@ -216,6 +285,16 @@ def set_path(block, path, value):
     """path: 'title' oder 'items.3.name'. Prüft nach der Art des Feldes."""
     parts = str(path or "").split(".")
     spec = BLOCKS[block["type"]]["fields"]
+    if parts == ["variant"]:
+        if value not in dict(VARIANTS.get(block["type"]) or ()):
+            raise OpError("Diese Ansicht gibt es für den Baustein nicht.")
+        block["variant"] = value
+        return
+    if parts == ["bg"]:
+        if block["type"] in NO_BG or value not in dict(BGS):
+            raise OpError("Ungültiger Hintergrund.")
+        block["bg"] = value
+        return
     if len(parts) == 1:
         f = parts[0]
         art = spec.get(f)
@@ -449,6 +528,12 @@ def op_set_design(s, op):
             if not COLOR_RE.match(str(op[k] or "")):
                 raise OpError("Farbe bitte als #RRGGBB.")
             d[k] = op[k].lower()
+    if "style" in op:
+        if op["style"] not in STYLES:
+            raise OpError("Unbekannter Stil.")
+        d["style"] = op["style"]
+        if "font" not in op:               # der Stil bringt seine Schrift mit
+            d["font"] = STYLES[op["style"]]["font"]
     if "font" in op:
         if op["font"] not in FONTS:
             raise OpError("Unbekannte Schrift.")
