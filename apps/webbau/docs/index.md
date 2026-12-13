@@ -75,6 +75,34 @@ Wer Ihre Seite verfolgen will, muss nicht ständig nachsehen:
 
 Beides schreiben wir bei jedem **Veröffentlichen** neu; Sie müssen nichts einstellen.
 
+## Redaktion: Test und Produktiv (für Betreuer)
+
+Normalerweise ist der Webbaukasten Editor und Webseite in einem. Wer Seiten für andere pflegt
+oder erst prüfen will, bevor Besucher etwas sehen, kann ihn in zwei Rollen aufteilen:
+
+- Eine **Redaktion**: Hier wird bearbeitet. Sie zeigt selbst keine Webseite.
+- Eine oder zwei **Ausgaben**: Sie zeigen die Seite. Eine **Test-Ausgabe** ist nie in
+  Suchmaschinen, trägt oben das Band „Testfassung – nicht öffentlich“, und ihr Formular
+  verschickt nichts. Die **Produktiv-Ausgabe** ist die echte Seite.
+
+So kommen beide zusammen: Der Mandant der Ausgabe stellt im Portal unter **Schnittstellen** ein
+Abo für die Redaktion aus und gibt es als **Kopplung** weiter. Der Mandant der Redaktion fügt die
+Kopplung unter **Destinationen** → „Destination aus Kopplung“ ein und bindet sie an die
+Redaktion. Den Schlüssel sieht dabei niemand; zurückziehen kann ihn jederzeit der Mandant der
+Ausgabe.
+
+In der Redaktion wählen Sie im Reiter **Ziele** die Test- und die Produktiv-Ausgabe. Dann:
+
+1. **„Auf Test veröffentlichen“** – die Test-Seite zeigt den Entwurf.
+2. Ansehen, prüfen, ändern, wieder auf Test.
+3. **„Auf Produktiv übernehmen“** – genau die Fassung, die auf Test steht, geht auf die echte
+   Seite. Was sich nicht geändert hat, wird nicht noch einmal übertragen.
+
+Nachrichten aus dem Kontaktformular und Stimmen bleiben beim Mandanten der Ausgabe. Die Stimmen
+geben Sie trotzdem in der Redaktion frei (Reiter „Stimmen“). Will eine Ausgabe wieder selbst
+bearbeiten, stellt ihre Betreuung die Betriebsart auf „single“: die zuletzt angenommene Fassung
+wird ihr Entwurf.
+
 ## Rückgängig und frühere Fassungen
 
 - **↶** (oder Strg+Z) nimmt die letzte Änderung zurück, **↷** (oder Strg+Y) bringt sie wieder.

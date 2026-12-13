@@ -19,6 +19,7 @@
         if (!r.ok) { setStatus("error", j.error); throw new Error(j.error); }
         if (j.history) takeHistory(j.history);
         if (j.indexnow !== undefined) state.indexnow = j.indexnow;
+        if (j.targets !== undefined) state.targets = j.targets;
         setStatus("saved"); if (j.site) take(j.site, j.checks); return j; }); });
   }
   function op(o) { o.page = o.page === undefined ? state.page : o.page; return post("/edit/api/op", o); }
@@ -376,9 +377,76 @@
   }
 
   // ----------------------------------------------------------- Veröffentlichen
+  // Redaktion (RFC-0151): Veröffentlichen geht an Test (wenn es eines gibt), Übernehmen an Produktiv.
+  function vlabel(l) {      // die Fassung heißt nach ihrer Zeit (UTC) -- gezeigt in Ortszeit
+    if (!l || !l.version) return "–";
+    var v = l.version, d = new Date(Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8), +v.slice(9, 11),
+                                             +v.slice(11, 13), +v.slice(13, 15)));
+    return d.toLocaleString("de-DE", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+  }
+  function renderOffice(dirty) {
+    var t = state.targets || {test: "", production: "", live: {}}, live = t.live || {};
+    var first = t.test ? "test" : t.production ? "production" : "";
+    $("publish").disabled = !first || !dirty;
+    $("publish").textContent = !first ? "Erst ein Ziel wählen" : dirty ? (first === "test" ? "Auf Test veröffentlichen" :
+      "Veröffentlichen") : (first === "test" ? "Auf Test ✓" : "Veröffentlicht ✓");
+    var pr = $("promote");
+    pr.hidden = !(t.test && t.production);
+    var lt = live.test || {}, lp = live.production || {};
+    pr.disabled = !lt.version || lt.version === lp.version;
+    pr.textContent = lt.version && lt.version === lp.version ? "Produktiv = Test ✓" : "Auf Produktiv übernehmen";
+    $("pubinfo").textContent = (t.test ? "Test: " + vlabel(lt) + " · " : "") + (t.production ? "Produktiv: " + vlabel(lp) : "") +
+      (dirty && first ? " · Änderungen noch nicht " + (first === "test" ? "auf Test" : "öffentlich") : "");
+    var open = (first && live[first] && live[first].url) || "";
+    $("openpub").hidden = !open; if (open) $("openpub").href = open + "/";
+    $("openpub").textContent = first === "test" ? "Test-Seite" : "Öffentliche Seite";
+  }
+  if (BOOT.mode === "office") $("promote").addEventListener("click", function () {
+    if (!confirm("Die Fassung, die auf Test steht, auf die Produktiv-Ausgabe übernehmen? Besucher sehen sie danach sofort.")) return;
+    post("/edit/api/promote", {}).then(function (j) {
+      setStatus("saved", "Auf Produktiv übernommen (" + j.result.sent + " von " + j.result.total + " Dateien übertragen)");
+      renderAll();
+    }, function () {});
+  });
+  function loadTargets() {
+    $("targets").innerHTML = '<p class="wb-muted">Frage die Ausgaben …</p>';
+    fetch("/edit/api/targets", {credentials: "same-origin"}).then(function (r) { return r.json(); })
+      .then(renderTargets, function () { $("targets").innerHTML = '<p class="wb-muted">Nicht erreichbar.</p>'; });
+  }
+  function renderTargets(v) {
+    var opts = function (cur) {
+      return '<option value="">– keine –</option>' + v.available.map(function (d) {
+        return '<option value="' + esc(d.name) + '"' + (d.name === cur ? " selected" : "") + ">" + esc(d.label) + "</option>";
+      }).join("");
+    };
+    var row = function (role, title) {
+      var r = v.roles[role], st = "";
+      if (r && r.error) st = '<p class="wb-terr">' + esc(r.error) + "</p>";
+      else if (r && r.status) {
+        var l = r.status.live || {};
+        st = '<p class="wb-muted">' + esc(r.status.site_url || "(keine Adresse)") + "<br>" +
+          (l.version ? "Fassung " + esc(vlabel(l)) + " · " + (l.role === "test" ? "als Test" : "als Produktiv") +
+            (l.office ? " · von " + esc(l.office) : "") : "hat noch nichts angenommen") + "</p>";
+      }
+      return '<div class="wb-target"><label>' + title + '<select name="' + role + '">' + opts(v[role]) + "</select></label>" + st + "</div>";
+    };
+    $("targets").innerHTML = (v.available.length ? "" : '<p class="wb-terr">An diese Redaktion ist noch keine Destination ' +
+      "gebunden.</p>") + '<form id="targetform">' + row("test", "Test-Ausgabe") + row("production", "Produktiv-Ausgabe") +
+      '<button class="oaap-btn oaap-btn-primary">Ziele speichern</button></form>' +
+      '<p class="wb-hint">Mit einem Test-Ziel geht „Veröffentlichen“ dorthin; die Test-Seite ist nie in Suchmaschinen, ' +
+      "ihr Formular verschickt nichts. „Auf Produktiv übernehmen“ schickt genau die Fassung, die auf Test steht.</p>";
+    $("targetform").addEventListener("submit", function (e) {
+      e.preventDefault();
+      post("/edit/api/targets", {test: this.test.value, production: this.production.value}).then(function (j) {
+        renderTargets(j.targets_view); renderAll();
+      }, function () {});
+    });
+  }
+
   function renderPub() {
     var pub = state.site.published;
     var dirty = !pub || pub.rev !== state.site.rev;
+    if (BOOT.mode === "office") return renderOffice(dirty);
     $("publish").disabled = !dirty;
     $("publish").textContent = dirty ? "Veröffentlichen" : "Veröffentlicht ✓";
     $("pubinfo").textContent = pub ? "zuletzt " + new Date(pub.at).toLocaleString("de-DE", {dateStyle: "short", timeStyle: "short"}) +
@@ -391,7 +459,7 @@
     frame.contentWindow.postMessage({wb: 1, type: "flush"}, location.origin);
     setTimeout(function () {
       post("/edit/api/publish", {}).then(function (j) {
-        setStatus("saved", "Veröffentlicht"); if (j.versions) renderVersions(j.versions);
+        setStatus("saved", BOOT.mode === "office" && state.targets && state.targets.test ? "Auf Test veröffentlicht" : "Veröffentlicht"); if (j.versions) renderVersions(j.versions);
         if (vis().indexnow && vis().search) setTimeout(function () {    // IndexNow meldet im Hintergrund
           fetch("/edit/api/site", {credentials: "same-origin"}).then(function (r) { return r.json(); })
             .then(function (k) { state.indexnow = k.indexnow || null; renderAll(); });
@@ -416,6 +484,7 @@
       if (b.dataset.tab === "seen") renderSeen();
       if (b.dataset.tab === "versions") loadVersions();
       if (b.dataset.tab === "voices") loadVoices();
+      if (b.dataset.tab === "targets") loadTargets();
     });
   });
   document.querySelectorAll("[data-dev]").forEach(function (b) {
@@ -615,6 +684,7 @@
   renderPalette();
   fetch("/edit/api/site", {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (j) {
     state.indexnow = j.indexnow || null;
+    if (j.targets) state.targets = j.targets;
     take(j.site, j.checks); if (j.history) takeHistory(j.history); show(state.page);
     var skip = false; try { skip = localStorage.getItem("wb-start-skip") === "1"; } catch (x) {}
     if (BOOT.fresh && !skip) Wizard.open();

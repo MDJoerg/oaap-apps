@@ -19,6 +19,10 @@ Sichtbarkeit: Suchmaschinen ja/nein, KI-Dienste ja/nur für Antworten/nein (robo
 /llms.txt), ein Bild für geteilte Links, Bestätigungscodes und IndexNow (webbau/indexnow.py).
 Seit 0.9.0 Feeds zum Abonnieren: /feed.xml (Neuigkeiten, RSS) und /termine.ics
 (Termine für den Kalender), beide beim Veröffentlichen geschrieben (webbau/feeds.py).
+Seit 0.10.0 zwei weitere Betriebsarten (RFC-0151, WEBBAU_MODE): `office` -- die Redaktion
+bearbeitet und schickt Fassungen an eine Test- und eine Produktiv-Ausgabe (webbau/office.py);
+`outlet` -- die Ausgabe nimmt sie über /_ausgabe/v1 an und liefert aus (webbau/outlet.py).
+Ohne Einstellung bleibt alles wie bisher (`single`).
 
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
@@ -35,11 +39,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import appframe as af
-from webbau import feeds, forms, indexnow, model, render, templates, undo
+from webbau import feeds, forms, indexnow, model, office, outlet, render, templates, undo
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +53,12 @@ IMG_MAX = 4 * 1024 * 1024
 ADMIN_ROLES = {"admin", "tenant_admin", "server_admin"}
 LOCK = threading.Lock()
 FORM_BODY_LIMIT = 32 * 1024
+MODE = (os.environ.get("WEBBAU_MODE") or "single").strip().lower()
+if MODE not in ("single", "office", "outlet"):
+    print(f"WEBBAU_MODE={MODE!r} unbekannt – ich arbeite als single.", flush=True)
+    MODE = "single"
+# Die Kopfzeile der veröffentlichten Seiten: sie haben nie ein Skript (RFC-0151 D10).
+PUBLIC_CSP = "script-src 'none'; object-src 'none'; base-uri 'none'"
 esc = af.esc
 
 
@@ -69,7 +79,14 @@ def load_site():
         with open(p("site.json"), encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
-        s = model.empty_site(os.environ.get("WEBBAU_SITE_NAME") or "Unser Verein")
+        # Eine Ausgabe, die sich gelöst hat (RFC-0151 §3): die zuletzt angenommene Fassung
+        # wird der Entwurf. Sonst eine leere Seite.
+        s = load_published() if MODE != "outlet" else None
+        if s:
+            s = dict(s, rev=1)
+            s.pop("published", None)
+        else:
+            s = model.empty_site(os.environ.get("WEBBAU_SITE_NAME") or "Unser Verein")
         save_site(s)
         return s
 
@@ -204,7 +221,11 @@ def load_published():
 
 def site_url():
     """Die öffentliche Adresse: WEBBAU_SITE_URL, sonst der erste Name der Instanz
-    (OAAP_INSTANCE_NAMES nennt immer https, runtime 2.8.1)."""
+    (OAAP_INSTANCE_NAMES nennt immer https, runtime 2.8.1). In der Redaktion die Adresse,
+    die die Produktiv-Ausgabe (sonst die Test-Ausgabe) zuletzt selbst genannt hat."""
+    if MODE == "office":
+        live = OFFICE.load()["live"]
+        return ((live.get("production") or live.get("test") or {}).get("url") or "").rstrip("/")
     u = (os.environ.get("WEBBAU_SITE_URL") or "").strip()
     if u:
         return u.rstrip("/")
@@ -260,41 +281,47 @@ def store_image(body):
 
 
 # ------------------------------------------------------------ Veröffentlichen
-def publish(s, by):
-    url = site_url()
+def test_view(s):
+    """Die Fassung für eine Test-Ausgabe (RFC-0151 §7): nie in Suchmaschinen, kein IndexNow."""
+    v = dict(model.vis(s), search=False, indexnow=False)
+    return dict(s, visibility=v)
+
+
+def render_into(s, folder, url, test=False):
+    """Alle Dateien einer Veröffentlichung in `folder` (wird neu angelegt). Gibt die
+    Sichtbarkeit zurück, nach der geschrieben wurde."""
+    if test:
+        s = test_view(s)
     ctx = render.Ctx(edit=False, base="/", media="/img/", site_url=url)
-    new = p("public.new")
-    shutil.rmtree(new, ignore_errors=True)
-    os.makedirs(os.path.join(new, "img"))
+    ctx.test = test
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(os.path.join(folder, "img"))
     for page in s["pages"]:
-        d = os.path.join(new, page["slug"]) if page["slug"] else new
+        d = os.path.join(folder, page["slug"]) if page["slug"] else folder
         os.makedirs(d, exist_ok=True)
         write_atomic(os.path.join(d, "index.html"), render.render_page(s, page, ctx))
     for name in model.images_in(s):
         src = p("media", name)
         if os.path.exists(src):
-            shutil.copyfile(src, os.path.join(new, "img", name))
+            shutil.copyfile(src, os.path.join(folder, "img", name))
     v = model.vis(s)
     sm = render.sitemap(s, url) if v["search"] else ""
     if sm:
-        write_atomic(os.path.join(new, "sitemap.xml"), sm)
-    write_atomic(os.path.join(new, "robots.txt"), render.robots_txt(s, url))
+        write_atomic(os.path.join(folder, "sitemap.xml"), sm)
+    write_atomic(os.path.join(folder, "robots.txt"), render.robots_txt(s, url))
     llms = render.llms_txt(s, url)
     if llms:
-        write_atomic(os.path.join(new, "llms.txt"), llms)
+        write_atomic(os.path.join(folder, "llms.txt"), llms)
     for name, body in (("feed.xml", feeds.rss(s, url)), ("termine.ics", feeds.ics(s, url))):
         if body:
-            write_atomic(os.path.join(new, name), body)
-    ping = []
+            write_atomic(os.path.join(folder, name), body)
     if v["indexnow"] and v["search"] and v["indexnow_key"]:
-        write_atomic(os.path.join(new, v["indexnow_key"] + ".txt"), v["indexnow_key"])
-        ping = changed_urls(s, url, new, p("public"), v["indexnow_key"])
-    old = p("public.old")
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.isdir(p("public")):
-        os.rename(p("public"), old)
-    os.rename(new, p("public"))
-    shutil.rmtree(old, ignore_errors=True)
+        write_atomic(os.path.join(folder, v["indexnow_key"] + ".txt"), v["indexnow_key"])
+    return v
+
+
+def record_version(s, by):
+    """Eine Fassung in history/ ablegen (die letzten 20, live gehaltene bleiben). -> (id, at)"""
     os.makedirs(p("history"), exist_ok=True)
     now = time.gmtime()
     stamp = base = time.strftime("%Y%m%d-%H%M%S", now)
@@ -305,13 +332,118 @@ def publish(s, by):
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", now)
     write_atomic(p("history", f"{stamp}.json"), json.dumps(dict(s, _version={"at": at, "by": by}),
                                                           ensure_ascii=False))
-    write_atomic(p("published.json"), json.dumps(s, ensure_ascii=False))
+    keep = OFFICE.live_versions() if MODE == "office" else set()
     for old_v in sorted(os.listdir(p("history")), key=hkey)[:-20]:     # die letzten 20 Fassungen
-        os.remove(p("history", old_v))
+        if old_v[:-5] not in keep:
+            os.remove(p("history", old_v))
+    return stamp, at
+
+
+def publish(s, by):
+    """„Veröffentlichen“: hier (single), an die erste Ausgabe (office), nie in einer Ausgabe."""
+    if MODE == "office":
+        return office_publish(s, by)
+    if MODE == "outlet":
+        raise model.OpError("Diese Instanz ist eine Ausgabe – veröffentlicht wird in der Redaktion.")
+    return publish_here(s, by)
+
+
+def publish_here(s, by):
+    url = site_url()
+    new = p("public.new")
+    v = render_into(s, new, url)
+    ping = []
+    if v["indexnow"] and v["search"] and v["indexnow_key"]:
+        ping = changed_urls(s, url, new, p("public"), v["indexnow_key"])
+    old = p("public.old")
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(p("public")):
+        os.rename(p("public"), old)
+    os.rename(new, p("public"))
+    shutil.rmtree(old, ignore_errors=True)
+    stamp, at = record_version(s, by)
+    write_atomic(p("published.json"), json.dumps(s, ensure_ascii=False))
     s = dict(s, published={"rev": s["rev"], "at": at, "by": by})
     save_site(s)
     PINGER.later(url, v["indexnow_key"], ping)
     return s
+
+
+# ------------------------------------------------------- Redaktion (RFC-0151)
+def ship(model_s, role, stamp, by):
+    """Eine Fassung für eine Ausgabe rendern und hinschicken. Die Ausgabe nennt ihre Adresse
+    selbst (§4); die Redaktion rät sie nie."""
+    st = OFFICE.status(role)
+    if st.get("mode") != "outlet":
+        raise model.OpError(f"Das Ziel {office.ROLE_LABEL[role]} ist keine Ausgabe (Betriebsart "
+                            f"{st.get('mode') or 'unbekannt'}).")
+    url = (st.get("site_url") or "").rstrip("/")
+    folder = p("ship.new")
+    v = render_into(model_s, folder, url, test=(role == "test"))
+    write_atomic(os.path.join(folder, "published.json"), json.dumps(model_s, ensure_ascii=False))
+    res = OFFICE.ship(role, folder, stamp, office_name())
+    os.remove(os.path.join(folder, "published.json"))
+    last = p("shipped", role)
+    ping = []
+    if role == "production" and v["indexnow"] and v["search"] and v["indexnow_key"] and url:
+        ping = changed_urls(model_s, url, folder, last, v["indexnow_key"])
+    os.makedirs(p("shipped"), exist_ok=True)
+    shutil.rmtree(last, ignore_errors=True)
+    os.rename(folder, last)
+    OFFICE.mark_live(role, stamp, res.get("at") or "", by, url)
+    if ping:
+        PINGER.later(url, v["indexnow_key"], ping)
+    return res
+
+
+def office_name():
+    n = (os.environ.get("OAAP_INSTANCE_NAME") or "").strip()
+    return n or (site_url().split("://", 1)[-1] or "Redaktion")
+
+
+def office_publish(s, by):
+    role = OFFICE.first_role()
+    if not role:
+        raise model.OpError("Erst ein Ziel wählen (Reiter „Ziele“).")
+    stamp, at = record_version(s, by)
+    ship(s, role, stamp, by)
+    s = dict(s, published={"rev": s["rev"], "at": at, "by": by, "version": stamp, "target": role})
+    save_site(s)
+    return s
+
+
+def promote(by):
+    """Die Fassung, die auf Test steht, auf Produktiv (D5: nur diese)."""
+    t = OFFICE.load()
+    if not t["test"] or not t["production"]:
+        raise model.OpError("Übernehmen braucht ein Test- und ein Produktiv-Ziel.")
+    vid = (t["live"].get("test") or {}).get("version")
+    if not vid:
+        raise model.OpError("Auf Test steht noch keine Fassung.")
+    try:
+        with open(p("history", vid + ".json"), encoding="utf-8") as f:
+            m = json.load(f)
+    except (OSError, ValueError):
+        raise model.OpError("Die Fassung auf Test gibt es hier nicht mehr – bitte neu auf Test veröffentlichen.")
+    m.pop("_version", None)
+    return ship(m, "production", vid, by)
+
+
+def targets_view():
+    """Für den Reiter „Ziele“: gebundene Destinationen, Wahl, Stand je Ziel (live gefragt)."""
+    t = OFFICE.load()
+    out = {"available": [{"name": n, "label": office.label(n)} for n in sorted(office.destinations())],
+           "test": t["test"], "production": t["production"], "roles": {}}
+    for role in office.ROLES:
+        if not t[role]:
+            continue
+        r = {"name": t[role], "label": office.label(t[role]), "sent": t["live"].get(role)}
+        try:
+            r["status"] = OFFICE.status(role)
+        except model.OpError as e:
+            r["error"] = str(e)
+        out["roles"][role] = r
+    return out
 
 
 def changed_urls(s, url, new, old, key):
@@ -383,7 +515,12 @@ def editor_page(s):
                        "fonts": [[k, v[0]] for k, v in model.FONTS.items()],
                        "presets": model.PRESETS, "site_url": site_url(),
                        "templates": templates.catalog(), "fresh": fresh(s),
-                       "ai_modes": model.AI_MODES}, ensure_ascii=False)
+                       "ai_modes": model.AI_MODES, "mode": MODE}, ensure_ascii=False)
+    targets_tab = ('<button type="button" data-tab="targets">Ziele</button>' if MODE == "office" else "")
+    targets_panel = ('<section data-panel="targets" hidden><p class="wb-hint">Wohin die Redaktion '
+                     'veröffentlicht: eine Test- und eine Produktiv-Ausgabe. Zur Wahl stehen die Destinationen, '
+                     'die Ihr Mandant an diese Redaktion gebunden hat (Portal → Destinationen → „Destination aus '
+                     'Kopplung“).</p><div id="targets"></div></section>' if MODE == "office" else "")
     body = f"""
 <div class="wb-ed">
   <aside class="wb-side">
@@ -395,6 +532,7 @@ def editor_page(s):
       <button type="button" data-tab="seen">Sichtbarkeit</button>
       <button type="button" data-tab="voices">Stimmen <span id="voicen" class="wb-count" hidden></span></button>
       <button type="button" data-tab="versions">Fassungen</button>
+      {targets_tab}
     </nav>
     <section data-panel="blocks"><p class="wb-hint">Ziehen Sie einen Baustein auf die Seite – oder klicken
       Sie ihn an, dann kommt er ans Ende. Texte ändern Sie direkt auf der Seite.</p>
@@ -411,6 +549,7 @@ def editor_page(s):
     <section data-panel="versions" hidden><p class="wb-hint">Jedes Veröffentlichen legt eine Fassung ab (die
       letzten 20). Holen Sie eine in den Entwurf, sehen Sie sie an und veröffentlichen Sie sie – oder machen Sie
       es mit „Rückgängig“ wieder weg.</p><ul class="wb-versions" id="versions"></ul></section>
+    {targets_panel}
   </aside>
   <div class="wb-stage">
     <div class="wb-bar">
@@ -420,6 +559,7 @@ def editor_page(s):
       <span id="status" class="wb-status">Gespeichert</span>
       <span id="pubinfo" class="wb-muted"></span>
       <a id="openpub" class="oaap-btn" href="/" target="_blank" rel="noopener">Öffentliche Seite</a>
+      <button id="promote" type="button" class="oaap-btn" hidden>Auf Produktiv übernehmen</button>
       <button id="publish" type="button" class="oaap-btn oaap-btn-primary">Veröffentlichen</button>
     </div>
     <div class="wb-frame-wrap"><iframe id="frame" title="Vorschau der Seite"></iframe></div>
@@ -441,6 +581,37 @@ def editor_page(s):
     return af.page("Editor", body, app=APP_NAME, version=VERSION, product=APP_ID,
                    head='<link rel="stylesheet" href="/edit/static/editor.css">',
                    home="/edit/", obj=f"site:{d['site_name']}")
+
+
+def outlet_page():
+    st = OUTLET.state()
+    if st:
+        when = st.get("at", "")[:16].replace("T", " ")
+        text = (f"Diese Instanz ist eine Ausgabe: Sie liefert aus, was die Redaktion „{st.get('office') or '?'}“ "
+                f"schickt. Zuletzt angenommen: Fassung {st.get('version')} am {when} UTC "
+                f"({'Test' if st.get('role') == 'test' else 'Produktiv'}). Bearbeitet wird in der Redaktion.")
+    else:
+        text = ("Diese Instanz ist eine Ausgabe und hat noch nichts angenommen. Ihr Mandant stellt im Portal unter "
+                "„Schnittstellen“ ein Abo für die Redaktion aus und gibt es als Kopplung weiter.")
+    return af.page("Ausgabe", af.msg(text), app=APP_NAME, version=VERSION, product=APP_ID)
+
+
+def office_landing():
+    return ('<!doctype html><html lang="de"><meta charset="utf-8"><meta name="robots" content="noindex">'
+            '<title>Redaktion</title><body style="font:18px system-ui;display:grid;place-items:center;min-height:90vh">'
+            '<p>Dies ist eine Redaktion des Webbaukastens. Die Seiten liegen bei ihren Ausgaben. '
+            '<a href="/edit/">Zum Editor</a></p>')
+
+
+def outlet_status():
+    pub = load_published() or {}
+    return {"mode": MODE, "app_version": VERSION, "site_url": site_url(),
+            "site_name": (pub.get("design") or {}).get("site_name") or "", "live": OUTLET.state(),
+            "voices_waiting": len(VOICES.all()),
+            "limits": {"files": outlet.MAX_FILES, "bytes": outlet.MAX_TOTAL, "file": outlet.MAX_FILE}}
+
+
+VOICE_KEYS = {"id": 12, "page": 60, "block": 40, "at": 20, "name": 80, "role": 80, "stars": 1, "text": 2000}
 
 
 def denied_page():
@@ -469,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if not self.path.startswith("/edit"):
+            self.send_header("Content-Security-Policy", PUBLIC_CSP)
         for k, v in (extra or {"Cache-Control": "no-store"}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -500,6 +673,13 @@ class Handler(BaseHTTPRequestHandler):
     # -------------------------------------------------------- öffentlich
     def public(self, path, head_only=False):
         root = p("public")
+        if MODE == "office":       # die Redaktion liefert keine Seite aus (RFC-0151 §3)
+            if path == "/robots.txt":
+                return self.send(200, "User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8",
+                                 head_only=head_only)
+            if path == "/":
+                return self.send(200, office_landing(), head_only=head_only)
+            return self.not_found(head_only)
         if path == "/robots.txt":
             if self.file(os.path.join(root, "robots.txt"), "max-age=300", head_only):
                 return
@@ -570,6 +750,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
             v = forms.check(f)
             LIMITER.hit(self.sender())
+            if MODE == "outlet" and OUTLET.role() == "test":      # RFC-0151 D4
+                return self.send(303, "", extra={"Location": thanks + "&t=1", "Cache-Control": "no-store"})
             ok = CASES.submit(forms.case_of(site, page, block, v))
             print(f"Formular {page['slug'] or '-'}/{block['id']}: "
                   + ("Vorgang angelegt" if ok else "wartet im Ausgang"), flush=True)
@@ -603,6 +785,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
             v = forms.check_voice(f)
             LIMITER.hit(self.sender())
+            if MODE == "outlet" and OUTLET.role() == "test":
+                return self.send(303, "", extra={"Location": thanks + "&t=1", "Cache-Control": "no-store"})
             vid = VOICES.add(page, block, v)
             url = site_url()
             ok = CASES.submit(forms.case_of_voice(site, page, block, v, vid, url + "/edit/" if url else ""))
@@ -630,6 +814,8 @@ class Handler(BaseHTTPRequestHandler):
             back = render.page_href(render.Ctx(), page["slug"])
         except forms.Refused:
             pass
+        if (q.get("t") or [""])[0] == "1":
+            text += "\n\nTestseite: Es wurde nichts verschickt."
         return self.form_answer(200, site, "Stimme gesendet" if voice else "Nachricht gesendet", text,
                                 "Zurück zur Seite", back)
 
@@ -640,12 +826,76 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(405, "", "text/plain; charset=utf-8", {"Allow": "GET, POST"}, True)
         return self.public(path, head_only=True)
 
+    # --------------------------------------------- Ausgabe (RFC-0151 §5)
+    def outlet_api(self, method, path):
+        if MODE != "outlet":
+            return self.json(404, {"error": "Diese Instanz ist keine Ausgabe (WEBBAU_MODE)."})
+        user = (self.headers.get("X-OAAP-User") or "").strip()
+        if not user.startswith("api:"):
+            return self.json(403, {"error": "Nur für die Redaktion, mit dem Schlüssel eines Abos."})
+        sub = path[len("/_ausgabe/v1"):]
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        try:
+            if method == "GET" and sub == "/status":
+                return self.json(200, outlet_status())
+            if method == "GET" and sub == "/voices":
+                return self.json(200, {"voices": VOICES.all()})
+            if method == "PUT" and sub.startswith("/blob/"):
+                sha = sub[len("/blob/"):]
+                size = OUTLET.size_of(sha) if outlet.SHA_RE.match(sha) else None
+                if size is None or n != size:
+                    self.close_connection = True
+                    raise outlet.Refused("Diese Datei steht so nicht im Plan.")
+                OUTLET.put_blob(sha, self.rfile.read(n))
+                return self.json(200, {"ok": True})
+            if method != "POST":
+                return self.json(405, {"error": "Methode nicht erlaubt."})
+            if n < 0 or n > 1024 * 1024:
+                self.close_connection = True
+                raise outlet.Refused("Anfrage zu groß.")
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                raise outlet.Refused("Kein JSON.")
+            with LOCK:
+                if sub == "/plan":
+                    return self.json(200, OUTLET.plan(body))
+                if sub == "/activate":
+                    st = OUTLET.activate(str(body.get("version") or ""))
+                    print(f"Ausgabe: Fassung {st['version']} ({st['role']}) von {st['office'] or '?'} über {user} "
+                          f"angenommen, {st['files']} Dateien", flush=True)
+                    return self.json(200, st)
+                m = re.fullmatch(r"/voices/([0-9a-f]{12})/take", sub)
+                if m:
+                    return self.json(200, {"voice": VOICES.take(m.group(1))})
+                if sub == "/voices/put-back":
+                    x = body.get("voice")
+                    if not isinstance(x, dict) or not re.fullmatch(r"[0-9a-f]{12}", str(x.get("id") or "")):
+                        raise outlet.Refused("Stimme erwartet.")
+                    VOICES.put_back({k: str(x.get(k) or "")[:lim] for k, lim in VOICE_KEYS.items()})
+                    return self.json(200, {"ok": True})
+        except outlet.Refused as e:
+            return self.json(400, {"error": str(e)})
+        return self.json(404, {"error": "Unbekannt."})
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        if path.startswith("/_ausgabe/v1/"):
+            return self.outlet_api("PUT", path)
+        self.close_connection = True
+        return self.send(405, "", "text/plain; charset=utf-8", {"Allow": "GET, HEAD, POST"})
+
     def do_GET(self):
         path = urlparse(self.path).path
+        if path.startswith("/_ausgabe/v1/"):
+            return self.outlet_api("GET", path)
         if path == "/mcp":
             return DOOR.serve(self)
         if path == "/healthz":
-            return self.json(200, {"status": "ok", "version": VERSION})
+            return self.json(200, {"status": "ok", "version": VERSION, "mode": MODE})
         if path == "/_form/danke":
             return self.form_thanks()
         if not path.startswith("/edit"):
@@ -660,6 +910,8 @@ class Handler(BaseHTTPRequestHandler):
         w = who(self.headers)
         if not w["admin"]:
             return self.send(403, denied_page())
+        if MODE == "outlet":
+            return self.send(200, outlet_page())
         if path == "/edit/":
             return self.send(200, editor_page(load_site()))
         if path.startswith("/edit/media/"):
@@ -682,7 +934,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/edit/api/site":
             s = load_site()
             return self.json(200, {"site": s, "checks": self.all_checks(s), "site_url": site_url(),
-                                   "history": UNDO.counts(), "indexnow": PINGER.status()})
+                                   "history": UNDO.counts(), "indexnow": PINGER.status(), "mode": MODE,
+                                   "targets": OFFICE.load() if MODE == "office" else None})
+        if path == "/edit/api/targets" and MODE == "office":
+            return self.json(200, targets_view())
         if path == "/edit/api/versions":
             return self.json(200, {"versions": versions()})
         if path == "/edit/api/voices":
@@ -704,6 +959,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path.startswith("/_ausgabe/v1/"):
+            return self.outlet_api("POST", path)
         if path == "/mcp":
             return DOOR.serve(self)
         if path == render.FORM_ACTION:
@@ -715,6 +972,8 @@ class Handler(BaseHTTPRequestHandler):
         w = who(self.headers)
         if not w["admin"]:
             return self.json(403, {"error": "Nur die Administration des Mandanten."})
+        if MODE == "outlet":
+            return self.json(403, {"error": "Diese Instanz ist eine Ausgabe – bearbeitet wird in der Redaktion."})
         # Gegen fremde Seiten: eigener Kopf + JSON (ein Formular kann beides nicht).
         if self.headers.get("X-Webbau") != "1" or "json" not in (self.headers.get("Content-Type") or ""):
             return self.json(400, {"error": "Anfrage ohne Kennung des Editors."})
@@ -765,7 +1024,14 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/edit/api/publish":
                     s = publish(load_site(), w["user"])
                     return self.json(200, {"site": s, "checks": self.all_checks(s), "history": UNDO.counts(),
-                                           "versions": versions(), "indexnow": PINGER.status()})
+                                           "versions": versions(), "indexnow": PINGER.status(),
+                                           "targets": OFFICE.load() if MODE == "office" else None})
+                if path == "/edit/api/targets" and MODE == "office":
+                    OFFICE.set_targets(body.get("test"), body.get("production"))
+                    return self.json(200, {"targets_view": targets_view(), "targets": OFFICE.load()})
+                if path == "/edit/api/promote" and MODE == "office":
+                    res = promote(w["user"])
+                    return self.json(200, {"result": res, "targets": OFFICE.load()})
         except model.OpError as e:
             return self.json(400, {"error": str(e)})
         return self.json(404, {"error": "Unbekannt."})
@@ -777,7 +1043,9 @@ CASES = forms.Cases(os.environ.get("OAAP_CASES_URL", ""), os.environ.get("OAAP_C
 LIMITER = forms.Limiter()
 UNDO = undo.History(p("undo.json"))
 PINGER = indexnow.Pinger(p("indexnow.json"))
-VOICES = forms.Voices(p("voices.json"))
+OUTLET = outlet.Outlet(DATA)
+OFFICE = office.Office(DATA)
+VOICES = office.RemoteVoices(OFFICE) if MODE == "office" else forms.Voices(p("voices.json"))
 KEY_PATH = re.compile(r"^/[0-9a-f]{32}\.txt$")
 
 

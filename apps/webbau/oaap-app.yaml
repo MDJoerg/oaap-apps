@@ -1,12 +1,12 @@
-oaap_manifest: "0.25"
+oaap_manifest: "0.30"
 
 app:
   id: webbau
   name: Webbaukasten
-  version: 0.9.0
+  version: 0.10.0
   type: native
   class: frontend
-  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Schnellstart mit Thema (Verein, Handwerk, Praxis, Gastronomie, Veranstaltung) und Stil – eine fertige Seite mit Beispieltexten in zwei Minuten –, Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen, Termine und Stimmen auch aus dem Chat, ein Kontaktformular, dessen Nachrichten Vorgänge im Mandanten werden, Rückgängig und frühere Fassungen, Sichtbarkeit für Suchmaschinen und KI-Assistenten (robots.txt, llms.txt, Bild für geteilte Links, IndexNow), Stimmen mit Sternen, die Besucher selbst abgeben und die erst nach Freigabe erscheinen, Neuigkeiten als RSS-Feed und Termine zum Abonnieren im eigenen Kalender. Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
+  description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Schnellstart mit Thema (Verein, Handwerk, Praxis, Gastronomie, Veranstaltung) und Stil – eine fertige Seite mit Beispieltexten in zwei Minuten –, Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen, Termine und Stimmen auch aus dem Chat, ein Kontaktformular, dessen Nachrichten Vorgänge im Mandanten werden, Rückgängig und frühere Fassungen, Sichtbarkeit für Suchmaschinen und KI-Assistenten (robots.txt, llms.txt, Bild für geteilte Links, IndexNow), Stimmen mit Sternen, die Besucher selbst abgeben und die erst nach Freigabe erscheinen, Neuigkeiten als RSS-Feed und Termine zum Abonnieren im eigenen Kalender. Wahlweise als Redaktion, die Test- und Produktiv-Ausgaben bedient, oder als Ausgabe einer Redaktion (RFC-0151). Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
 
 care:
   # Nur Standardbibliothek, beim Bau wird nichts nachgeladen.
@@ -28,6 +28,10 @@ routes:
   # Werkzeug lässt nur die Administration des Mandanten durch (prüft die App).
   - path: /mcp
     roles: [user, admin]
+  # RFC-0151: die Schnittstelle einer Ausgabe. Nur mit dem Schlüssel eines Abos (App-Client,
+  # RFC-0147 §11); die App lässt nur `api:`-Benutzer herein und antwortet nur als Ausgabe.
+  - path: /_ausgabe
+    roles: [user]
   - path: /
     roles: [public]
 
@@ -37,6 +41,23 @@ open:
 
 mcp:
   path: /mcp
+
+# RFC-0151 §5/§6: Die Ausgabe bietet ihre Schnittstelle als API an; ihr Mandant stellt dafür
+# ein Abo aus und gibt es als Kopplung (app-client) an den Mandanten der Redaktion.
+apis:
+  - name: ausgabe
+    title: "Ausgabe einer Webseite (Redaktion → Ausgabe)"
+    path: /_ausgabe/v1
+    openapi: ausgabe-openapi.json
+    writes: true
+
+# Die Redaktion erreicht ihre Ausgaben über Destinationen, die ihr Mandant bindet –
+# beliebig viele, jede unter ihrem Namen. Den Schlüssel hält die Plattform (D3).
+destinations:
+  - name: ausgabe
+    kind: http
+    any: true
+    purpose: "Ausgaben dieser Redaktion (Test und Produktiv, RFC-0151)"
 # RFC-0119: Vorlage für den Assistenten „Termine“ – schreibende Werkzeuge nur einzeln angehakt.
 assistant_templates:
   path: assistants/
@@ -57,6 +78,9 @@ config:
   - key: WEBBAU_SITE_URL
     label: "Öffentliche Adresse für Canonical und Sitemap (leer = erster Name der Instanz)"
     default: ""
+  - key: WEBBAU_MODE
+    label: "Betriebsart: single (Editor und Seite zusammen, Normalfall), office (Redaktion), outlet (Ausgabe einer Redaktion)"
+    default: "single"
 
 docs:
   - product: webbau

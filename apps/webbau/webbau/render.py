@@ -38,6 +38,8 @@ class Ctx:
         self.has_privacy = False
         # 0.7.0: {Baustein-ID: Anzahl} der Stimmen, die auf Freigabe warten (nur im Editor).
         self.voices = {}
+        # 0.10.0: eine Fassung für eine Test-Ausgabe (RFC-0151 §7) -- ein Band oben.
+        self.test = False
 
 
 def page_href(ctx, slug):
@@ -781,6 +783,7 @@ def render_page(site, page, ctx, noindex=False):
             f'<link rel="icon" href="{favicon(d)}">'
             + "".join(head) + f"<style>{css(d)}</style></head>"
             + (f'<body data-wb-edit data-wb-page="{esc(page["slug"])}">' if ctx.edit else "<body>")
+            + ('<div class="wb-testband" role="note">Testfassung – nicht öffentlich</div>' if ctx.test else "")
             + header + '<main>' + "".join(blocks) + '</main>' + footer + "</body></html>")
 
 
@@ -1031,6 +1034,7 @@ background:var(--p);color:#fff;transition:transform .15s}.wb-btn:hover{transform
 padding:80px 0}.wb-cta .wb-lead{margin-left:auto;margin-right:auto}
 .wb-cta-light{background:var(--soft);color:var(--ink)}.wb-cta-light .wb-lead{color:var(--mut)}
 .wb-events{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.wb-testband{background:#b45309;color:#fff;text-align:center;font:600 14px/1.2 system-ui,sans-serif;padding:7px 12px}
 .wb-ev-sub{margin:18px 0 0;font-size:.9rem}.wb-ev-sub a{color:var(--a)}
 .wb-ev{display:flex;gap:18px;align-items:center;padding:14px 18px;border-radius:var(--r);background:var(--soft)}
 .wb-ev-date{flex:0 0 64px;text-align:center;background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 0;line-height:1.1;

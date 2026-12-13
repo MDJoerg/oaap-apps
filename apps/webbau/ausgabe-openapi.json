@@ -1,0 +1,127 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Webbaukasten – Ausgabe",
+  "version": "1.0.0",
+  "description": "Die Schnittstelle einer Ausgabe (RFC-0151 §5). Die Redaktion schickt eine Fassung in drei Schritten: Plan, fehlende Dateien, Aktivieren."
+ },
+ "components": {
+  "securitySchemes": {
+   "abo": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  }
+ },
+ "security": [
+  {
+   "abo": []
+  }
+ ],
+ "paths": {
+  "/status": {
+   "get": {
+    "summary": "Betriebsart, eigene Adresse, live gehaltene Fassung, wartende Stimmen",
+    "responses": {
+     "200": {
+      "description": "Stand"
+     }
+    }
+   }
+  },
+  "/plan": {
+   "post": {
+    "summary": "Fassung ankündigen: {version, role, office, files:[{path, sha256, size}]}",
+    "responses": {
+     "200": {
+      "description": "{missing:[sha256]}"
+     },
+     "400": {
+      "description": "abgelehnt, mit Satz"
+     }
+    }
+   }
+  },
+  "/blob/{sha256}": {
+   "put": {
+    "summary": "Eine Datei des Plans",
+    "parameters": [
+     {
+      "name": "sha256",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/octet-stream": {}
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "angenommen"
+     },
+     "400": {
+      "description": "abgelehnt"
+     }
+    }
+   }
+  },
+  "/activate": {
+   "post": {
+    "summary": "Plan prüfen und in einem Zug austauschen: {version}",
+    "responses": {
+     "200": {
+      "description": "neuer Stand"
+     },
+     "400": {
+      "description": "abgelehnt, alte Seite bleibt"
+     }
+    }
+   }
+  },
+  "/voices": {
+   "get": {
+    "summary": "Stimmen, die auf Freigabe warten",
+    "responses": {
+     "200": {
+      "description": "{voices:[…]}"
+     }
+    }
+   }
+  },
+  "/voices/{id}/take": {
+   "post": {
+    "summary": "Eine Stimme herausnehmen (freigegeben oder abgelehnt)",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{voice}"
+     }
+    }
+   }
+  },
+  "/voices/put-back": {
+   "post": {
+    "summary": "Eine Stimme zurücklegen (Freigabe scheiterte)",
+    "responses": {
+     "200": {
+      "description": "ok"
+     }
+    }
+   }
+  }
+ }
+}

@@ -114,6 +114,32 @@ nicht im Store-Katalog.
   Datei (404). Die Seiten nennen den Feed im Kopf (`rel="alternate"`), unter jedem Termine-Baustein
   steht „Termine im Kalender abonnieren“ (`webcal://`). Unabhängig von der Sichtbarkeit: ein
   Abo ist kein Suchergebnis.
+- **Redaktion und Ausgabe (0.10.0, RFC-0151 Stufe 1):** `WEBBAU_MODE` = `single` (Normalfall,
+  wie bisher), `office` oder `outlet`.
+  - **Ausgabe** (`webbau/outlet.py`): kein Editor (`/edit` nennt die Redaktion und die zuletzt
+    angenommene Fassung), Schnittstelle `/_ausgabe/v1` (Route mit `user`, `apis`-Eintrag
+    `ausgabe`, OpenAPI `ausgabe-openapi.json`), die App lässt nur `X-OAAP-User = api:…` herein
+    (den Benutzer eines Abos, RFC-0147 §11). `status`, `plan` (Pfade, Prüfsummen, Größen; nur die
+    Dateinamen des Veröffentlichens, höchstens 300 Dateien, 60 MB, 4 MB je Datei), `PUT blob/<sha>`
+    (nur aus dem Plan, Prüfsumme geprüft), `activate` (jede Datei geprüft: HTML ohne Skript außer
+    JSON-LD, ohne `on…`-Attribute, `javascript:`, iframe/object/embed/base; Bilder am Inhalt;
+    dann Austausch in einem Zug, die alte Seite bleibt bei jeder Ablehnung), `voices`,
+    `voices/<id>/take`, `voices/put-back`. Eine Test-Ausgabe (Rolle aus dem Plan) legt aus Formular
+    und Stimmen nichts an und sagt das dem Besucher.
+  - **Redaktion** (`webbau/office.py`): Reiter **Ziele** wählt aus den gebundenen Destinationen
+    (`OAAP_DESTINATION_<NAME>_URL`, Familie `ausgabe`, `any: true`) eine Test- und eine
+    Produktiv-Ausgabe. „Veröffentlichen“ legt eine Fassung ab und schickt sie an Test (ohne
+    Test-Ziel an Produktiv), gerendert mit der Adresse, die die Ausgabe in `status` selbst nennt.
+    Test: `noindex`, robots sperrt, keine Sitemap, kein `llms.txt`, kein IndexNow, Band
+    „Testfassung“. „Auf Produktiv übernehmen“ schickt die Fassung, die auf Test steht (aus
+    `history/`, nie den Entwurf). Übertragen wird nur, was der Ausgabe fehlt. Stimmen liest und
+    entscheidet die Redaktion bei der Produktiv-Ausgabe (`RemoteVoices`, dieselbe Schnittstelle
+    wie `forms.Voices`). Die Redaktion liefert keine Seite aus (`/` ein Hinweis, robots sperrt);
+    live gehaltene Fassungen fallen nicht aus den letzten 20.
+  - **Lösen:** eine Instanz auf `single` gestellt nimmt ihr `published.json` als Entwurf, wenn
+    sie noch keinen hat.
+  - Alle öffentlichen Antworten tragen `Content-Security-Policy: script-src 'none'; object-src
+    'none'; base-uri 'none'` (D10), auch im Normalfall.
 
 ## Ablage
 
@@ -138,7 +164,8 @@ App den ersten Namen der Instanz. Für das Kontaktformular braucht der Mandant d
 ## Tests
 
 ```
-py -3 test_webbau.py
+py -3 test_webbau.py      # Normalfall
+py -3 test_redaktion.py   # Redaktion + zwei Ausgaben als echte Prozesse (RFC-0151)
 ```
 
 ## Offen (vor einem RFC)
