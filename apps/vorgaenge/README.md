@@ -177,7 +177,18 @@ der Schritt, sein Formular und der Kontext:
 - **Ende:** der Prozess ist beendet, der Vorgang geschlossen.
 
 Jeder Schritt, jede Entscheidung und jede Feldänderung (alt → neu) ist ein
-interner Eintrag. Noch nicht: Rollen nach Organisationseinheit (Stufe 2),
+interner Eintrag.
+
+**Im Chat (seit 0.27.0, §8):** die MCP-Tür hat `step_form` (Schritt, Felder mit
+Typ, Pflicht, Hilfetext und Wert, bei einer Entscheidung Frage und Optionen, der
+Kontext; mit der Ansicht `ui://vorgaenge/step`, einem Formular) und
+`step_complete` (`values` für eine Aufgabe, `complete=false` speichert nur;
+`option` und `reason` für eine Entscheidung der Leitung). Geschrieben werden nur
+die genannten Felder: ein nicht genanntes Ja/Nein bleibt offen. Dieselben Rechte
+und dieselbe Prüfung wie im Vorgang; die meldende Person sieht den Prozess auch
+hier nicht. `get_case` nennt den Bearbeitenden den laufenden Schritt.
+
+Noch nicht: Rollen nach Organisationseinheit (Stufe 2),
 Startformular auf der Webseite (Stufe 3), Fristen, Diagramm und
 Prozessansicht (Stufe 4), parallele Gateways, Aufrufe und Service-Aufgaben
 (Stufen 4/5; das Hochladen lehnt sie bis dahin ab).

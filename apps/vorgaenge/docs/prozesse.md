@@ -21,6 +21,15 @@ Aufgabe. Im Überblick sehen die Bearbeitenden:
 
 Jede Änderung eines Felds steht im Reiter **Intern** mit altem und neuem Wert.
 
+## Im Chat
+
+Dasselbe Formular gibt es im Chat. Fragen Sie zum Beispiel „Was ist bei V-2026-0042
+zu tun?“: Der Assistent zeigt den Schritt als Formular, mit denselben Feldern und
+Pflichtsternen. Abschließen, Nur speichern und Entscheiden gehen auch dort; der Chat
+fragt vorher nach Ihrer Zustimmung. Sie können die Werte auch einfach nennen
+(„Kunde Müller, Betrag 8000“); der Assistent trägt nur ein, was Sie sagen, und
+nennt, was zum Abschließen noch fehlt.
+
 ## Wer was darf
 
 | Wer | darf |

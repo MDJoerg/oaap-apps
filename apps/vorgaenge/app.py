@@ -72,7 +72,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -2809,7 +2809,8 @@ MCP_RULES = mcp_door.Rules(
     kind_label=KIND_LABEL, status_label=STATUS_LABEL, default_queue=DEFAULT_QUEUE,
     open_statuses=OPEN,
     attest=lambda who: {"app": APP_ID, "version": VERSION, "user_id": who.id, "via": "mcp"},
-    my_desk=lambda store, who, all_areas: desk_summary(store, who, all_areas))
+    my_desk=lambda store, who, all_areas: desk_summary(store, who, all_areas),
+    can_do_step=can_do_step, can_lead=can_lead)
 
 
 def main():

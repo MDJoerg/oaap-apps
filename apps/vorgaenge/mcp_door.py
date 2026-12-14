@@ -13,6 +13,8 @@ import json
 import os
 import re
 
+import prozess
+
 MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_LIST = 50
 
@@ -24,7 +26,13 @@ CASE_VIEW = "ui://vorgaenge/case"
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "views", "case.html"),
           encoding="utf-8") as _f:
     CASE_VIEW_HTML = _f.read()
-VIEWS = {CASE_VIEW: CASE_VIEW_HTML}
+# 0.27.0 (RFC-0152 §8): das Formular des Schritts im Chat -- dieselben Felder, dieselbe
+# Prüfung wie im Vorgang; die Ansicht schickt es über step_complete ab.
+STEP_VIEW = "ui://vorgaenge/step"
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "views", "step.html"),
+          encoding="utf-8") as _f:
+    STEP_VIEW_HTML = _f.read()
+VIEWS = {CASE_VIEW: CASE_VIEW_HTML, STEP_VIEW: STEP_VIEW_HTML}
 
 TOOLS = [
     {"name": "list_cases",
@@ -84,6 +92,30 @@ TOOLS = [
          "number": {"type": "string"}, "text": {"type": "string", "maxLength": 10000},
          "internal": {"type": "boolean", "description": "nur für Bearbeitende"}}},
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
+    # 0.27.0 (RFC-0152 §8): der Schritt eines Prozesses im Chat
+    {"name": "step_form",
+     "description": "Der aktuelle Schritt des Prozesses eines Vorgangs mit seinem Formular: Felder "
+                    "(Typ, Pflicht, Hilfetext, bisheriger Wert), bei einer Entscheidung Frage und "
+                    "Optionen, dazu der Kontext. Nur für die Bearbeitenden. Die Werte erfragst du "
+                    "bei der Person -- erfinde keine.",
+     "inputSchema": {"type": "object", "required": ["number"],
+                     "properties": {"number": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True},
+     "_meta": {"ui": {"resourceUri": STEP_VIEW}}},
+    {"name": "step_complete",
+     "description": "Den aktuellen Schritt erledigen, wie step_form ihn nennt. Bei einer Aufgabe: "
+                    "values mit den Feldnamen aus step_form (nur die genannten werden geschrieben); "
+                    "complete=false speichert nur. Bei einer Entscheidung der Leitung: option und "
+                    "reason (Pflicht, steht im Verlauf). Fehlt ein Pflichtfeld, bleibt das "
+                    "Eingetragene gespeichert und die Antwort nennt, was fehlt.",
+     "inputSchema": {"type": "object", "required": ["number", "step"], "properties": {
+         "number": {"type": "string"},
+         "step": {"type": "string", "description": "Kennung des Schritts aus step_form"},
+         "values": {"type": "object", "description": "Feldname -> Wert (Text, Zahl, true/false)"},
+         "complete": {"type": "boolean", "description": "abschließen (Standard) oder nur speichern"},
+         "option": {"type": "string", "description": "bei einer Entscheidung: eine der Optionen"},
+         "reason": {"type": "string", "maxLength": 10000, "description": "bei einer Entscheidung"}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False}},
 ]
 
 
@@ -92,13 +124,14 @@ class Rules:
 
     def __init__(self, can_see, can_comment, refused, kinds, kind_label, status_label,
                  default_queue, open_statuses, attest, can_read_internal=lambda who, c: False,
-                 my_desk=None):
+                 my_desk=None, can_do_step=lambda who, c: False, can_lead=lambda who, c: False):
         self.can_see, self.can_comment, self.refused = can_see, can_comment, refused
         self.can_read_internal = can_read_internal
         self.kinds, self.kind_label, self.status_label = kinds, kind_label, status_label
         self.default_queue, self.open = default_queue, open_statuses
         self.attest = attest
         self.my_desk = my_desk
+        self.can_do_step, self.can_lead = can_do_step, can_lead
 
 
 def case_number(raw):
@@ -115,6 +148,85 @@ def _short(c, qt, rules):
             "status": rules.status_label.get(c["status"], c["status"]),
             "queue": qt.get(c["queue"], c["queue"]), "reported_by": c["reporter_name"],
             "updated": c["updated"][:16].replace("T", " ")}
+
+
+def _shown(fd, ctx):
+    """Ein Wert, wie ihn die Person versteht: ja/nein statt X/leer, None = noch offen."""
+    if fd["name"] not in ctx:
+        return None
+    v = ctx[fd["name"]]
+    if fd["type"] == "yesno":
+        return v == "X"
+    return v if v != "" else None
+
+
+def step_state(store, who, rules, c):
+    """Was step_form zeigt -- dieselben Angaben wie die Karte im Vorgang (app.process_card)."""
+    st = (c.get("tech") or {}).get("process")
+    if not st:
+        raise rules.refused("Dieser Vorgang folgt keinem Prozess.")
+    pv = store.process(st.get("key", ""), st.get("version") or 0)
+    if not pv:
+        raise rules.refused("Die Version des Prozesses fehlt in der Ablage.")
+    m, ctx = pv["model"], c["tech"].get("context") or {}
+    s = m["steps"].get(st.get("at")) or {}
+    done = [prozess.step_label(m, e["data"].get("step")) for e in c["entries"]
+            if e["type"] == "step" and e["data"].get("event") == "completed"]
+    out = {"number": c["number"], "title": c["title"],
+           "process": {"key": st["key"], "name": st.get("name") or pv["name"], "version": st["version"]},
+           "done_steps": done,
+           "context": {fd["label"]: _shown(fd, ctx) for fd in m["fields"]}}
+    if st.get("done"):
+        out["ended"] = {"at": st["done"][:16].replace("T", " "), "end": s.get("name", "")}
+        return out
+    out["step"] = {"id": s.get("id"), "name": s.get("name"), "kind": s.get("kind"),
+                   "since": (st.get("since") or "")[:16].replace("T", " ")}
+    if s.get("kind") == "task":
+        out["step"]["role"] = s.get("role") or ""
+        if s.get("prompt"):
+            out["step"]["prompt"] = s["prompt"]
+        if s.get("deadline"):
+            out["step"]["deadline"] = s["deadline"]
+        out["may_act"] = bool(rules.can_do_step(who, c))
+        out["fields"] = []
+        for n in s["writes"]:
+            fd = prozess.field(m, n)
+            f = {"name": n, "label": fd["label"], "type": fd["type"], "required": n in s["requires"],
+                 "value": _shown(fd, ctx)}
+            for k in ("description", "choices", "max"):
+                if fd.get(k):
+                    f[k] = fd[k]
+            out["fields"].append(f)
+        if not out["may_act"]:
+            out["note"] = "Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist."
+    elif s.get("kind") == "decision":
+        out["step"]["question"] = s.get("question") or s.get("name")
+        out["options"] = prozess.options(m, s["id"])
+        out["may_act"] = bool(rules.can_lead(who, c))
+        if not out["may_act"]:
+            out["note"] = ("Hier entscheidet die Leitung des Vorgangs: die verantwortliche Person, "
+                           "sonst die Bearbeitenden des Bereichs.")
+    return out
+
+
+def _step_complete(store, who, rules, c, args):
+    s_id = str(args.get("step") or "")
+    st = (c.get("tech") or {}).get("process") or {}
+    pv = store.process(st.get("key", ""), st.get("version") or 0) if st else None
+    kind = ((pv or {}).get("model", {}).get("steps", {}).get(s_id) or {}).get("kind")
+    if kind == "decision":
+        if not rules.can_lead(who, c):
+            raise rules.refused("Hier entscheidet die Leitung des Vorgangs.")
+        store.step_decide(c, s_id, str(args.get("option") or ""), str(args.get("reason") or ""),
+                          who.id, who.name)
+    else:
+        # eine Aufgabe -- oder ein Schritt, den es nicht (mehr) gibt: das sagt der Store
+        if not rules.can_do_step(who, c):
+            raise rules.refused("Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist.")
+        values = args.get("values") if isinstance(args.get("values"), dict) else {}
+        store.step_save(c, s_id, values, who.id, who.name,
+                        complete=args.get("complete") is not False, partial=True)
+    return dict(step_state(store, who, rules, store.get(c["number"])), done=True)
 
 
 def _tool(store, who, rules, name, args):
@@ -161,11 +273,18 @@ def _tool(store, who, rules, name, args):
                 out.append(_short(c, qt, rules))
         out.sort(key=lambda x: x["updated"], reverse=True)
         return {"count": len(out), "cases": out[:MAX_LIST]}
-    if name in ("get_case", "comment_case"):
+    if name in ("get_case", "comment_case", "step_form", "step_complete"):
         c = store.get(case_number(args.get("number")))
         if not c or not rules.can_see(who, c):
             raise rules.refused("Diesen Vorgang gibt es nicht, oder er liegt nicht in einem "
                                 "deiner Bereiche.")
+        if name in ("step_form", "step_complete"):
+            # der Prozess ist intern: die meldende Person als solche sieht ihn nicht (wie die Seite)
+            if not rules.can_read_internal(who, c):
+                raise rules.refused("Den Prozess eines Vorgangs sehen nur die Bearbeitenden.")
+            if name == "step_form":
+                return step_state(store, who, rules, c)
+            return _step_complete(store, who, rules, c, args)
         if name == "comment_case":
             if not rules.can_comment(who, c):
                 raise rules.refused("Kommentieren dürfen hier nur die Meldende und der Bereich.")
@@ -185,6 +304,14 @@ def _tool(store, who, rules, name, args):
                                 "type": e["type"], "text": e["text"]},
                                **({"internal": True} if e.get("internal") else {}))
                           for e in c["entries"] if internal or not e.get("internal")]
+        st = (c.get("tech") or {}).get("process")
+        if st and internal:
+            # 0.27.0: dass ein Prozess läuft, und wo -- das Formular liefert step_form
+            pv = store.process(st.get("key", ""), st.get("version") or 0)
+            out["process"] = {"name": st.get("name") or "", "version": st.get("version"),
+                              "ended": bool(st.get("done")),
+                              "step": prozess.step_label(pv["model"], st.get("at")) if pv else st.get("at"),
+                              "form": "step_form"}
         return out
     if name == "create_case":
         kind = args.get("kind") or "question"
@@ -227,7 +354,8 @@ def answer(store, who, rules, msg):
     if method == "tools/list":
         return ok({"tools": TOOLS})
     if method == "resources/list":
-        return ok({"resources": [{"uri": CASE_VIEW, "name": "Vorgang als Karte",
+        return ok({"resources": [{"uri": CASE_VIEW, "name": "Vorgang als Karte", "mimeType": UI_MIME},
+                                 {"uri": STEP_VIEW, "name": "Schritt eines Prozesses als Formular",
                                   "mimeType": UI_MIME}]})
     if method == "resources/templates/list":
         # Gehört zur Fähigkeit `resources`; ohne Antwort hielt ein Gateway den ganzen

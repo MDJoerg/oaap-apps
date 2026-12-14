@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schritt</title>
+<style>
+:root{--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--bg:#fff;--chip:#eef2ff;--accent:#1d4ed8;--err:#b91c1c;--ok:#15803d}
+@media (prefers-color-scheme:dark){:root{--ink:#e5e7eb;--muted:#9ca3af;--line:#374151;--bg:#1f2937;--chip:#1e3a8a;--accent:#93c5fd;--err:#fca5a5;--ok:#86efac}}
+*{box-sizing:border-box}
+body{margin:0;padding:.8rem;font:14px/1.45 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+h1{font-size:1.05rem;margin:.1rem 0 .3rem}
+.meta{color:var(--muted);font-size:.85rem}
+.chip{display:inline-block;background:var(--chip);border-radius:999px;padding:.05rem .55rem;margin-right:.3rem;font-size:.8rem}
+label{display:block;margin:.55rem 0 .15rem;font-weight:600}
+label.opt{display:inline;font-weight:normal;margin-right:1rem}
+input[type=text],input[type=date],select,textarea{width:100%;font:inherit;padding:.35rem;border:1px solid var(--line);border-radius:.3rem;background:transparent;color:var(--ink)}
+.help{color:var(--muted);font-size:.8rem}
+button{font:inherit;padding:.35rem .8rem;border-radius:.3rem;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;margin:.6rem .3rem 0 0}
+button.second{background:transparent;color:var(--accent)}
+button:disabled{opacity:.5}
+table{border-collapse:collapse;margin-top:.3rem}
+th{text-align:left;padding-right:.8rem;font-weight:normal;color:var(--muted)}
+details{margin-top:.7rem}
+.err{color:var(--err)} .ok{color:var(--ok)} .hidden{display:none}
+</style>
+</head>
+<body>
+<div id="wait" class="meta">Schritt wird geladen …</div>
+<div id="card" class="hidden">
+  <div class="meta"><span id="number"></span> · <span id="proc"></span></div>
+  <h1 id="title"></h1>
+  <div id="trail" class="meta"></div>
+  <p id="now"></p>
+  <div id="prompt" class="help"></div>
+  <div id="note" class="meta"></div>
+  <form id="f" class="hidden">
+    <div id="fields"></div>
+    <div id="decide" class="hidden">
+      <div id="opts"></div>
+      <label for="reason">Begründung (Pflicht, steht im Verlauf)</label>
+      <textarea id="reason" rows="2" maxlength="10000"></textarea>
+    </div>
+    <button id="done" type="submit">Abschließen</button><button id="save" type="button" class="second">Nur speichern</button>
+    <div class="help" id="star">* Pflicht zum Abschließen.</div>
+    <div id="out" class="meta"></div>
+  </form>
+  <details id="ctxbox"><summary class="meta">Kontext</summary><table><tbody id="ctx"></tbody></table></details>
+</div>
+<div id="fail" class="err hidden"></div>
+<script>
+/* Formular eines Prozess-Schritts (MCP Apps, io.modelcontextprotocol/ui, Fassung 2026-01-26).
+ * Spricht nur mit dem Host (window.parent) per JSON-RPC; lädt nichts von außen;
+ * setzt Daten ausschließlich als Text oder Wert ein, nie als HTML. */
+"use strict";
+let nextId = 1, cur = null;
+const pending = new Map();
+const $ = id => document.getElementById(id);
+const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+
+function send(msg) { window.parent.postMessage(msg, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  send({jsonrpc: "2.0", id, method, params});
+  return new Promise((ok, no) => pending.set(id, {ok, no}));
+}
+function notify(method, params) { send({jsonrpc: "2.0", method, params}); }
+
+window.addEventListener("message", ev => {
+  if (ev.source !== window.parent) return;
+  const m = ev.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id !== undefined && pending.has(m.id) && !m.method) {
+    const p = pending.get(m.id); pending.delete(m.id);
+    m.error ? p.no(new Error(m.error.message || "Fehler")) : p.ok(m.result);
+    return;
+  }
+  if (m.method === "ui/notifications/tool-result") show(m.params);
+  if (m.method === "ui/notifications/tool-cancelled") fail("Abgebrochen: " + ((m.params || {}).reason || ""));
+  if (m.method === "ui/resource-teardown" && m.id !== undefined) send({jsonrpc: "2.0", id: m.id, result: {}});
+});
+
+function textOf(result) {
+  const c = ((result || {}).content || []).find(x => x && x.type === "text");
+  return c ? c.text : "";
+}
+function fail(t) { $("wait").classList.add("hidden"); $("fail").textContent = t; $("fail").classList.remove("hidden"); size(); }
+function shown(v) { return v === null || v === undefined ? "–" : v === true ? "ja" : v === false ? "nein" : String(v); }
+
+function control(f) {
+  const id = "f-" + f.name;
+  if (f.type === "choice") {
+    const s = el("select", {id, name: f.name});
+    s.appendChild(el("option", {value: "", textContent: "—"}));
+    for (const o of f.choices || []) s.appendChild(el("option", {value: o, textContent: o, selected: o === f.value}));
+    return s;
+  }
+  if (f.type === "yesno") return el("input", {type: "checkbox", id, name: f.name, checked: f.value === true});
+  if (f.type === "text" && (f.max || 200) > 200)
+    return el("textarea", {id, name: f.name, rows: 3, maxLength: f.max, value: f.value == null ? "" : f.value});
+  const i = el("input", {type: f.type === "date" ? "date" : "text", id, name: f.name,
+                         value: f.value == null ? "" : String(f.value)});
+  if (f.max) i.maxLength = f.max;
+  if (f.type === "number") i.inputMode = "decimal";
+  if (f.type === "timestamp") i.placeholder = "YYYY-MM-DDThh:mm:ssZ";
+  if (f.type === "unit") i.placeholder = "Kürzel der Einheit, z. B. HH";
+  return i;
+}
+
+function show(result) {
+  if (!result || result.isError) { fail(textOf(result) || "Der Schritt ließ sich nicht laden."); return; }
+  let c;
+  try { c = JSON.parse(textOf(result)); } catch (e) { fail("Unerwartete Antwort."); return; }
+  cur = c;
+  $("number").textContent = c.number || "";
+  $("proc").textContent = "Prozess " + ((c.process || {}).name || "") + ", Version " + ((c.process || {}).version || "");
+  $("title").textContent = c.title || "";
+  $("trail").textContent = (c.done_steps || []).length ? "Erledigt: " + c.done_steps.join(" → ") : "";
+  const s = c.step || {};
+  $("prompt").textContent = s.prompt ? "Hinweis: " + s.prompt : "";
+  $("note").textContent = c.note || "";
+  $("fields").textContent = ""; $("opts").textContent = "";
+  const form = $("f");
+  if (c.ended) {
+    $("now").textContent = "Beendet " + c.ended.at + ": " + c.ended.end;
+    form.classList.add("hidden");
+  } else if (s.kind === "task") {
+    $("now").textContent = "Jetzt: " + s.name + " · Rolle " + (s.role || "–") + " · seit " + (s.since || "")
+      + (s.deadline ? " · Frist " + s.deadline : "");
+    for (const f of c.fields || []) {
+      const lab = el("label", {htmlFor: "f-" + f.name, textContent: f.label + (f.required ? " *" : "")});
+      $("fields").append(lab, control(f));
+      if (f.description) $("fields").appendChild(el("div", {className: "help", textContent: f.description}));
+    }
+    $("decide").classList.add("hidden");
+    $("save").classList.remove("hidden"); $("star").classList.toggle("hidden", !(c.fields || []).some(f => f.required));
+    $("done").textContent = "Abschließen";
+    form.classList.toggle("hidden", !c.may_act);
+  } else if (s.kind === "decision") {
+    $("now").textContent = "Jetzt: Entscheidung · " + (s.question || s.name);
+    for (const o of c.options || []) {
+      const lab = el("label", {className: "opt"});
+      lab.append(el("input", {type: "radio", name: "option", value: o}), " " + o);
+      $("opts").appendChild(lab);
+    }
+    $("reason").value = "";
+    $("decide").classList.remove("hidden");
+    $("save").classList.add("hidden"); $("star").classList.add("hidden");
+    $("done").textContent = "Entscheiden";
+    form.classList.toggle("hidden", !c.may_act);
+  } else {
+    $("now").textContent = "Jetzt: " + (s.name || "");
+    form.classList.add("hidden");
+  }
+  const tb = $("ctx"); tb.textContent = "";
+  for (const [k, v] of Object.entries(c.context || {})) {
+    const tr = el("tr"); tr.append(el("th", {textContent: k}), el("td", {textContent: shown(v)})); tb.appendChild(tr);
+  }
+  $("ctxbox").classList.toggle("hidden", !Object.keys(c.context || {}).length);
+  $("wait").classList.add("hidden"); $("card").classList.remove("hidden");
+  size();
+}
+
+async function submit(complete) {
+  if (!cur || !cur.step) return;
+  const args = {number: cur.number, step: cur.step.id};
+  if (cur.step.kind === "decision") {
+    const o = document.querySelector("input[name=option]:checked");
+    if (!o) { $("out").textContent = "Bitte eine Option wählen."; return; }
+    args.option = o.value; args.reason = $("reason").value.trim();
+    if (!args.reason) { $("out").textContent = "Bitte begründen."; return; }
+  } else {
+    args.values = {}; args.complete = complete;
+    for (const f of cur.fields || []) {
+      const i = $("f-" + f.name);
+      if (f.type === "yesno") {
+        // ein Ja/Nein, das noch offen war und nicht angefasst wurde, bleibt offen
+        if (i.checked || f.value !== null) args.values[f.name] = i.checked;
+      } else if (i.value !== (f.value == null ? "" : String(f.value))) {
+        args.values[f.name] = i.value;
+      }
+    }
+  }
+  for (const b of [$("done"), $("save")]) b.disabled = true;
+  $("out").className = "meta"; $("out").textContent = "wartet auf deine Zustimmung im Chat …";
+  try {
+    const r = await request("tools/call", {name: "step_complete", arguments: args});
+    if (r && r.isError) throw new Error(textOf(r));
+    show(r);
+    $("out").className = "ok"; $("out").textContent = complete ? "Erledigt." : "Gespeichert.";
+  } catch (e) {
+    $("out").className = "err"; $("out").textContent = "Nicht erledigt: " + e.message;
+    try { show(await request("tools/call", {name: "step_form", arguments: {number: cur.number}})); } catch (x) {}
+  } finally { for (const b of [$("done"), $("save")]) b.disabled = false; size(); }
+}
+$("f").addEventListener("submit", ev => { ev.preventDefault(); submit(true); });
+$("save").addEventListener("click", () => submit(false));
+
+function size() {
+  notify("ui/notifications/size-changed", {width: document.documentElement.scrollWidth,
+                                           height: document.documentElement.scrollHeight});
+}
+new ResizeObserver(size).observe(document.body);
+
+(async () => {
+  try {
+    await request("ui/initialize", {protocolVersion: "2026-01-26",
+                                    appCapabilities: {availableDisplayModes: ["inline"]},
+                                    clientInfo: {name: "vorgaenge-schritt", version: "1"}});
+    notify("ui/notifications/initialized", {});
+  } catch (e) { fail("Der Chat hat die Ansicht nicht angenommen."); }
+})();
+</script>
+</body>
+</html>

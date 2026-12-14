@@ -7,6 +7,7 @@ einen Vorgang mit Prozess anlegen, Aufgaben mit Formular, eine Entscheidung
 mit Regel, eine ohne (die Leitung), zurück in eine frühere Aufgabe, Ende.
 Die Kopfzeilen des Gateways setzt der Test.
 """
+import json
 import os
 import re
 import sys
@@ -378,6 +379,90 @@ st, _, _ = new_case(proc="gibt-es-nicht")
 ok("unbekannter Prozess: abgelehnt", st == 400, st)
 st, b, _ = call("GET", "/neu", OTHER)
 ok("Neuer Vorgang: Auswahl des Prozesses", "Angebotsprüfung (Version 2)" in text(b), st)
+
+# --- 0.27.0 (RFC-0152 §8): dasselbe Formular im Chat (MCP-Tür)
+RPC = {"n": 0}
+
+
+def tool(who, name, args):
+    RPC["n"] += 1
+    st, b, _ = call("POST", "/mcp", who, json.dumps({"jsonrpc": "2.0", "id": RPC["n"], "method": "tools/call",
+                                                     "params": {"name": name, "arguments": args}}),
+                    "application/json")
+    res = json.loads(b)["result"]
+    t = res["content"][0]["text"]
+    try:
+        return res.get("isError"), json.loads(t)
+    except ValueError:
+        return res.get("isError"), t
+
+
+RPC["n"] += 1
+st, b, _ = call("POST", "/mcp", HANDLER, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), "application/json")
+tl = {t["name"]: t for t in json.loads(b)["result"]["tools"]}
+ok("Chat: step_form und step_complete an der Tür, step_form mit Ansicht",
+   "step_form" in tl and "step_complete" in tl
+   and tl["step_form"]["_meta"]["ui"]["resourceUri"] == "ui://vorgaenge/step", sorted(tl))
+st, b, _ = call("POST", "/mcp", HANDLER, json.dumps({"jsonrpc": "2.0", "id": 2, "method": "resources/read",
+                                                     "params": {"uri": "ui://vorgaenge/step"}}), "application/json")
+view = json.loads(b)["result"]["contents"][0]
+ok("Chat: die Ansicht des Formulars als mcp-app, setzt nichts als HTML ein",
+   view["mimeType"] == "text/html;profile=mcp-app" and "step_complete" in view["text"]
+   and "innerHTML" not in view["text"], view["mimeType"])
+
+err, f = tool(HANDLER, "step_form", {"number": num3})
+names = [x["name"] for x in f.get("fields", [])] if isinstance(f, dict) else []
+ok("Chat: step_form zeigt Schritt, Felder mit Pflicht, Hilfetext und Werten",
+   not err and f["step"]["id"] == "erfassen" and f["may_act"] is True and names == ["kunde", "betrag", "einheit", "dringend"]
+   and f["fields"][0]["required"] and f["fields"][0]["label"] == "Kundin oder Kunde"
+   and f["fields"][0]["description"] == "wer anfragt" and f["fields"][3]["value"] is None
+   and f["process"]["version"] == 2, f)
+err, f = tool(OTHER, "step_form", {"number": num3})
+ok("Chat: die meldende Person sieht den Prozess nicht", err and "Bearbeitenden" in f, f)
+err, g = tool(HANDLER, "get_case", {"number": num3})
+ok("Chat: get_case nennt Bearbeitenden den laufenden Schritt", not err and g["process"]["step"] == "Angebot erfassen"
+   and g["process"]["form"] == "step_form", g.get("process"))
+err, g = tool(OTHER, "get_case", {"number": num3})
+ok("Chat: ... der meldenden Person nicht", not err and "process" not in g, g)
+err, f = tool(OTHER, "step_complete", {"number": num3, "step": "erfassen", "values": {"kunde": "X"}})
+ok("Chat: step_complete der meldenden Person abgelehnt", err, f)
+
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"kunde": "Chat GmbH"}})
+c = S.get(num3)
+ok("Chat: Pflichtfeld fehlt -> Fehler mit Feldnamen, Eingetragenes gespeichert",
+   err and "Betrag (EUR)" in f and c["tech"]["context"].get("kunde") == "Chat GmbH"
+   and c["tech"]["process"]["at"] == "erfassen", (f, c["tech"]))
+ok("Chat: ein nicht genanntes Ja/Nein bleibt offen (nicht „nein“)", "dringend" not in c["tech"]["context"], c["tech"]["context"])
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"betrag": "viel"}})
+ok("Chat: falscher Typ -> dieselbe Prüfung wie die Seite", err and "eine Zahl" in f, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"freigabe": "ja"}})
+ok("Chat: Feld außerhalb des Schritts abgelehnt", err and "freigabe" in f, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"betrag": 7000},
+                                         "complete": False})
+ok("Chat: complete=false speichert nur (Zahl als JSON-Zahl)", not err and f["step"]["id"] == "erfassen"
+   and S.get(num3)["tech"]["context"]["betrag"] == "7000", f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"dringend": False}})
+c = S.get(num3)
+ok("Chat: abgeschlossen; Regel 7000 > 5000 -> prüfen; in Arbeit; Nein gespeichert",
+   not err and f["done"] and f["step"]["id"] == "pruefen" and c["status"] == "in_progress"
+   and c["tech"]["context"]["dringend"] == "", (f, c["status"]))
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"kunde": "spät"}})
+ok("Chat: alter Schritt -> „inzwischen weiter“", err and "inzwischen weiter" in f, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "pruefen",
+                                         "values": {"freigabe": "ja", "begruendung": "passt"}})
+ok("Chat: Entscheidung der Leitung zeigt Frage und Optionen",
+   not err and f["step"]["kind"] == "decision" and f["options"] == ["freigeben", "zurück an den Vertrieb"]
+   and f["may_act"] is True, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "gw_leitung", "option": "freigeben"})
+ok("Chat: Entscheidung ohne Begründung abgelehnt", err and "Begründung" in f, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "gw_leitung", "option": "freigeben",
+                                         "reason": "Preis stimmt"})
+c = S.get(num3)
+lead = [e for e in c["entries"] if e["type"] == "decision" and e["data"].get("by") == "lead"]
+ok("Chat: entschieden -> Ende, Vorgang geschlossen, Begründung im Verlauf",
+   not err and f.get("ended") and c["status"] == "closed" and lead and lead[0]["text"] == "Preis stimmt", (f, c["status"]))
+err, f = tool(HANDLER, "step_form", {"number": num4})
+ok("Chat: ein Vorgang ohne Prozess hat kein Formular", err and "keinem Prozess" in f, f)
 
 srv.shutdown()
 print(f"\n{'OK' if not fails else 'FEHLER'}: {fails} fehlgeschlagen")

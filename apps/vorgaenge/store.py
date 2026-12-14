@@ -1907,9 +1907,11 @@ class Store:
                     {"step": step, "changes": changes}, internal=True)
         return True
 
-    def step_save(self, c, step, values, actor, actor_name, complete=False):
+    def step_save(self, c, step, values, actor, actor_name, complete=False, partial=False):
         """Das Formular einer Aufgabe: speichern, und mit `complete` abschließen.
-        Nur Felder aus `writes`; abschließen nur mit allen `requires`."""
+        Nur Felder aus `writes`; abschließen nur mit allen `requires`. `partial` (der Chat,
+        0.27.0): nur die genannten Felder -- ein nicht genanntes Ja/Nein bleibt offen, statt
+        wie die leere Checkbox der Seite als „nein“ zu gelten."""
         with self.lock, self.db:
             status, tech, st, ctx, model = self._case_process(c, step)
             s = model["steps"][step]
@@ -1918,6 +1920,8 @@ class Store:
             vals, errs = prozess.check_values(model, values, s["writes"])
             if errs:
                 raise Refused("Bitte prüfen: " + "; ".join(errs))
+            if partial:
+                vals = {k: v for k, v in vals.items() if k in values}
             self._write_context(c["id"], ctx, vals, step, actor, actor_name)
             if not complete:
                 self._save(c["id"], tech, st, ctx)
