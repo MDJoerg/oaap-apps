@@ -149,6 +149,39 @@ beendeten Vorgang in Ruhe. Was der Vorgang **nicht** trägt: Kernel-Versionen;
 die stehen in `oaap status` und im Flottenstatus. Begründungen trägt er nur
 in den Worten des Betreibers (Plan von Hand).
 
+## Prozesse im Vorgang (seit 0.26.0, RFC-0152 Stufe 1)
+
+Ein Mandant lädt auf der Seite **Prozesse** ein BPMN-2.0-Modell hoch (nur
+`tenant_admin`/`admin`). `prozess.py` liest es in der OAAP-Teilmenge mit den
+`oaap:`-Angaben (Namensraum `urn:oaap:bpmn:1`) und prüft auch den Graphen:
+Sackgassen, Verzweigungen ohne Gateway, Ausgänge einer Entscheidung ohne
+`oaap:option`, nicht erreichbare Schritte. Abgelehnt wird mit allen Gründen.
+Jedes Hochladen ist eine neue, unveränderliche Version (Tabelle `processes`);
+dasselbe Modell noch einmal ist keine.
+
+Ein Vorgang mit Prozess (Auswahl unter **Neuer Vorgang**) bekommt `tech.process`
+(Kennung, Version, Schritt) und `tech.context` (die getypten Felder). Die Werte
+prüft `gates.validate`, dieselbe Prüfung wie an einem Tor. Im Überblick stehen
+der Schritt, sein Formular und der Kontext:
+
+- **Aufgabe:** Felder aus `oaap:writes`, Pflicht aus `oaap:requires`;
+  „Nur speichern“ oder „Abschließen“. Erledigen dürfen in Stufe 1 die
+  Bearbeitenden des Bereichs und wer zugewiesen ist (jede Rolle löst sich so
+  auf). Die Rolle steht an der Aufgabe, sonst an ihrer Bahn.
+- **Entscheidung mit `oaap:rule`:** entscheidet sich selbst (wahr → Ausgang
+  `ja`, falsch → `nein`); die Regel kennt nur Vergleiche auf Feldern mit
+  `and`/`or`.
+- **Entscheidung ohne Regel:** die Leitung wählt eine Option und begründet.
+  Leitung ist die verantwortliche Person, sonst die Bearbeitenden des Bereichs;
+  der Mandanten-Administrator immer. Sie darf auch Felder berichtigen, mit Grund.
+- **Ende:** der Prozess ist beendet, der Vorgang geschlossen.
+
+Jeder Schritt, jede Entscheidung und jede Feldänderung (alt → neu) ist ein
+interner Eintrag. Noch nicht: Rollen nach Organisationseinheit (Stufe 2),
+Startformular auf der Webseite (Stufe 3), Fristen, Diagramm und
+Prozessansicht (Stufe 4), parallele Gateways, Aufrufe und Service-Aufgaben
+(Stufen 4/5; das Hochladen lehnt sie bis dahin ab).
+
 ## Schreibtisch im Chat (seit 0.24.0, RFC-0138)
 
 Schreibtisch im Chat (RFC-0138): `/platform/cases/desk` mit Kacheln, Listen, Karte und
@@ -540,6 +573,7 @@ python3 apps/vorgaenge/test_gate.py     # Lieferungen durch ein Tor (RFC-0135)
 python3 apps/vorgaenge/test_tasks.py    # Aufträge eines Leiters (RFC-0134 Stufe 2)
 python3 apps/vorgaenge/test_close_review.py   # Schließen durch den Leiter, Prüfung (Stufe 3)
 python3 apps/vorgaenge/test_desk.py      # Schreibtisch im Chat (RFC-0138)
+python3 apps/vorgaenge/test_prozess.py   # Prozesse im Vorgang (RFC-0152 Stufe 1)
 ```
 
 Der Test startet einen echten Server und setzt die Gateway-Kopfzeilen

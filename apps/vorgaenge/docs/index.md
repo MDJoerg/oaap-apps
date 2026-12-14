@@ -29,6 +29,7 @@ Interne Kommentare sieht die meldende Person nie.
 | Übersicht | alle Vorgänge, die Sie sehen dürfen – mit Suche, Filtern, Sortieren |
 | Neuer Vorgang | einen Vorgang anlegen |
 | Bereiche | die Zuständigkeiten des Mandanten |
+| Prozesse | Abläufe als BPMN-Modell, denen ein Vorgang folgt |
 | Partner | andere Mandanten für Übergaben (nur Administratoren) |
 
 Ein Vorgang hat eigene Reiter: **Überblick**, **Verlauf**, **Intern** (nur Bearbeitende),
@@ -40,5 +41,6 @@ Ein Vorgang hat eigene Reiter: **Überblick**, **Verlauf**, **Intern** (nur Bear
 - [Vorgänge bearbeiten](bearbeiten.md)
 - [Schritte von Spezialisten freigeben](freigeben.md)
 - [Bereiche einrichten](bereiche-einrichten.md)
+- [Prozesse](prozesse.md)
 - [An einen Partner übergeben](partner.md)
 - [Häufige Fragen](faq.md)

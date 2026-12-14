@@ -66,11 +66,13 @@ import authz_client
 import desk
 import gates
 import mcp_door
+# 0.26.0 (RFC-0152 Stufe 1): Prozesse als BPMN -- Leser und Gang durchs Modell
+import prozess
 from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, KINDS, MANUAL_EXCLUDED,
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.25.1"
+VERSION = "0.26.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -370,6 +372,34 @@ def can_set_roles(who, c):
     return who.may("triage", c["queue"])
 
 
+def can_do_step(who, c):
+    """0.26.0 (RFC-0152 Stufe 1): eine Aufgabe des Prozesses erledigen. Rollen nach
+    Einheit kommen mit Stufe 2; bis dahin löst sich jede Rolle in die Bearbeitenden
+    des Bereichs auf -- und in die Person, der der Vorgang zugewiesen ist."""
+    return who.may("triage", c["queue"]) or is_assignee(who, c)
+
+
+def can_lead(who, c):
+    """Entscheiden ohne Regel und Felder berichtigen (§6.2, §4): der Leiter des Vorgangs
+    -- die verantwortliche Person, wenn eine gesetzt ist, sonst die Bearbeitenden des
+    Bereichs; der Mandanten-Administrator immer."""
+    if who.tenant_admin:
+        return True
+    if c.get("responsible"):
+        return c["responsible"] == who.id
+    return who.may("triage", c["queue"])
+
+
+def sees_processes(who, store):
+    """Die Seite „Prozesse“: wer Bereiche anlegt oder irgendeinen bearbeitet."""
+    if who.manager:
+        return True
+    try:
+        return any(who.may("triage", q["id"]) for q in store.queues())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def visible_entries(who, c):
     internal = can_read_internal(who, c)
     return [e for e in c["entries"] if internal or not e.get("internal")]
@@ -474,7 +504,7 @@ def rights_summary(who, store):
     return "Deine Bereiche — " + " · ".join(parts)
 
 
-TAB_KEYS = {"home": "/", "new": "/neu", "queues": "/bereiche", "partners": "/partner"}
+TAB_KEYS = {"home": "/", "new": "/neu", "queues": "/bereiche", "processes": "/prozesse", "partners": "/partner"}
 
 
 def page(title, body, tab="", *, h1=True, back="", tabs_html="", obj=None, obj_title=None):
@@ -482,6 +512,8 @@ def page(title, body, tab="", *, h1=True, back="", tabs_html="", obj=None, obj_t
     Fußzeile. Auf einer Vorgangsseite trägt die Leiste die Reiter des Vorgangs."""
     who = getattr(_REQ, "who", None)
     tabs = [("/", "Übersicht"), ("/neu", "Neuer Vorgang"), ("/bereiche", "Bereiche")]
+    if who is not None and sees_processes(who, getattr(_REQ, "store", None)):
+        tabs.append(("/prozesse", "Prozesse"))
     if who is not None and who.admin:
         tabs.append(("/partner", "Partner"))
     foot = rights_summary(who, getattr(_REQ, "store", None))
@@ -693,6 +725,8 @@ class Handler(BaseHTTPRequestHandler):
         return urlparse(origin).netloc == host
 
     BODY_LIMIT = 64 * 1024
+    # 0.26.0: ein BPMN-Modell mit Diagramm (prozess.MAX_BYTES und der Rahmen des Formulars)
+    UPLOAD_LIMIT = prozess.MAX_BYTES + 64 * 1024
 
     def body(self):
         return self._raw
@@ -705,7 +739,8 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if n < 0 or n > self.BODY_LIMIT:
+        limit = self.UPLOAD_LIMIT if urlparse(self.path).path == "/prozesse" else self.BODY_LIMIT
+        if n < 0 or n > limit:
             self.close_connection = True
             return False
         self._raw = self.rfile.read(n) if n else b""
@@ -761,6 +796,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.queue_page(who, unquote(p[len("/bereich/"):]).strip("/"))
         if p == "/partner":
             return self.partners_page(who)
+        if p == "/prozesse":
+            return self.processes_page(who)
+        if p.startswith("/prozess/"):
+            return self.process_page(who, unquote(p[len("/prozess/"):]))
         if p.startswith("/v/") and p.endswith("/uebergabe"):
             return self.handover_form(who, p[3:-len("/uebergabe")],
                                       (q.get("partner") or [""])[0])
@@ -801,6 +840,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.spez_post(who, p[len("/api/spez/"):])
         if not self.same_origin():
             return self.send(403, page("Abgelehnt", "<p>Dieses Formular kam nicht von dieser Seite.</p>"))
+        if p == "/prozesse":
+            return self.processes_post(who)
         try:
             f = self.form()
             if p == "/neu":
@@ -1718,10 +1759,17 @@ Betreff und Text.</p>
         queues = self.store.queues()
         kinds = "".join(f"<option value={k}>{esc(KIND_LABEL[k])}</option>" for k in KINDS)
         qs = "".join(f"<option value='{esc(q['id'])}'>{esc(q['title'])}</option>" for q in queues)
+        # 0.26.0 (RFC-0152): ein Vorgang kann einen Prozess in seiner neuesten Version fahren
+        procs = self.store.processes()
+        pr = ("<label for=pr>Prozess (optional; der Vorgang folgt dann seinen Schritten)</label>"
+              "<select id=pr name=process><option value=''>— ohne Prozess —</option>"
+              + "".join(f"<option value='{esc(x['key'])}'>{esc(x['name'])} (Version {x['version']})</option>"
+                        for x in procs) + "</select>") if procs else ""
         body = af.msg(err, error=True) + f"""
 <form method=post action=/neu class=oaap-card>
  <label for=k>Art</label><select id=k name=kind>{kinds}</select>
  <label for=q>Bereich</label><select id=q name=queue>{qs}</select>
+ {pr}
  <label for=t>Betreff</label><input type=text id=t name=title maxlength=200 required>
  <label for=b>Beschreibung</label><textarea id=b name=body maxlength=10000></textarea>
  <p><button class=primary>Anlegen</button></p></form>"""
@@ -1732,7 +1780,8 @@ Betreff und Text.</p>
                             reporter=who.id, reporter_name=who.name,
                             queue=f.get("queue") or DEFAULT_QUEUE,
                             attested={"app": APP_ID, "version": VERSION,
-                                      "user_id": who.id, "via": "app"})
+                                      "user_id": who.id, "via": "app"},
+                            process=(f.get("process") or "").strip() or None)
         return self.redirect(f"/v/{quote(made['number'])}")
 
     KIND_WORD = {"handler": "Bearbeiter/in", "clearing": "Clearing"}
@@ -1879,6 +1928,230 @@ Betreff und Text.</p>
         else:
             self.store.set_member(queue, uid, f.get("kind", ""), who.id)
         return self.redirect(queue_href(queue))
+
+    # --- 0.26.0 (RFC-0152 Stufe 1): Prozesse. Hochladen = prüfen und als nächste Version
+    # einfrieren (D10); ein laufender Vorgang bleibt auf seiner Version.
+    def processes_page(self, who, msg=""):
+        if not sees_processes(who, self.store):
+            return self.send(403, page("Prozesse", af.msg("Prozesse sehen, wer einen Bereich bearbeitet, "
+                                                          "und der Mandanten-Administrator.", error=True)))
+        rows = "".join(
+            f"<tr><td><a href='/prozess/{quote(x['key'])}'>{esc(x['name'])}</a></td>"
+            f"<td class=oaap-minor><code>{esc(x['key'])}</code></td><td>{x['version']}"
+            f"{' von ' + str(x['versions']) if x['versions'] > 1 else ''}</td>"
+            f"<td class=muted>{esc(x['published'][:16].replace('T', ' '))} · {esc(x['published_by_name'])}</td>"
+            f"<td>{x['open']}</td></tr>" for x in self.store.processes())
+        body = msg + ("<p>Ein <b>Prozess</b> beschreibt in BPMN, welche Schritte ein Vorgang durchläuft: "
+                      "Aufgaben mit ihren Feldern, Entscheidungen mit Optionen, wer was tut. Die Plattform "
+                      "ist dabei eine <b>Leitplanke</b>: sie prüft Pflichtfelder und wer einen Schritt "
+                      "abschließen darf, und wo das Modell keine Regel hat, entscheidet die Leitung des "
+                      "Vorgangs mit Begründung.</p>"
+                      "<p class=muted>Stufe 1: Rollen lösen sich in die Bearbeitenden des Bereichs auf; "
+                      "Rollen nach Organisationseinheit, Fristen, das Diagramm im Vorgang und Formulare "
+                      "auf der Webseite folgen.</p>")
+        body += ("<div class=oaap-tablewrap><table class=oaap-table><thead><tr><th>Prozess</th>"
+                 "<th class=oaap-minor>Kennung</th><th>Version</th><th>veröffentlicht</th>"
+                 "<th>offene Vorgänge</th></tr></thead><tbody>" + rows + "</tbody></table></div>"
+                 if rows else af.empty("Noch kein Prozess."))
+        if who.manager:
+            body += """<h2>Prozess hochladen</h2>
+<form method=post action=/prozesse enctype=multipart/form-data class=oaap-card>
+ <label for=pk>Kennung (leer = aus der id des BPMN-Prozesses; für eine neue Version die vorhandene Kennung)</label>
+ <input type=text id=pk name=key pattern='[a-z][a-z0-9-]{0,39}' style='width:20rem'>
+ <label for=pf>BPMN-Datei (.bpmn, höchstens 1 MB)</label>
+ <input type=file id=pf name=file accept='.bpmn,.xml,application/xml,text/xml'>
+ <p><button class=primary>Prüfen und veröffentlichen</button></p>
+ <p class=muted>Jedes Hochladen ist eine neue, unveränderliche Version. Neue Vorgänge nehmen die neueste;
+ laufende bleiben auf ihrer. Ein Modell außerhalb der Teilmenge wird mit allen Gründen abgelehnt.
+ Die <code>oaap:</code>-Angaben stehen in der Hilfe der App unter „Prozesse“.</p>
+</form>"""
+        return self.send(200, page("Prozesse", body, "processes"))
+
+    def multipart(self):
+        """Felder eines multipart/form-data-Formulars -> {Name: bytes}."""
+        from email import policy
+        from email.parser import BytesParser
+        ct = self.headers.get("Content-Type", "")
+        if not ct.lower().startswith("multipart/form-data"):
+            return {}
+        msg = BytesParser(policy=policy.HTTP).parsebytes(
+            b"Content-Type: " + ct.encode("latin-1") + b"\r\n\r\n" + self.body())
+        out = {}
+        for part in msg.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if name:
+                out[name] = part.get_payload(decode=True) or b""
+        return out
+
+    def processes_post(self, who):
+        if not who.manager:
+            return self.send(403, page("Prozesse", af.msg("Prozesse veröffentlicht der "
+                                                          "Mandanten-Administrator.", error=True)))
+        f = self.multipart()
+        xml = f.get("file") or f.get("xml") or b""
+        if not xml.strip():
+            return self.processes_page(who, af.msg("Bitte eine BPMN-Datei wählen.", error=True))
+        try:
+            made = self.store.publish_process(f.get("key", b"").decode("utf-8", "replace").strip(),
+                                              xml, who.id, who.name)
+        except Refused as e:
+            return self.processes_page(who, af.msg(str(e), error=True))
+        if made["same"]:
+            return self.redirect(f"/prozess/{quote(made['key'])}?m=gleich")
+        return self.redirect(f"/prozess/{quote(made['key'])}?m=neu")
+
+    def process_page(self, who, rest):
+        if not sees_processes(who, self.store):
+            return self.send(403, page("Prozesse", ""))
+        key, _, file = rest.partition("/")
+        if file:
+            m = re.fullmatch(r"(\d{1,6})\.bpmn", file)
+            pv = self.store.process(key, int(m.group(1)), xml=True) if m else None
+            if not pv:
+                return self.send(404, page("Nicht gefunden", ""))
+            return self.send(200, pv["xml"], "application/xml; charset=utf-8",
+                             {"Content-Disposition": f'attachment; filename="{key}-{pv["version"]}.bpmn"'})
+        pv = self.store.process(key)
+        if not pv:
+            return self.send(404, page("Nicht gefunden", af.empty("Diesen Prozess gibt es nicht.")))
+        q = parse_qs(urlparse(self.path).query)
+        note = {"neu": af.msg(f"Version {pv['version']} ist veröffentlicht."),
+                "gleich": af.msg(f"Unverändert: das Modell ist schon Version {pv['version']}.")
+                }.get((q.get("m") or [""])[0], "")
+        m = pv["model"]
+        counts = self.store.process_steps(key, pv["version"])
+        fields = "".join(
+            f"<tr><td><code>{esc(x['name'])}</code></td><td>{esc(x['label'])}</td><td>{esc(x['type'])}"
+            f"{' (' + esc(' | '.join(x['choices'])) + ')' if x.get('choices') else ''}</td>"
+            f"<td class=muted>{esc(x.get('description', ''))}</td></tr>" for x in m["fields"])
+        order = [s for s in m["steps"].values() if s["kind"] not in ("boundary",)]
+        steps = "".join(
+            f"<tr><td>{esc(s['name'])}<div class=muted><code>{esc(s['id'])}</code></div></td>"
+            f"<td>{esc(prozess.KIND_WORD.get(s['kind'], s['kind']))}</td>"
+            f"<td>{esc(s.get('role') or '')}</td>"
+            f"<td>{esc(' '.join(s.get('writes') or []))}</td>"
+            f"<td>{esc(' '.join(s.get('requires') or []))}</td>"
+            f"<td>{esc(s.get('question') or '')}"
+            f"{'<div class=muted>Regel: <code>' + esc(s['rule']) + '</code></div>' if s.get('rule') else ''}</td>"
+            f"<td>{counts.get(s['id'], '')}</td></tr>" for s in order)
+        timers = [s for s in m["steps"].values() if s["kind"] == "boundary"]
+        tnote = ("<p class=muted>Fristen im Modell ("
+                 + esc(", ".join(f"{s['name']} {s.get('timer', '')} an {prozess.step_label(m, s['on'])}" for s in timers))
+                 + ") werden angezeigt und wirken ab Stufe 4.</p>") if timers else ""
+        vers = "".join(
+            f"<tr><td>{v['version']}</td><td class=muted>{esc(v['published'][:16].replace('T', ' '))}</td>"
+            f"<td>{esc(v['published_by_name'])}</td><td class=oaap-minor><code>{esc(v['sha256'][:12])}</code></td>"
+            f"<td><a href='/prozess/{quote(key)}/{v['version']}.bpmn'>BPMN</a></td></tr>"
+            for v in self.store.process_versions(key))
+        body = (note + f"<p class=muted>Kennung <code>{esc(key)}</code> · neueste Version {pv['version']}</p>"
+                "<h2>Felder des Kontexts</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr>"
+                "<th>Feld</th><th>Bezeichnung</th><th>Typ</th><th>Beschreibung</th></tr></thead><tbody>"
+                + fields + "</tbody></table></div>"
+                "<h2>Schritte</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr><th>Schritt</th>"
+                "<th>Art</th><th>Rolle</th><th>schreibt</th><th>Pflicht</th><th>Frage</th>"
+                f"<th>offen (V{pv['version']})</th></tr></thead><tbody>" + steps + "</tbody></table></div>" + tnote
+                + "<h2>Versionen</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr><th>Version</th>"
+                "<th>veröffentlicht</th><th>von</th><th class=oaap-minor>Prüfsumme</th><th>Datei</th></tr></thead>"
+                "<tbody>" + vers + "</tbody></table></div>")
+        return self.send(200, page(pv["name"], body, "processes", back=af.back("/prozesse", "Zu den Prozessen")))
+
+    def _field_input(self, fdef, value, step_id):
+        """Ein Feld des Prozesses als Formularfeld (§8): Typ, Pflicht, Hilfetext."""
+        name, t = fdef["name"], fdef["type"]
+        iid = f"f-{esc(step_id)}-{esc(name)}"
+        v = "" if value is None else str(value)
+        if t == "choice":
+            ctl = (f"<select id={iid} name='{esc(name)}'><option value=''>—</option>"
+                   + "".join(f"<option{' selected' if o == v else ''}>{esc(o)}</option>"
+                             for o in fdef["choices"]) + "</select>")
+        elif t == "yesno":
+            ctl = f"<input type=checkbox id={iid} name='{esc(name)}' value=X{' checked' if v == 'X' else ''}>"
+        elif t == "text" and fdef.get("max", 200) > 200:
+            ctl = f"<textarea id={iid} name='{esc(name)}' maxlength={fdef['max']}>{esc(v)}</textarea>"
+        else:
+            kind = {"date": "date"}.get(t, "text")
+            hint = {"number": " inputmode=decimal", "timestamp": " placeholder='YYYY-MM-DDThh:mm:ssZ'",
+                    "unit": " placeholder='Kürzel der Einheit, z. B. HH'"}.get(t, "")
+            ctl = (f"<input type={kind} id={iid} name='{esc(name)}' value='{esc(v)}'{hint}"
+                   + (f" maxlength={fdef['max']}" if fdef.get("max") else "") + ">")
+        return ctl
+
+    def process_card(self, who, c, base):
+        """Der Prozess im Überblick des Vorgangs: Stand, Kontext, das Formular des Schritts."""
+        st = c["tech"].get("process") or {}
+        pv = self.store.process(st.get("key", ""), st.get("version") or 0)
+        if not pv:
+            return f"<div class=card>{af.msg('Die Version des Prozesses fehlt in der Ablage.', error=True)}</div>"
+        m, ctx = pv["model"], c["tech"].get("context") or {}
+        done = [e["data"].get("step") for e in c["entries"]
+                if e["type"] == "step" and e["data"].get("event") == "completed"]
+        trail = " → ".join(esc(prozess.step_label(m, x)) for x in done)
+        s = m["steps"].get(st.get("at")) or {}
+        out = (f"<div class=card id=prozess><h2 style='margin-top:0'>Prozess: "
+               f"<a href='/prozess/{quote(st['key'])}'>{esc(st.get('name') or pv['name'])}</a> "
+               f"<span class=muted>Version {st['version']}</span></h2>")
+        if trail:
+            out += f"<div class=muted>Erledigt: {trail}</div>"
+        lead = can_lead(who, c)
+        if st.get("done"):
+            out += (f"<p><b>Beendet</b> {esc(st['done'][:16].replace('T', ' '))}: {esc(s.get('name', ''))}</p>")
+        elif s.get("kind") == "task":
+            mine = can_do_step(who, c)
+            out += (f"<p>Jetzt: <b>{esc(s['name'])}</b> · Rolle <code>{esc(s.get('role') or '–')}</code>"
+                    f" · seit {esc((st.get('since') or '')[:16].replace('T', ' '))}"
+                    + (f" · Frist {esc(s['deadline'])} (wirkt ab Stufe 4)" if s.get("deadline") else "") + "</p>")
+            if s.get("prompt"):
+                out += f"<div class=muted>Hinweis: {esc(s['prompt'])}</div>"
+            if mine and s["writes"]:
+                rows = ""
+                for n in s["writes"]:
+                    fd = prozess.field(m, n)
+                    star = " *" if n in s["requires"] else ""
+                    help_ = f"<div class=muted>{esc(fd['description'])}</div>" if fd.get("description") else ""
+                    rows += (f"<label for='f-{esc(s['id'])}-{esc(n)}'>{esc(fd['label'])}{star}</label>"
+                             + self._field_input(fd, ctx.get(n), s["id"]) + help_)
+                out += (f"<form method=post action='{base}/schritt'><input type=hidden name=_step value='{esc(s['id'])}'>"
+                        f"{rows}<p><button name=_done value=1 class=primary>Abschließen</button> "
+                        f"<button name=_done value=0>Nur speichern</button></p>"
+                        f"<p class=muted>* Pflicht zum Abschließen.</p></form>")
+            elif mine:
+                out += (f"<form method=post action='{base}/schritt' class=inline><input type=hidden name=_step "
+                        f"value='{esc(s['id'])}'><button name=_done value=1 class=primary>Abschließen</button></form>")
+            else:
+                out += ("<div class=rights>Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer "
+                        "zugewiesen ist (in Stufe 1 löst sich jede Rolle so auf).</div>")
+        elif s.get("kind") == "decision":
+            out += f"<p>Jetzt: <b>Entscheidung</b> · {esc(s.get('question') or s['name'])}</p>"
+            if lead:
+                opts = "".join(f"<label style='display:inline;color:inherit;margin-right:1rem'>"
+                               f"<input type=radio name=option value='{esc(o)}' required> {esc(o)}</label>"
+                               for o in prozess.options(m, s["id"]))
+                out += (f"<form method=post action='{base}/entscheiden'><input type=hidden name=_step "
+                        f"value='{esc(s['id'])}'><div>{opts}</div><label>Begründung (Pflicht, steht im Verlauf)</label>"
+                        f"<textarea name=text maxlength=10000 required></textarea>"
+                        f"<p><button class=primary>Entscheiden</button></p></form>")
+            else:
+                out += ("<div class=rights>Hier entscheidet die Leitung des Vorgangs: die verantwortliche "
+                        "Person, sonst die Bearbeitenden des Bereichs.</div>")
+        if m["fields"]:
+            def show(fd):
+                v = ctx.get(fd["name"])
+                if fd["type"] == "yesno" and fd["name"] in ctx:
+                    return "ja" if v == "X" else "nein"
+                return esc(v) if v not in (None, "") else "<span class=muted>–</span>"
+            out += ("<details" + (" open" if ctx else "") + "><summary class=muted>Kontext ("
+                    + str(sum(1 for v in ctx.values() if v not in (None, ""))) + " von " + str(len(m["fields"]))
+                    + " Feldern)</summary><table class=oaap-table><tbody>"
+                    + "".join(f"<tr><th style='text-align:left;padding-right:.8rem'>{esc(fd['label'])}</th>"
+                              f"<td>{show(fd)}</td></tr>" for fd in m["fields"]) + "</tbody></table></details>")
+            if lead and not st.get("done"):
+                fo = "".join(f"<option value='{esc(fd['name'])}'>{esc(fd['label'])}</option>" for fd in m["fields"])
+                out += (f"<details><summary class=muted>Feld berichtigen (Leitung, mit Grund)</summary>"
+                        f"<form method=post action='{base}/feld'><label>Feld</label><select name=name>{fo}</select>"
+                        f"<label>Neuer Wert (leer = löschen)</label><input type=text name=value>"
+                        f"<label>Grund</label><input type=text name=text required maxlength=2000>"
+                        f"<p><button>Berichtigen</button></p></form></details>")
+        return out + "</div>"
 
     def case_page(self, who, number, msg=""):
         c = self.store.get(number)
@@ -2028,6 +2301,27 @@ Betreff und Text.</p>
                 box.append(f"<div class=card><div class=muted>{when} · {who_} · Spezialist "
                            f"{'angehalten' if d.get('on') else 'wieder zugelassen'}</div></div>")
                 continue
+            elif e["type"] in ("step", "decision", "context"):
+                # 0.26.0 (RFC-0152): der Gang durch den Prozess, je Schritt
+                if e["type"] == "decision":
+                    head = (f"Entscheidung {esc(d.get('option', ''))}"
+                            + (" (Regel)" if d.get("by") == "rule" else " (Leitung)"))
+                    if d.get("by") == "rule":
+                        box.append(f"<div class='card c-int'><div class=muted>{when} · {head}</div>"
+                                   f"<div class=body>{esc(e['text'])}</div></div>")
+                        continue
+                elif e["type"] == "context":
+                    ch = d.get("changes") or {}
+                    lines = "".join(f"<div><code>{esc(k)}</code>: {esc(str(v[0]) or '–')} → {esc(str(v[1]) or '–')}</div>"
+                                    for k, v in ch.items())
+                    box.append(f"<div class='card c-int'><div class=muted>{when} · {who_} · Felder"
+                               + (" berichtigt" if e["text"] else "") + "</div>" + lines
+                               + (f"<div class=body>Grund: {esc(e['text'])}</div>" if e["text"] else "") + "</div>")
+                    continue
+                else:
+                    box.append(f"<div class='card c-int'><div class=muted>{when} · {who_} · Prozess: "
+                               f"{esc(e['text'])}</div></div>")
+                    continue
             elif e["type"] == "role":
                 word = self.store.ROLE_WORD.get(d.get("role"), d.get("role", ""))
                 head = (f"{word}: {esc(names.get(d.get('to'), d.get('to')))}" if d.get("to")
@@ -2180,6 +2474,7 @@ Betreff und Text.</p>
                     f"{esc(qt.get(c['queue'], c['queue']))} · "
                     f"gemeldet von {esc(c['reporter_name'])}</div>{obj}{src}{observers}"
                     f"<div class=body data-md style='margin-top:.6rem'>{esc(c['body'])}</div></div>"
+                    + (self.process_card(who, c, base) if tech.get("process") and handles(who, c) else "")
                     + rights + forms)
         # 0.11.0 (RFC-0103 D6): Reiter als Anker mit CSS -- ohne Skript, die Adresse behält
         # den Reiter. „Intern“ nur für seine Leser, „Übergabe“ nur fürs Clearing.
@@ -2310,6 +2605,23 @@ Betreff und Text.</p>
             if not who.may("triage", c["queue"]):
                 raise Refused("Anhalten darf, wer den Bereich bearbeitet.")
             self.store.set_spec_stop(c, f.get("on") == "1", who.id, who.name)
+        elif action == "schritt":
+            # 0.26.0 (RFC-0152 §6.1): das Formular einer Aufgabe -- speichern oder abschließen
+            if not can_do_step(who, c):
+                raise Refused("Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist.")
+            vals = {k: v for k, v in f.items() if not k.startswith("_")}
+            self.store.step_save(c, f.get("_step", ""), vals, who.id, who.name, complete=f.get("_done") == "1")
+            return "prozess"
+        elif action == "entscheiden":
+            if not can_lead(who, c):
+                raise Refused("Hier entscheidet die Leitung des Vorgangs.")
+            self.store.step_decide(c, f.get("_step", ""), f.get("option", ""), f.get("text", ""), who.id, who.name)
+            return "prozess"
+        elif action == "feld":
+            if not can_lead(who, c):
+                raise Refused("Felder berichtigt die Leitung des Vorgangs.")
+            self.store.context_correct(c, f.get("name", ""), f.get("value", ""), f.get("text", ""), who.id, who.name)
+            return "prozess"
         elif action == "antwort":
             if not who.may("hand_over", c["queue"]):
                 raise Refused("Antworten an einen Partner darf nur das Clearing dieses Bereichs.")

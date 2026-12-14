@@ -24,6 +24,8 @@ import time
 import uuid
 from urllib.parse import unquote
 
+import prozess
+
 KINDS = ("bug", "question", "idea", "change", "internal")
 # was der Knopf anbietet; `internal` legt man in der App an (§6)
 BUTTON_KINDS = ("bug", "question", "idea", "change")
@@ -349,6 +351,12 @@ class Store:
             """)
 
         self._members_schema()
+        # 0.26.0 (RFC-0152 Stufe 1): Prozesse als BPMN, je Kennung unveränderliche Versionen
+        with self.lock, self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS processes (key TEXT NOT NULL, version INTEGER NOT NULL, "
+                            "name TEXT NOT NULL, xml BLOB NOT NULL, model TEXT NOT NULL, sha256 TEXT NOT NULL, "
+                            "published TEXT NOT NULL, published_by TEXT NOT NULL, "
+                            "published_by_name TEXT NOT NULL, PRIMARY KEY (key, version))")
         # 0.7.0: Bis 0.6.0 standen Anzeigenamen so da, wie das Gateway sie schickt --
         # prozentkodiert, sobald sie mehr als ASCII enthalten (RFC-0040 D4). Einmal
         # dekodieren; danach dekodiert die App beim Lesen der Kopfzeile.
@@ -571,7 +579,7 @@ class Store:
     def create(self, *, kind, title, body, reporter, reporter_name,
                queue=DEFAULT_QUEUE, obj=None, attested=None, browser=None,
                allowed_kinds=KINDS, asserted=None, subkind=None, fields=None,
-               delivered=None):
+               delivered=None, process=None):
         """Legt einen Vorgang an. `attested` kommt vom Gateway (oder, fuer
         einen in der App angelegten Vorgang, von der App selbst), `browser`
         vom Client -- getrennt gespeichert, Client-Felder gefiltert."""
@@ -600,6 +608,19 @@ class Store:
         sub, flds = check_fields(subkind, fields)
         if sub:
             tech["subkind"], tech["fields"] = sub, flds
+        pm = None
+        if process:
+            # 0.26.0 (RFC-0152 §4): mit Prozess ist die Unterart die Kennung des Prozesses,
+            # und statt freier Felder wächst der getypte Kontext
+            if sub:
+                raise Refused("Ein Vorgang hat entweder einen Prozess oder freie Felder.")
+            pm = self.process(process)
+            if not pm:
+                raise Refused("Diesen Prozess gibt es nicht.")
+            tech["subkind"] = pm["key"]
+            tech["context"] = {}
+            tech["process"] = {"key": pm["key"], "version": pm["version"], "name": pm["name"],
+                               "at": "", "since": "", "done": ""}
         if delivered:
             # 0.21.0 (RFC-0135): die technischen Felder einer Lieferung durch ein
             # Tor -- geprueft gegen die Feldliste des Tors, nicht beglaubigt
@@ -622,6 +643,10 @@ class Store:
                  json.dumps(tech, ensure_ascii=False), at, at))
             self._entry(cid, reporter, reporter_name, "created", "",
                         {"queue": queue})
+            if pm:
+                st = dict(tech["process"])
+                self._go(cid, "new", pm["model"], st, {}, pm["model"]["start"], None,
+                         reporter, reporter_name)
             self._first_responder(cid, queue)
         return {"id": cid, "number": number}
 
@@ -1735,3 +1760,215 @@ class Store:
         with self.lock:
             return self.db.execute("SELECT COUNT(*) FROM cases WHERE reporter=? "
                                    "AND created>=?", (reporter, since)).fetchone()[0]
+
+
+    # ------------------------------------------- Prozesse (0.26.0, RFC-0152 Stufe 1)
+    # Die Regeln stehen hier, das Lesen des Modells in prozess.py. Ein Schritt wird
+    # nur am Schritt abgeschlossen, an dem der Vorgang JETZT steht (gelesen in der
+    # Sperre) -- zwei, die gleichzeitig abschließen, bekommen einmal „inzwischen weiter“.
+    def publish_process(self, key, xml, actor, actor_name):
+        """Ein Modell prüfen und als nächste Version der Kennung einfrieren (D10).
+        -> {"key", "version", "name", "same"}; Refused mit allen Gründen."""
+        try:
+            model = prozess.parse(xml)
+        except prozess.ModelError as e:
+            raise Refused("Das Modell passt nicht zur Teilmenge: " + "; ".join(e.reasons[:25]))
+        key = (key or "").strip() or prozess.key_from(model)
+        if not prozess.KEY.match(key):
+            raise Refused("Kennung: Kleinbuchstaben, Ziffern, Bindestrich, mit Buchstabe vorn, "
+                          "höchstens 40 Zeichen.")
+        sha = hashlib.sha256(xml).hexdigest()
+        with self.lock, self.db:
+            last = self.db.execute("SELECT version, sha256 FROM processes WHERE key=? "
+                                   "ORDER BY version DESC LIMIT 1", (key,)).fetchone()
+            if last and last["sha256"] == sha:
+                return {"key": key, "version": last["version"], "name": model["name"], "same": True}
+            version = (last["version"] if last else 0) + 1
+            self.db.execute("INSERT INTO processes VALUES (?,?,?,?,?,?,?,?,?)",
+                            (key, version, model["name"], bytes(xml), json.dumps(model, ensure_ascii=False),
+                             sha, _now(), actor, _clip(actor_name, 120)))
+        return {"key": key, "version": version, "name": model["name"], "same": False}
+
+    def processes(self):
+        """Je Kennung die neueste Version, die Zahl der Versionen und der offenen Vorgänge."""
+        with self.lock:
+            rows = [dict(r) for r in self.db.execute(
+                "SELECT p.key, p.version, p.name, p.published, p.published_by_name, "
+                "(SELECT COUNT(*) FROM processes q WHERE q.key=p.key) AS versions FROM processes p "
+                "WHERE p.version=(SELECT MAX(version) FROM processes q WHERE q.key=p.key) ORDER BY p.name")]
+            for r in rows:
+                r["open"] = self.db.execute(
+                    "SELECT COUNT(*) FROM cases WHERE json_extract(tech, '$.process.key')=? "
+                    "AND status NOT IN ('closed', 'rejected')", (r["key"],)).fetchone()[0]
+        return rows
+
+    def process_versions(self, key):
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT key, version, name, sha256, published, published_by_name FROM processes "
+                "WHERE key=? ORDER BY version DESC", (key,))]
+
+    def process(self, key, version=None, xml=False):
+        """Eine Version (ohne Angabe die neueste) mit dem gelesenen Modell."""
+        with self.lock:
+            if version is None:
+                r = self.db.execute("SELECT * FROM processes WHERE key=? ORDER BY version DESC LIMIT 1",
+                                    (key,)).fetchone()
+            else:
+                r = self.db.execute("SELECT * FROM processes WHERE key=? AND version=?",
+                                    (key, int(version))).fetchone()
+        if not r:
+            return None
+        out = {k: r[k] for k in ("key", "version", "name", "published", "published_by_name", "sha256")}
+        out["model"] = json.loads(r["model"])
+        if xml:
+            out["xml"] = bytes(r["xml"])
+        return out
+
+    def process_steps(self, key, version):
+        """Offene Vorgänge je Schritt -- der Anfang der Prozessansicht (§9)."""
+        with self.lock:
+            return {r[0]: r[1] for r in self.db.execute(
+                "SELECT json_extract(tech, '$.process.at'), COUNT(*) FROM cases "
+                "WHERE json_extract(tech, '$.process.key')=? AND json_extract(tech, '$.process.version')=? "
+                "AND status NOT IN ('closed', 'rejected') GROUP BY 1", (key, int(version)))}
+
+    def _case_process(self, c, step):
+        """In der Sperre: Stand, Kontext und Modell des Vorgangs, wie sie JETZT sind."""
+        r = self.db.execute("SELECT status, tech FROM cases WHERE id=?", (c["id"],)).fetchone()
+        tech = json.loads(r["tech"] or "{}")
+        st = tech.get("process")
+        if not st:
+            raise Refused("Dieser Vorgang hat keinen Prozess.")
+        if r["status"] in ENDED or st.get("done"):
+            raise Refused("Der Prozess dieses Vorgangs ist beendet.")
+        if step is not None and st.get("at") != step:
+            raise Refused("Der Vorgang ist inzwischen weiter. Bitte neu laden.")
+        p = self.db.execute("SELECT model FROM processes WHERE key=? AND version=?",
+                            (st["key"], st["version"])).fetchone()
+        if not p:
+            raise Refused("Die Version des Prozesses fehlt in der Ablage.")
+        return r["status"], tech, st, tech.get("context") or {}, json.loads(p["model"])
+
+    def _save(self, cid, tech, st, ctx):
+        tech["process"], tech["context"] = st, ctx
+        self.db.execute("UPDATE cases SET tech=? WHERE id=?", (json.dumps(tech, ensure_ascii=False), cid))
+
+    def _go(self, cid, status, model, st, ctx, from_step, option, actor, actor_name, tech=None):
+        """Vom Schritt `from_step` weiter (bei einer Entscheidung mit `option`) bis zu dem
+        Schritt, der wartet; jede Regel-Entscheidung ein Eintrag; am Ende schließt der Vorgang."""
+        nxt = from_step if model["steps"][from_step]["kind"] == "start" else prozess.after(model, from_step, option)
+        try:
+            at, auto = prozess.settle(model, nxt, ctx)
+        except ValueError as e:
+            raise Refused(str(e))
+        for sid, opt in auto:
+            self._entry(cid, "system", "Regel", "decision",
+                        f"{model['steps'][sid].get('question') or sid}: {opt}",
+                        {"step": sid, "option": opt, "by": "rule", "rule": model["steps"][sid].get("rule")},
+                        internal=True)
+        st["at"], st["since"] = at, _now()
+        if tech is None:
+            tech = json.loads(self.db.execute("SELECT tech FROM cases WHERE id=?", (cid,)).fetchone()["tech"])
+        s = model["steps"][at]
+        if s["kind"] == "end":
+            st["done"] = _now()
+            self._save(cid, tech, st, ctx)
+            self._entry(cid, "system", "Prozess", "step", f"Prozess beendet: {s['name']}",
+                        {"step": at, "event": "ended"}, internal=True)
+            if status not in ENDED and self.db.execute(
+                    "UPDATE cases SET status='closed', ended=? WHERE id=? AND status=?",
+                    (_now(), cid, status)).rowcount:
+                self._entry(cid, "system", "Prozess", "status", f"Der Prozess ist am Ende „{s['name']}“.",
+                            {"from": status, "to": "closed", "by": "process"})
+            return at
+        self._save(cid, tech, st, ctx)
+        word = "wartet auf die Leitung" if s["kind"] == "decision" else (
+            f"Rolle {s.get('role') or '–'}" if s["kind"] == "task" else prozess.KIND_WORD.get(s["kind"], ""))
+        self._entry(cid, "system", "Prozess", "step", f"{s['name']} ({word})",
+                    {"step": at, "event": "started"}, internal=True)
+        return at
+
+    def _working(self, cid, status, actor, actor_name):
+        """Wer einen Schritt abschließt oder entscheidet, arbeitet: neu/Klärung -> in Arbeit."""
+        if status in ("new", "triage") and self.db.execute(
+                "UPDATE cases SET status='in_progress' WHERE id=? AND status=?", (cid, status)).rowcount:
+            self._entry(cid, actor, actor_name, "status", "", {"from": status, "to": "in_progress", "by": "process"})
+            return "in_progress"
+        return status
+
+    def _write_context(self, cid, ctx, values, step, actor, actor_name, reason=""):
+        """Jede Änderung ein Eintrag mit alt und neu (§4)."""
+        changes = {k: [ctx.get(k, ""), v] for k, v in values.items() if ctx.get(k) != v}
+        if not changes:
+            return False
+        ctx.update(values)
+        self._entry(cid, actor, actor_name, "context", reason,
+                    {"step": step, "changes": changes}, internal=True)
+        return True
+
+    def step_save(self, c, step, values, actor, actor_name, complete=False):
+        """Das Formular einer Aufgabe: speichern, und mit `complete` abschließen.
+        Nur Felder aus `writes`; abschließen nur mit allen `requires`."""
+        with self.lock, self.db:
+            status, tech, st, ctx, model = self._case_process(c, step)
+            s = model["steps"][step]
+            if s["kind"] != "task":
+                raise Refused("Dieser Schritt ist keine Aufgabe.")
+            vals, errs = prozess.check_values(model, values, s["writes"])
+            if errs:
+                raise Refused("Bitte prüfen: " + "; ".join(errs))
+            self._write_context(c["id"], ctx, vals, step, actor, actor_name)
+            if not complete:
+                self._save(c["id"], tech, st, ctx)
+                return st["at"]
+            miss = prozess.missing(model, s, ctx)
+            if miss:
+                # das Eingetragene bleibt: die Ablehnung kommt NACH der Transaktion
+                self._save(c["id"], tech, st, ctx)
+            else:
+                self._entry(c["id"], actor, actor_name, "step", f"{s['name']} abgeschlossen",
+                            {"step": step, "event": "completed"}, internal=True)
+                status = self._working(c["id"], status, actor, actor_name)
+                return self._go(c["id"], status, model, st, ctx, step, None, actor, actor_name, tech)
+        labels = [prozess.field(model, n)["label"] for n in miss]
+        raise Refused("Zum Abschließen fehlen noch: " + ", ".join(labels)
+                      + ". Das Eingetragene ist gespeichert.")
+
+    def step_decide(self, c, step, option, reason, actor, actor_name):
+        """Eine Entscheidung ohne Regel: der Leiter wählt eine Option und begründet (§6.2)."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise Refused("Eine Entscheidung braucht eine Begründung.")
+        if len(reason) > BODY_MAX:
+            raise Refused(f"Höchstens {BODY_MAX} Zeichen.")
+        with self.lock, self.db:
+            status, tech, st, ctx, model = self._case_process(c, step)
+            s = model["steps"][step]
+            if s["kind"] != "decision" or s.get("rule_parsed"):
+                raise Refused("Hier entscheidet nicht die Leitung.")
+            if option not in prozess.options(model, step):
+                raise Refused("Diese Option gibt es an dieser Entscheidung nicht.")
+            self._entry(c["id"], actor, actor_name, "decision", reason,
+                        {"step": step, "option": option, "by": "lead"}, internal=True)
+            status = self._working(c["id"], status, actor, actor_name)
+            return self._go(c["id"], status, model, st, ctx, step, option, actor, actor_name, tech)
+
+    def context_correct(self, c, name, value, reason, actor, actor_name):
+        """Der Leiter berichtigt ein Feld außerhalb des Schritts -- nur mit Grund (§4)."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise Refused("Eine Berichtigung braucht einen Grund.")
+        with self.lock, self.db:
+            _, tech, st, ctx, model = self._case_process(c, None)
+            if not prozess.field(model, name):
+                raise Refused("Dieses Feld hat der Prozess nicht.")
+            vals, errs = prozess.check_values(model, {name: value}, [name])
+            if errs:
+                raise Refused("Bitte prüfen: " + "; ".join(errs))
+            if name not in vals:
+                vals = {name: ""}
+            if self._write_context(c["id"], ctx, vals, st.get("at"), actor, actor_name,
+                                   _clip(reason, 2000)):
+                self._save(c["id"], tech, st, ctx)
+
