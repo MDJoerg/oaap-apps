@@ -97,9 +97,11 @@ TOOLS = [
      "description": "Der aktuelle Schritt des Prozesses eines Vorgangs mit seinem Formular: Felder "
                     "(Typ, Pflicht, Hilfetext, bisheriger Wert), bei einer Entscheidung Frage und "
                     "Optionen, dazu der Kontext. Nur für die Bearbeitenden. Die Werte erfragst du "
-                    "bei der Person -- erfinde keine.",
+                    "bei der Person -- erfinde keine. Steht der Vorgang an mehreren Schritten "
+                    "zugleich (parallele Wege), nennt open_steps sie; step wählt einen.",
      "inputSchema": {"type": "object", "required": ["number"],
-                     "properties": {"number": {"type": "string"}}},
+                     "properties": {"number": {"type": "string"},
+                                    "step": {"type": "string", "description": "Kennung eines offenen Schritts"}}},
      "annotations": {"readOnlyHint": True},
      "_meta": {"ui": {"resourceUri": STEP_VIEW}}},
     {"name": "step_complete",
@@ -124,7 +126,7 @@ class Rules:
 
     def __init__(self, can_see, can_comment, refused, kinds, kind_label, status_label,
                  default_queue, open_statuses, attest, can_read_internal=lambda who, c: False,
-                 my_desk=None, can_do_step=lambda who, c: False, can_lead=lambda who, c: False):
+                 my_desk=None, can_do_step=lambda who, c, step=None: False, can_lead=lambda who, c: False):
         self.can_see, self.can_comment, self.refused = can_see, can_comment, refused
         self.can_read_internal = can_read_internal
         self.kinds, self.kind_label, self.status_label = kinds, kind_label, status_label
@@ -160,8 +162,9 @@ def _shown(fd, ctx):
     return v if v != "" else None
 
 
-def step_state(store, who, rules, c):
-    """Was step_form zeigt -- dieselben Angaben wie die Karte im Vorgang (app.process_card)."""
+def step_state(store, who, rules, c, step=None):
+    """Was step_form zeigt -- dieselben Angaben wie die Karte im Vorgang (app.process_card).
+    0.30.0 (Stufe 4): bei mehreren offenen Schritten der genannte, sonst der erste."""
     st = (c.get("tech") or {}).get("process")
     if not st:
         raise rules.refused("Dieser Vorgang folgt keinem Prozess.")
@@ -169,7 +172,10 @@ def step_state(store, who, rules, c):
     if not pv:
         raise rules.refused("Die Version des Prozesses fehlt in der Ablage.")
     m, ctx = pv["model"], c["tech"].get("context") or {}
-    s = m["steps"].get(st.get("at")) or {}
+    act = prozess.active_of(dict(st))
+    sid = step if step in act else st.get("at")
+    s = m["steps"].get(sid) or {}
+    a = act.get(sid) or {}
     done = [prozess.step_label(m, e["data"].get("step")) for e in c["entries"]
             if e["type"] == "step" and e["data"].get("event") == "completed"]
     out = {"number": c["number"], "title": c["title"],
@@ -180,17 +186,29 @@ def step_state(store, who, rules, c):
         out["ended"] = {"at": st["done"][:16].replace("T", " "), "end": s.get("name", "")}
         return out
     out["step"] = {"id": s.get("id"), "name": s.get("name"), "kind": s.get("kind"),
-                   "since": (st.get("since") or "")[:16].replace("T", " ")}
+                   "since": (a.get("since") or st.get("since") or "")[:16].replace("T", " ")}
+    if len(act) > 1:
+        out["open_steps"] = [{"id": x, "name": prozess.step_label(m, x), "kind": m["steps"][x]["kind"]}
+                             for x in act if x in m["steps"]]
+    if s.get("kind") == "wait":
+        out["step"]["until"] = (a.get("until") or "")[:16].replace("T", " ")
+        out["may_act"] = False
+        out["note"] = "Hier wartet der Prozess, bis die Zeit um ist."
     if s.get("kind") == "task":
         out["step"]["role"] = s.get("role") or ""
         if s.get("prompt"):
             out["step"]["prompt"] = s["prompt"]
         if s.get("deadline"):
             out["step"]["deadline"] = s["deadline"]
-        if st.get("assign"):
+        if a.get("due"):
+            out["step"]["due"] = a["due"][:16].replace("T", " ")
+            if a.get("overdue"):
+                out["step"]["overdue"] = True
+        assign = a.get("assign") or ({} if "active" in st else st.get("assign")) or {}
+        if assign:
             # 0.28.0 (RFC-0152 Stufe 2): wie sich die Rolle nach Einheit aufgelöst hat
-            out["step"]["assignment"] = st["assign"].get("path", "")
-        out["may_act"] = bool(rules.can_do_step(who, c))
+            out["step"]["assignment"] = assign.get("path", "")
+        out["may_act"] = bool(rules.can_do_step(who, c, sid))
         codes = sorted(store.org.codes() or ()) if getattr(store, "org", None) else []
         out["fields"] = []
         for n in s["writes"]:
@@ -205,7 +223,7 @@ def step_state(store, who, rules, c):
             out["fields"].append(f)
         if not out["may_act"]:
             out["note"] = ("Diesen Schritt erledigen die Halter der Rolle und wer zugewiesen ist."
-                           if (st.get("assign") or {}).get("via") == "unit" else
+                           if assign.get("via") == "unit" else
                            "Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist.")
     elif s.get("kind") == "decision":
         out["step"]["question"] = s.get("question") or s.get("name")
@@ -229,7 +247,7 @@ def _step_complete(store, who, rules, c, args):
                           who.id, who.name)
     else:
         # eine Aufgabe -- oder ein Schritt, den es nicht (mehr) gibt: das sagt der Store
-        if not rules.can_do_step(who, c):
+        if not rules.can_do_step(who, c, s_id):
             raise rules.refused("Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist.")
         values = args.get("values") if isinstance(args.get("values"), dict) else {}
         store.step_save(c, s_id, values, who.id, who.name,
@@ -291,7 +309,7 @@ def _tool(store, who, rules, name, args):
             if not rules.can_read_internal(who, c):
                 raise rules.refused("Den Prozess eines Vorgangs sehen nur die Bearbeitenden.")
             if name == "step_form":
-                return step_state(store, who, rules, c)
+                return step_state(store, who, rules, c, str(args.get("step") or "") or None)
             return _step_complete(store, who, rules, c, args)
         if name == "comment_case":
             if not rules.can_comment(who, c):

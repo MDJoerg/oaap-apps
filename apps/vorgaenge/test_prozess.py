@@ -121,12 +121,12 @@ for label, xml, needles in [
              '<bpmn:sequenceFlow id="f3" sourceRef="pruefen" targetRef="gw_leitung">'
              '<bpmn:conditionExpression>x</bpmn:conditionExpression></bpmn:sequenceFlow>'),
      ["f3: Bedingungsausdruck"]),
-    ("paralleles Gateway erst Stufe 4", variant('<bpmn:exclusiveGateway id="gw_leitung"', '<bpmn:parallelGateway id="gw_leitung"')
-     .replace('name="Freigeben?" oaap:question="Angebot so freigeben?"/>', 'name="x"/>'), ["Stufe 4"]),
-    ("Start mit Zeitgeber erst Stufe 4",
+    ("paralleles Gateway mit Optionen (0.30.0: es läuft, aber ohne Optionen)", variant('<bpmn:exclusiveGateway id="gw_leitung"', '<bpmn:parallelGateway id="gw_leitung"')
+     .replace('name="Freigeben?" oaap:question="Angebot so freigeben?"/>', 'name="x"/>'), ["keine Optionen"]),
+    ("Start mit Zeitgeber erst Stufe 5",
      variant('<bpmn:startEvent id="start" name="Anfrage"/>',
              '<bpmn:startEvent id="start"><bpmn:timerEventDefinition><bpmn:timeDuration>P1D'
-             '</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>'), ["Stufe 4"]),
+             '</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>'), ["Stufe 5"]),
     ("zwei Starts", variant('<bpmn:startEvent id="start" name="Anfrage"/>',
                             '<bpmn:startEvent id="start" name="Anfrage"/><bpmn:startEvent id="s2"/>'
                             '<bpmn:sequenceFlow id="fs2" sourceRef="s2" targetRef="erfassen"/>'), ["genau ein Start"]),
@@ -243,7 +243,7 @@ st, b, _ = call("GET", "/prozesse", OTHER)
 ok("Prozesse: wer keinen Bereich bearbeitet, nicht (403)", st == 403, st)
 st, b, _ = call("GET", "/prozess/angebot-pruefung", ADMIN)
 ok("Prozess: Seite mit Feldern, Schritten, Rolle aus der Bahn, Regel, Frist-Hinweis",
-   st == 200 and all(x in text(b) for x in ("Betrag (EUR)", "offer-review", "betrag &gt; 5000", "ab Stufe 4")), st)
+   st == 200 and all(x in text(b) for x in ("Betrag (EUR)", "offer-review", "betrag &gt; 5000", "Frist P1D")), st)
 st, b, h = call("GET", "/prozess/angebot-pruefung/1.bpmn", ADMIN)
 ok("Prozess: die Datei der Version kommt unverändert zurück",
    st == 200 and b == MODEL.encode() and "attachment" in h.get("Content-Disposition", ""), st)

@@ -1,0 +1,10 @@
+{"type": "object", "required": ["case", "process", "version", "step"], "additionalProperties": false,
+ "properties": {
+   "case": {"type": "string", "maxLength": 20, "description": "Nummer des Vorgangs, V-JJJJ-NNNN"},
+   "process": {"type": "string", "maxLength": 40, "description": "Kennung des Prozesses"},
+   "version": {"type": "integer", "minimum": 1},
+   "step": {"type": "string", "maxLength": 80, "description": "id des Schritts im Modell"},
+   "name": {"type": "string", "maxLength": 120, "description": "Name des Schritts"},
+   "option": {"type": "string", "maxLength": 80, "description": "bei einer Entscheidung: die Option"},
+   "by": {"type": "string", "maxLength": 80, "description": "bei einer Entscheidung: rule oder lead"},
+   "role": {"type": "string", "maxLength": 80, "description": "bei roleunresolved: die Rolle"}}}

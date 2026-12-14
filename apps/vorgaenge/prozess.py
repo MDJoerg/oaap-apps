@@ -13,12 +13,18 @@ Nur Standardbibliothek, kein Netz, keine Platte. Drei Teile:
    auf ihre Bearbeitenden, eine Entscheidung mit Regel entscheidet sich
    selbst, eine ohne Regel wartet auf den Leiter, ein Ende beendet.
 
-Was in Stufe 1 noch nicht läuft (parallele Gateways, Aufrufe, Service-
-Aufgaben, Start mit Zeitgeber oder Nachricht), lehnt das Hochladen ab, damit
-kein Vorgang an einem Schritt hängen bleibt, den niemand ausführt. Fristen
-(Grenzereignisse mit Zeitgeber, `oaap:deadline`) werden angenommen und
-angezeigt; sie wirken ab Stufe 4.
+Was noch nicht läuft (Aufrufe, Service-Aufgaben, Start mit Zeitgeber oder
+Nachricht), lehnt das Hochladen ab, damit kein Vorgang an einem Schritt hängen
+bleibt, den niemand ausführt.
+
+Stufe 4 (0.30.0): parallele Gateways (Teilen und Zusammenführen), Fristen
+(`oaap:deadline`, Grenzereignisse mit Zeitgeber, unterbrechend oder nicht),
+Warten (Zwischenereignis mit Zeitgeber), die Statusnotiz am Prozess
+(`oaap:statusEvery`, `oaap:statusText`) und das Diagramm aus den
+BPMN-Angaben (`diagram`, `svg`). Ein Vorgang kann an mehreren Schritten
+zugleich stehen: `walk` geht von einer Liste von Wegen aus weiter.
 """
+import html
 import re
 import xml.etree.ElementTree as ET
 
@@ -38,16 +44,20 @@ SUBSET = {
     "startEvent": "start", "endEvent": "end", "userTask": "task",
     "serviceTask": "service", "exclusiveGateway": "decision",
     "parallelGateway": "parallel", "boundaryEvent": "boundary",
-    "callActivity": "call",
+    "callActivity": "call", "intermediateCatchEvent": "wait",
 }
 # in der Teilmenge, aber erst in einer späteren Stufe ausgeführt
-LATER = {"service": "Stufe 5", "parallel": "Stufe 4", "call": "Stufe 5"}
+LATER = {"service": "Stufe 5", "call": "Stufe 5"}
 STRUCTURE = {"sequenceFlow", "laneSet", "extensionElements", "documentation"}
 EVENT_DEFS = {
     "startEvent": {None, "timerEventDefinition", "messageEventDefinition"},
     "endEvent": {None},
     "boundaryEvent": {"timerEventDefinition"},
+    "intermediateCatchEvent": {"timerEventDefinition"},
 }
+BPMNDI = "http://www.omg.org/spec/BPMN/20100524/DI"
+DC = "http://www.omg.org/spec/DD/20100524/DC"
+DI = "http://www.omg.org/spec/DD/20100524/DI"
 ISO_DURATION = re.compile(r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$")
 RULE_TOKEN = re.compile(
     r'\s*(?:(?P<num>-?\d+(?:\.\d+)?)|(?P<str>"[^"]*")|(?P<op>>=|<=|!=|=|>|<)'
@@ -57,7 +67,8 @@ RULE_OPTIONS = ("ja", "nein")
 TEXT_MAX = 2000
 KIND_WORD = {"start": "Start", "end": "Ende", "task": "Aufgabe", "decision": "Entscheidung",
              "boundary": "Frist", "service": "Service-Aufgabe", "parallel": "Parallel",
-             "call": "Aufruf"}
+             "call": "Aufruf", "wait": "Warten"}
+STATUS_TEXT_MAX = 1000
 
 
 class ModelError(Exception):
@@ -212,10 +223,15 @@ def _graph(steps, flows):
                 bad.append(f"{sid}: eine Entscheidung mit Regel hat genau die Ausgänge ja und nein")
         elif s["kind"] != "parallel" and n > 1:
             bad.append(f"{sid}: {n} Ausgänge ohne Gateway")
+        if s["kind"] == "parallel":
+            for fid in out.get(sid, []):
+                if flows[fid].get("option"):
+                    bad.append(f"{fid}: ein paralleles Gateway hat keine Optionen (alle Wege laufen)")
         if s["kind"] == "boundary" and steps.get(s.get("on"), {}).get("kind") != "task":
             bad.append(f"{sid}: eine Frist hängt an einer Aufgabe")
     for s in steps.values():
         s["out"] = sorted(out.get(s["id"], []))
+        s["in"] = sorted(fid for fid, f in flows.items() if f["to"] == s["id"] and f["from"] in steps)
     starts = [sid for sid, s in steps.items() if s["kind"] == "start"]
     seen, todo = set(), list(starts)
     while todo:
@@ -294,7 +310,9 @@ def parse(data):
             if len(defs) > 1 or d not in EVENT_DEFS[t]:
                 bad.append(f"{eid}: {t} mit {d}")
             if t == "startEvent" and d:
-                bad.append(f"{eid}: Start mit Zeitgeber oder Nachricht erst ab Stufe 4")
+                bad.append(f"{eid}: Start mit Zeitgeber oder Nachricht erst ab Stufe 5")
+            if t == "intermediateCatchEvent" and d != "timerEventDefinition":
+                bad.append(f"{eid}: ein Zwischenereignis nur mit Zeitgeber (Warten)")
             if d == "timerEventDefinition":
                 dur = el.find(f".//{{{BPMN}}}timeDuration")
                 s["timer"] = (dur.text or "").strip() if dur is not None else ""
@@ -342,6 +360,13 @@ def parse(data):
     starts = [sid for sid, s in steps.items() if s["kind"] == "start"]
     if len(starts) != 1:
         bad.append(f"genau ein Start, gefunden {len(starts)}")
+    # Stufe 4 (§6.3): die regelmäßige Statusnotiz an die meldende Person
+    pa = _oaap(proc)
+    status_every = pa.get("statusEvery", "")
+    if status_every and not ISO_DURATION.match(status_every):
+        bad.append(f"oaap:statusEvery {status_every!r} ist keine ISO-Dauer (z. B. P7D)")
+    elif status_every and seconds(status_every) < 3600:
+        bad.append("oaap:statusEvery: höchstens eine Notiz je Stunde (mindestens PT1H)")
     bad += _graph(steps, flows)
     # Stufe 0, F5: die Rolle der Aufgabe, sonst die ihrer Bahn
     for sid, s in steps.items():
@@ -352,7 +377,8 @@ def parse(data):
         raise ModelError(bad)
     return {"id": proc.get("id") or "", "name": (proc.get("name") or proc.get("id") or "")[:120],
             "fields": fields, "steps": steps, "flows": flows, "lanes": lanes,
-            "start": starts[0]}
+            "start": starts[0], "status_every": status_every,
+            "status_text": pa.get("statusText", "").strip()[:STATUS_TEXT_MAX]}
 
 
 def key_from(model):
@@ -459,3 +485,244 @@ def options(model, sid):
 def step_label(model, sid):
     s = model["steps"].get(sid) or {}
     return s.get("name") or sid
+
+
+# ------------------------------------------------------------ Stufe 4 (0.30.0)
+
+def seconds(iso):
+    """Eine ISO-Dauer in Sekunden; ein Monat zählt 30, ein Jahr 365 Tage."""
+    m = ISO_DURATION.match(iso or "")
+    if not m:
+        raise ValueError(f"keine ISO-Dauer: {iso!r}")
+    g = m.groups()
+    y, mo, w, d, h, mi, s = (int(x[:-1]) if x else 0 for x in g[:4] + g[5:])
+    return ((((y * 365 + mo * 30 + w * 7 + d) * 24 + h) * 60 + mi) * 60) + s
+
+
+def ins(model, sid):
+    """Die Flüsse in einen Schritt (ein Modell aus 0.26–0.29 kennt `in` noch nicht)."""
+    s = model["steps"][sid]
+    if "in" in s:
+        return s["in"]
+    return sorted(fid for fid, f in model["flows"].items() if f["to"] == sid)
+
+
+def out_flows(model, sid, option=None):
+    """Die Flüsse, die `sid` verlassen: bei einer Entscheidung der der Option, sonst alle
+    (eine Aufgabe hat genau einen, ein paralleles Gateway mehrere)."""
+    s = model["steps"][sid]
+    if s["kind"] == "decision":
+        for fid in s["out"]:
+            if model["flows"][fid]["option"] == option:
+                return [fid]
+        raise ValueError(f"{sid}: kein Ausgang für die Option {option!r}")
+    return list(s["out"])
+
+
+def walk(model, context, todo, joins, limit=500):
+    """Die Wege gehen weiter, bis jeder an einem Schritt wartet oder an einem Ende ankommt.
+    `todo`: [(Fluss-id oder None, Schritt-id)]; `joins`: {Gateway: [angekommene Flüsse]}
+    (wird geändert). -> {"wait", "auto", "joined", "held", "ends"}:
+    wartende Schritte, Regel-Entscheidungen (id, Option), zusammengeführte und noch
+    wartende Gateways, erreichte Enden."""
+    out = {"wait": [], "auto": [], "joined": [], "held": [], "ends": []}
+    todo, n = list(todo), 0
+    while todo:
+        n += 1
+        if n > limit:
+            raise ValueError("Schleife aus Regeln ohne Aufgabe")
+        via, sid = todo.pop(0)
+        s = model["steps"][sid]
+        k = s["kind"]
+        if k == "start":
+            todo += [(f, model["flows"][f]["to"]) for f in s["out"]]
+        elif k == "decision" and s.get("rule_parsed"):
+            opt = RULE_OPTIONS[0] if eval_rule(s["rule_parsed"], context) else RULE_OPTIONS[1]
+            out["auto"].append((sid, opt))
+            todo += [(f, model["flows"][f]["to"]) for f in out_flows(model, sid, opt)]
+        elif k == "parallel":
+            need = set(ins(model, sid))
+            got = set(joins.get(sid, ())) | ({via} if via else set())
+            if len(need) <= 1 or got >= need:
+                joins.pop(sid, None)
+                if len(need) > 1:
+                    out["joined"].append(sid)
+                todo += [(f, model["flows"][f]["to"]) for f in s["out"]]
+            else:
+                joins[sid] = sorted(got)
+                out["held"].append(sid)
+        elif k == "end":
+            out["ends"].append(sid)
+        elif sid not in out["wait"]:
+            out["wait"].append(sid)
+    return out
+
+
+def active_of(st):
+    """Die Schritte, an denen ein Vorgang JETZT steht: {Schritt: {since, assign, due, ...}}.
+    Ein Vorgang aus 0.26–0.29 kennt nur `at`; er bekommt hier seinen einen Schritt."""
+    if st.get("done"):
+        return st.setdefault("active", {}) if "active" in st else {}
+    if "active" not in st:
+        at = st.get("at")
+        st["active"] = {}
+        if at:
+            a = {"since": st.get("since", "")}
+            if st.get("assign"):
+                a["assign"] = st["assign"]
+            st["active"][at] = a
+    return st["active"]
+
+
+# ---- das Diagramm (§9): aus den BPMN-DI-Angaben des Modells, ohne Skript
+
+_DIAGRAMS = {}
+
+
+def diagram(xml):
+    """{"shapes": {id: (x, y, w, h)}, "edges": {id: [(x, y), ...]}, "box": (x0, y0, x1, y1)}
+    aus den BPMNDI-Angaben -- oder None, wenn das Modell keine hat (von Hand geschrieben)."""
+    if isinstance(xml, str):
+        xml = xml.encode("utf-8")
+    key = hash(bytes(xml))
+    if key in _DIAGRAMS:
+        return _DIAGRAMS[key]
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return None
+    shapes, edges = {}, {}
+    for sh in root.iter(f"{{{BPMNDI}}}BPMNShape"):
+        b = sh.find(f"{{{DC}}}Bounds")
+        if b is None:
+            continue
+        try:
+            shapes[sh.get("bpmnElement") or ""] = tuple(float(b.get(k) or 0) for k in ("x", "y", "width", "height"))
+        except ValueError:
+            continue
+    for ed in root.iter(f"{{{BPMNDI}}}BPMNEdge"):
+        pts = []
+        for wp in ed.findall(f"{{{DI}}}waypoint"):
+            try:
+                pts.append((float(wp.get("x") or 0), float(wp.get("y") or 0)))
+            except ValueError:
+                pass
+        if len(pts) >= 2:
+            edges[ed.get("bpmnElement") or ""] = pts
+    if not shapes:
+        out = None
+    else:
+        xs = [x for x, y, w, h in shapes.values()] + [x + w for x, y, w, h in shapes.values()]
+        ys = [y for x, y, w, h in shapes.values()] + [y + h for x, y, w, h in shapes.values()]
+        for pts in edges.values():
+            xs += [p[0] for p in pts]
+            ys += [p[1] for p in pts]
+        out = {"shapes": shapes, "edges": edges, "box": (min(xs) - 20, min(ys) - 20, max(xs) + 20, max(ys) + 20)}
+    if len(_DIAGRAMS) > 64:
+        _DIAGRAMS.clear()
+    _DIAGRAMS[key] = out
+    return out
+
+
+def _wrap(text, width):
+    """Ein Name in Zeilen, die in eine Breite passen (etwa 6,5 px je Zeichen)."""
+    per = max(4, int(width / 6.5))
+    words, lines, cur = (text or "").split(), [], ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > per:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur:
+        lines.append(cur)
+    lines = lines[:4]
+    return [ln if len(ln) <= per else ln[:per - 1] + "…" for ln in lines]
+
+
+def svg(model, di, now=(), done=(), counts=None, links=None, late=()):
+    """Das Diagramm als SVG: `now` die Schritte, an denen der Vorgang steht (markiert),
+    `done` die erledigten (blass gefüllt), `counts` {Schritt: Zahl} als Abzeichen
+    (Prozessansicht), `links` {Schritt: URL}, `late` überfällige Schritte (rot)."""
+    if not di:
+        return ""
+    e = html.escape
+    x0, y0, x1, y1 = di["box"]
+    w, h = x1 - x0, y1 - y0
+    now, done, late = set(now), set(done), set(late)
+    counts = counts or {}
+    links = links or {}
+    out = [f"<svg class=bpmn xmlns='http://www.w3.org/2000/svg' viewBox='{x0:.0f} {y0:.0f} {w:.0f} {h:.0f}' "
+           f"style='max-width:100%;width:{w:.0f}px;height:auto' role=img aria-label='Ablauf {e(model.get('name') or '')}'>"
+           "<defs><marker id=bpmn-arrow viewBox='0 0 10 10' refX=10 refY=5 markerWidth=7 markerHeight=7 "
+           "orient=auto-start-reverse><path d='M0,0 L10,5 L0,10 z' fill='#555'/></marker></defs>"]
+    for lid, lane in (model.get("lanes") or {}).items():
+        b = di["shapes"].get(lid)
+        if b:
+            x, y, bw, bh = b
+            out.append(f"<rect x='{x}' y='{y}' width='{bw}' height='{bh}' fill='none' stroke='#bbb'/>"
+                       f"<text x='{x + 14}' y='{y + bh / 2}' font-size='12' fill='#666' text-anchor=middle "
+                       f"transform='rotate(-90 {x + 14} {y + bh / 2})'>{e(lane.get('name') or lid)}</text>")
+    for fid, pts in di["edges"].items():
+        if fid not in model["flows"]:
+            continue
+        d = " ".join(f"{x:.0f},{y:.0f}" for x, y in pts)
+        out.append(f"<polyline points='{d}' fill='none' stroke='#555' stroke-width='1.2' marker-end='url(#bpmn-arrow)'/>")
+        opt = model["flows"][fid].get("option") or model["flows"][fid].get("name")
+        if opt:
+            mx, my = pts[len(pts) // 2 - 1] if len(pts) > 2 else ((pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2)
+            out.append(f"<text x='{mx + 4:.0f}' y='{my - 4:.0f}' font-size='11' fill='#555'>{e(opt[:30])}</text>")
+    for sid, s in model["steps"].items():
+        b = di["shapes"].get(sid)
+        if not b:
+            continue
+        x, y, bw, bh = b
+        k = s["kind"]
+        cls = "now" if sid in now else ("done" if sid in done else "")
+        stroke = "#c62828" if sid in late else ("#1565c0" if sid in now else "#333")
+        sw = 3 if sid in now or sid in late else 1.3
+        fill = "#e3f2fd" if sid in now else ("#eeeeee" if sid in done else "#fff")
+        shape = ""
+        if k in ("task", "service", "call"):
+            shape = (f"<rect x='{x}' y='{y}' width='{bw}' height='{bh}' rx='8' fill='{fill}' stroke='{stroke}' "
+                     f"stroke-width='{sw}'/>")
+            lines = _wrap(s.get("name") or sid, bw - 8)
+            ty = y + bh / 2 - (len(lines) - 1) * 7 + 4
+            shape += "".join(f"<text x='{x + bw / 2}' y='{ty + i * 14:.0f}' font-size='12' text-anchor=middle>{e(ln)}</text>"
+                             for i, ln in enumerate(lines))
+        elif k in ("decision", "parallel"):
+            cx, cy = x + bw / 2, y + bh / 2
+            shape = (f"<polygon points='{cx},{y} {x + bw},{cy} {cx},{y + bh} {x},{cy}' fill='{fill}' stroke='{stroke}' "
+                     f"stroke-width='{sw}'/>")
+            if k == "parallel":
+                shape += (f"<path d='M{cx - 9},{cy} H{cx + 9} M{cx},{cy - 9} V{cy + 9}' stroke='#333' stroke-width='3'/>")
+            else:
+                shape += (f"<path d='M{cx - 7},{cy - 7} L{cx + 7},{cy + 7} M{cx + 7},{cy - 7} L{cx - 7},{cy + 7}' "
+                          f"stroke='#333' stroke-width='3'/>")
+            if s.get("name") and s["name"] != sid:
+                shape += f"<text x='{cx}' y='{y - 6}' font-size='11' text-anchor=middle fill='#444'>{e(s['name'][:40])}</text>"
+        else:
+            r = min(bw, bh) / 2
+            cx, cy = x + bw / 2, y + bh / 2
+            width = 3.5 if k == "end" else 1.5
+            shape = (f"<circle cx='{cx}' cy='{cy}' r='{r}' fill='{fill}' stroke='{stroke if cls else '#333'}' "
+                     f"stroke-width='{max(width, sw) if cls else width}'"
+                     + (" stroke-dasharray='4 2'" if k == "boundary" and not s.get("interrupting", True) else "") + "/>")
+            if k in ("boundary", "wait"):
+                shape += (f"<circle cx='{cx}' cy='{cy}' r='{r - 4}' fill='none' stroke='#333'/>"
+                          f"<path d='M{cx},{cy} V{cy - r + 7} M{cx},{cy} L{cx + r / 3:.1f},{cy}' stroke='#333'/>")
+            if s.get("name") and s["name"] != sid:
+                shape += (f"<text x='{cx}' y='{y + bh + 14}' font-size='11' text-anchor=middle fill='#444'>"
+                          f"{e(s['name'][:40])}</text>")
+        n = counts.get(sid)
+        if n:
+            bx, by = x + bw, y
+            shape += (f"<circle cx='{bx}' cy='{by}' r='11' fill='{'#c62828' if sid in late else '#1565c0'}'/>"
+                      f"<text x='{bx}' y='{by + 4}' font-size='11' fill='#fff' text-anchor=middle>{n}</text>")
+        g = f"<g class='bpmn-{k} {cls}' data-step='{e(sid)}'><title>{e(s.get('name') or sid)}</title>{shape}</g>"
+        if sid in links:
+            g = f"<a href='{e(links[sid])}'>{g}</a>"
+        out.append(g)
+    out.append("<text x='%.0f' y='%.0f' font-size='9' fill='#999' text-anchor=end>gezeichnet aus dem Modell</text>"
+               % (x1 - 4, y1 - 4))
+    return "".join(out) + "</svg>"

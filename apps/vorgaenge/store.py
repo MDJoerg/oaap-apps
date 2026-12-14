@@ -177,6 +177,18 @@ def _now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _iso(t):
+    """Ein Zeitpunkt (Sekunden) in der Form von _now -- Fristen vergleichen sich als Text."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _epoch(iso):
+    try:
+        return calendar.timegm(time.strptime((iso or "")[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return 0
+
+
 def _months_before(ts, months):
     """Derselbe Zeitpunkt `months` Kalendermonate frueher, als ISO-Zeit.
     Ein Tag, den es im Zielmonat nicht gibt (31.), wird der letzte."""
@@ -326,6 +338,11 @@ class Store:
             self.db.execute("CREATE TABLE IF NOT EXISTS involved (case_id TEXT NOT NULL, "
                             "uid TEXT NOT NULL, role TEXT NOT NULL, since TEXT NOT NULL, "
                             "PRIMARY KEY (case_id, uid, role))")
+            # 0.30.0 (RFC-0152 Stufe 4, §6.3): Wiedervorlage am Tag (JJJJ-MM-TT), ihr Hinweis
+            # und der Tag, an dem sie zuletzt fällig gemeldet wurde
+            for col in ("resubmit", "resubmit_note", "resubmit_fired"):
+                if col not in {r[1] for r in self.db.execute("PRAGMA table_info(cases)")}:
+                    self.db.execute(f"ALTER TABLE cases ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             # 0.28.0 (RFC-0152 Stufe 2, Weg 1): wer eine Rolle für eine Einheit hält --
             # eine Person oder ein Bereich; die Einheit ist die id im Zwilling
             self.db.execute("CREATE TABLE IF NOT EXISTS role_holders (unit TEXT NOT NULL, "
@@ -1883,12 +1900,37 @@ class Store:
         return out
 
     def process_steps(self, key, version):
-        """Offene Vorgänge je Schritt -- der Anfang der Prozessansicht (§9)."""
+        """Offene Vorgänge je Schritt (0.30.0: je aktivem Schritt, ein Vorgang an zwei
+        Schritten zählt an beiden)."""
+        return {sid: len(v["cases"]) for sid, v in self.process_view(key, version)["steps"].items()}
+
+    def process_view(self, key, version, now=None):
+        """Die Prozessansicht (§9) einer Version: je Schritt die offenen Vorgänge, wie viele
+        davon überfällig sind und wie viele auf einen Halter warten; dazu die Vorgänge mit
+        Wiedervorlage bis heute. -> {"steps": {Schritt: {"cases", "late", "unheld"}},
+        "resubmit": [...], "open": n}; ein Vorgang ist {number, title, queue, since, due}."""
+        today = _iso(now or time.time())[:10]
+        iso = _iso(now or time.time())
         with self.lock:
-            return {r[0]: r[1] for r in self.db.execute(
-                "SELECT json_extract(tech, '$.process.at'), COUNT(*) FROM cases "
+            rows = [dict(r) for r in self.db.execute(
+                "SELECT number, title, queue, status, reporter, responsible, assignee, resubmit, tech FROM cases "
                 "WHERE json_extract(tech, '$.process.key')=? AND json_extract(tech, '$.process.version')=? "
-                "AND status NOT IN ('closed', 'rejected') GROUP BY 1", (key, int(version)))}
+                "AND status NOT IN ('closed', 'rejected') ORDER BY created", (key, int(version)))]
+        out = {"steps": {}, "resubmit": [], "open": len(rows)}
+        for r in rows:
+            st = json.loads(r.pop("tech") or "{}").get("process") or {}
+            base = {k: r[k] for k in ("number", "title", "queue", "status", "reporter", "responsible", "assignee")}
+            if r["resubmit"] and r["resubmit"] <= today:
+                out["resubmit"].append(dict(base, resubmit=r["resubmit"]))
+            for sid, a in prozess.active_of(st).items():
+                v = out["steps"].setdefault(sid, {"cases": [], "late": 0, "unheld": 0})
+                late = bool(a.get("due") and a["due"] <= iso)
+                unheld = (a.get("assign") or {}).get("via") == "none"
+                v["late"] += late
+                v["unheld"] += unheld
+                v["cases"].append(dict(base, since=a.get("since", ""), due=a.get("due") or a.get("until", ""), late=late,
+                                       unheld=unheld))
+        return out
 
     def _case_process(self, c, step):
         """In der Sperre: Stand, Kontext und Modell des Vorgangs, wie sie JETZT sind."""
@@ -1899,7 +1941,8 @@ class Store:
             raise Refused("Dieser Vorgang hat keinen Prozess.")
         if r["status"] in ENDED or st.get("done"):
             raise Refused("Der Prozess dieses Vorgangs ist beendet.")
-        if step is not None and st.get("at") != step:
+        # 0.30.0 (Stufe 4): ein Vorgang kann an mehreren Schritten zugleich stehen
+        if step is not None and step not in prozess.active_of(st):
             raise Refused("Der Vorgang ist inzwischen weiter. Bitte neu laden.")
         p = self.db.execute("SELECT model FROM processes WHERE key=? AND version=?",
                             (st["key"], st["version"])).fetchone()
@@ -1911,48 +1954,143 @@ class Store:
         tech["process"], tech["context"] = st, ctx
         self.db.execute("UPDATE cases SET tech=? WHERE id=?", (json.dumps(tech, ensure_ascii=False), cid))
 
-    def _go(self, cid, status, model, st, ctx, from_step, option, actor, actor_name, tech=None):
-        """Vom Schritt `from_step` weiter (bei einer Entscheidung mit `option`) bis zu dem
-        Schritt, der wartet; jede Regel-Entscheidung ein Eintrag; am Ende schließt der Vorgang."""
-        nxt = from_step if model["steps"][from_step]["kind"] == "start" else prozess.after(model, from_step, option)
+    def _go(self, cid, status, model, st, ctx, from_step, option, actor, actor_name, tech=None, now=None):
+        """Vom Schritt `from_step` weiter (bei einer Entscheidung mit `option`). 0.30.0 (Stufe 4):
+        ein Schritt kann mehrere Wege öffnen (paralleles Gateway); `from_step` hört auf zu
+        warten, die übrigen aktiven Schritte bleiben."""
+        act = prozess.active_of(st)
+        if model["steps"][from_step]["kind"] == "start":
+            todo = [(None, from_step)]
+        else:
+            act.pop(from_step, None)
+            try:
+                todo = [(f, model["flows"][f]["to"]) for f in prozess.out_flows(model, from_step, option)]
+            except ValueError as e:
+                raise Refused(str(e))
+        return self._run(cid, status, model, st, ctx, todo, tech, now)
+
+    def _run(self, cid, status, model, st, ctx, todo, tech=None, now=None):
+        """In der Sperre: die Wege `todo` laufen lassen (prozess.walk), jede Regel-Entscheidung,
+        jede Zusammenführung und jeder neue Schritt ein Eintrag; sind keine Schritte mehr aktiv,
+        endet der Prozess und schließt den Vorgang. -> der erste aktive Schritt (oder das Ende)."""
+        now = now or time.time()
+        act = prozess.active_of(st)
+        joins = st.setdefault("joins", {})
         try:
-            at, auto = prozess.settle(model, nxt, ctx)
+            w = prozess.walk(model, ctx, todo, joins)
         except ValueError as e:
             raise Refused(str(e))
-        for sid, opt in auto:
+        if tech is None:
+            tech = json.loads(self.db.execute("SELECT tech FROM cases WHERE id=?", (cid,)).fetchone()["tech"])
+        for sid, opt in w["auto"]:
             self._entry(cid, "system", "Regel", "decision",
                         f"{model['steps'][sid].get('question') or sid}: {opt}",
                         {"step": sid, "option": opt, "by": "rule", "rule": model["steps"][sid].get("rule")},
                         internal=True)
-        st["at"], st["since"] = at, _now()
-        if tech is None:
-            tech = json.loads(self.db.execute("SELECT tech FROM cases WHERE id=?", (cid,)).fetchone()["tech"])
-        s = model["steps"][at]
-        if s["kind"] == "end":
-            st["done"] = _now()
+            self._process_event(cid, st, "decisiontaken", sid, model, {"option": opt, "by": "rule"})
+        for sid in w["joined"]:
+            self._entry(cid, "system", "Prozess", "step", f"Wege zusammengeführt: {prozess.step_label(model, sid)}",
+                        {"step": sid, "event": "joined"}, internal=True)
+        for sid in w["held"]:
+            self._entry(cid, "system", "Prozess", "step",
+                        f"{prozess.step_label(model, sid)}: ein Weg ist angekommen, die anderen fehlen noch",
+                        {"step": sid, "event": "held", "arrived": joins.get(sid, [])}, internal=True)
+        started = []
+        for sid in w["wait"]:
+            if sid in act:
+                continue          # zwei Wege an derselben Aufgabe: sie wartet einmal
+            s = model["steps"][sid]
+            a = {"since": _iso(now)}
+            res = self._assign(cid, model, s, ctx)
+            if res:
+                a["assign"] = res
+            if s["kind"] == "task" and s.get("deadline"):
+                a["due"] = _iso(now + prozess.seconds(s["deadline"]))
+            if s["kind"] == "wait" and s.get("timer"):
+                a["until"] = _iso(now + prozess.seconds(s["timer"]))
+            timers = {b: _iso(now + prozess.seconds(bs["timer"])) for b, bs in model["steps"].items()
+                      if bs["kind"] == "boundary" and bs.get("on") == sid and bs.get("timer")}
+            if timers:
+                a["timers"] = timers
+            act[sid] = a
+            started.append(sid)
+        for sid in w["ends"]:
+            if act:
+                self._entry(cid, "system", "Prozess", "step", f"Weg beendet: {prozess.step_label(model, sid)}",
+                            {"step": sid, "event": "branch_ended"}, internal=True)
+        if not act:
+            end = (w["ends"] or [st.get("at") or ""])[-1]
+            st["at"], st["since"], st["done"] = end, _iso(now), _iso(now)
+            st.pop("assign", None)
+            if joins:
+                self._entry(cid, "system", "Prozess", "step",
+                            "Beendet, obwohl eine Zusammenführung noch auf Wege wartete: "
+                            + ", ".join(prozess.step_label(model, j) for j in joins), {"event": "joins_open",
+                                                                                      "joins": dict(joins)},
+                            internal=True)
+                joins.clear()
             self._save(cid, tech, st, ctx)
-            self._entry(cid, "system", "Prozess", "step", f"Prozess beendet: {s['name']}",
-                        {"step": at, "event": "ended"}, internal=True)
+            name = prozess.step_label(model, end)
+            self._entry(cid, "system", "Prozess", "step", f"Prozess beendet: {name}",
+                        {"step": end, "event": "ended"}, internal=True)
+            self._process_event(cid, st, "processended", end, model)
             if status not in ENDED and self.db.execute(
                     "UPDATE cases SET status='closed', ended=? WHERE id=? AND status=?",
                     (_now(), cid, status)).rowcount:
-                self._entry(cid, "system", "Prozess", "status", f"Der Prozess ist am Ende „{s['name']}“.",
+                self._entry(cid, "system", "Prozess", "status", f"Der Prozess ist am Ende „{name}“.",
                             {"from": status, "to": "closed", "by": "process"})
-            return at
-        res = self._assign(cid, model, s, ctx)
-        if res:
-            st["assign"] = res
+            return end
+        self._mirror(st)
+        self._save(cid, tech, st, ctx)
+        for sid in started:
+            s, a = model["steps"][sid], act[sid]
+            res = a.get("assign")
+            word = "wartet auf die Leitung" if s["kind"] == "decision" else (
+                f"Rolle {res['path'] if res else s.get('role') or '–'}" if s["kind"] == "task"
+                else f"wartet {s.get('timer', '')}" if s["kind"] == "wait"
+                else prozess.KIND_WORD.get(s["kind"], ""))
+            self._entry(cid, "system", "Prozess", "step", f"{s['name']} ({word})",
+                        {"step": sid, "event": "started",
+                         **({"due": a["due"]} if a.get("due") else {}),
+                         **({"until": a["until"]} if a.get("until") else {}),
+                         **({"assign": {k: res[k] for k in ("role", "unit", "via", "at")}} if res else {})},
+                        internal=True)
+            self._process_event(cid, st, "stepstarted", sid, model)
+            if res and res.get("via") == "none":
+                self._process_event(cid, st, "roleunresolved", sid, model, {"role": res.get("role", "")})
+        return st["at"]
+
+    @staticmethod
+    def _mirror(st):
+        """`at`, `since` und `assign` nennen den ersten aktiven Schritt -- so lesen Seiten,
+        Tests und die Tür aus 0.26–0.29 weiter einen Schritt."""
+        act = st.get("active") or {}
+        if not act:
+            return
+        at = next(iter(act))
+        st["at"], st["since"] = at, act[at].get("since", "")
+        if act[at].get("assign"):
+            st["assign"] = act[at]["assign"]
         else:
             st.pop("assign", None)
-        self._save(cid, tech, st, ctx)
-        word = "wartet auf die Leitung" if s["kind"] == "decision" else (
-            f"Rolle {res['path'] if res else s.get('role') or '–'}" if s["kind"] == "task"
-            else prozess.KIND_WORD.get(s["kind"], ""))
-        self._entry(cid, "system", "Prozess", "step", f"{s['name']} ({word})",
-                    {"step": at, "event": "started",
-                     **({"assign": {k: res[k] for k in ("role", "unit", "via", "at")}} if res else {})},
-                    internal=True)
-        return at
+
+    # Ereignisse des Prozesses (§9, RFC-0127): an den ganzen Mandanten, dünn
+    PROCESS_EVENTS = ("stepstarted", "stepcompleted", "decisiontaken", "roleunresolved", "stepoverdue",
+                      "processended")
+
+    def _process_event(self, cid, st, kind, step, model, extra=None):
+        if not self.events or kind not in self.PROCESS_EVENTS:
+            return
+        c = self.db.execute("SELECT number FROM cases WHERE id=?", (cid,)).fetchone()
+        if not c:
+            return
+        data = {"case": c["number"], "process": st.get("key", ""), "version": int(st.get("version") or 0),
+                "step": step, "name": prozess.step_label(model, step)[:120]}
+        for k, v in (extra or {}).items():
+            data[k] = _clip(v, 80)
+        doc = {"type": f"app.vorgaenge.process.{kind}.v1", "subject": c["number"], "data": data}
+        self.db.execute("INSERT INTO event_outbox (case_id, addressee, doc, created) VALUES (?,?,?,?)",
+                        (cid, "", json.dumps(doc, ensure_ascii=False), _now()))
 
     # ------------------------------------------- Rollen nach Einheit (0.28.0, Stufe 2)
     def _assign(self, cid, model, s, ctx):
@@ -2014,16 +2152,19 @@ class Store:
             self.db.execute("DELETE FROM role_holders WHERE unit=? AND role=? AND kind=? AND ref=?",
                             (unit, role, kind, ref))
 
-    def step_reassign(self, c, actor, actor_name):
-        """Die Leitung lässt die Rolle des jetzigen Schritts neu auflösen -- nach einer
-        Änderung der Halter oder der Einheiten. Ein Eintrag mit dem neuen Pfad."""
+    def step_reassign(self, c, actor, actor_name, step=None):
+        """Die Leitung lässt die Rolle eines jetzigen Schritts neu auflösen -- nach einer
+        Änderung der Halter oder der Einheiten. Ein Eintrag mit dem neuen Pfad.
+        0.30.0: bei mehreren aktiven Schritten der genannte (ohne: der erste)."""
         with self.lock, self.db:
-            _, tech, st, ctx, model = self._case_process(c, None)
-            s = model["steps"].get(st.get("at")) or {}
+            _, tech, st, ctx, model = self._case_process(c, step or None)
+            act = prozess.active_of(st)
+            s = model["steps"].get(step or st.get("at")) or {}
             res = self._assign(c["id"], model, s, ctx)
             if not res:
                 raise Refused("Dieser Schritt hat keine Rolle nach Einheit.")
-            st["assign"] = res
+            act[s["id"]]["assign"] = res
+            self._mirror(st)
             self._save(c["id"], tech, st, ctx)
             self._entry(c["id"], actor, actor_name, "step", f"{s['name']} neu zugeordnet: {res['path']}",
                         {"step": s["id"], "event": "assigned",
@@ -2079,6 +2220,7 @@ class Store:
             else:
                 self._entry(c["id"], actor, actor_name, "step", f"{s['name']} abgeschlossen",
                             {"step": step, "event": "completed"}, internal=True)
+                self._process_event(c["id"], st, "stepcompleted", step, model)
                 status = self._working(c["id"], status, actor, actor_name)
                 return self._go(c["id"], status, model, st, ctx, step, None, actor, actor_name, tech)
         labels = [prozess.field(model, n)["label"] for n in miss]
@@ -2101,6 +2243,7 @@ class Store:
                 raise Refused("Diese Option gibt es an dieser Entscheidung nicht.")
             self._entry(c["id"], actor, actor_name, "decision", reason,
                         {"step": step, "option": option, "by": "lead"}, internal=True)
+            self._process_event(c["id"], st, "decisiontaken", step, model, {"option": option, "by": "lead"})
             status = self._working(c["id"], status, actor, actor_name)
             return self._go(c["id"], status, model, st, ctx, step, option, actor, actor_name, tech)
 
@@ -2120,15 +2263,138 @@ class Store:
                 vals = {name: ""}
             if self._write_context(c["id"], ctx, vals, st.get("at"), actor, actor_name,
                                    _clip(reason, 2000)):
-                # 0.28.0: berichtigt die Leitung die Einheit des jetzigen Schritts, löst
-                # sich seine Rolle neu auf
-                s = model["steps"].get(st.get("at")) or {}
-                if s.get("unit_field") == name:
+                # 0.28.0: berichtigt die Leitung die Einheit eines jetzigen Schritts, löst
+                # sich seine Rolle neu auf (0.30.0: jedes aktiven Schritts mit diesem Feld)
+                act = prozess.active_of(st)
+                for sid in list(act):
+                    s = model["steps"].get(sid) or {}
+                    if s.get("unit_field") != name:
+                        continue
                     res = self._assign(c["id"], model, s, ctx)
                     if res:
-                        st["assign"] = res
+                        act[sid]["assign"] = res
                         self._entry(c["id"], actor, actor_name, "step", f"{s['name']} neu zugeordnet: {res['path']}",
                                     {"step": s["id"], "event": "assigned",
                                      "assign": {k: res[k] for k in ("role", "unit", "via", "at")}}, internal=True)
+                self._mirror(st)
                 self._save(c["id"], tech, st, ctx)
 
+    # ------------------------------------------- Takt, Wiedervorlage, Statusnotiz (0.30.0, Stufe 4)
+    def process_tick(self, now=None):
+        """Der Takt (§6.1, §6.3): Wartezeiten zu Ende, Fristen überschritten, Grenzereignisse
+        fällig, Statusnotizen an die meldende Person, Wiedervorlagen. Jeder Vorgang in einer
+        eigenen Transaktion. -> [(Nummer, was)]."""
+        now = now or time.time()
+        iso = _iso(now)
+        did = []
+        with self.lock:
+            rows = [dict(r) for r in self.db.execute(
+                "SELECT id, number, reporter, created FROM cases WHERE json_extract(tech, '$.process.key') IS NOT NULL "
+                "AND status NOT IN ('closed', 'rejected') "
+                "AND COALESCE(json_extract(tech, '$.process.done'), '') = '' ORDER BY created")]
+        for r in rows:
+            with self.lock, self.db:
+                try:
+                    status, tech, st, ctx, model = self._case_process({"id": r["id"]}, None)
+                except Refused:
+                    continue
+                did += [(r["number"], w) for w in self._tick_case(r, status, tech, st, ctx, model, now, iso)]
+        with self.lock, self.db:
+            for c in self.db.execute(
+                    "SELECT id, number, resubmit, resubmit_note FROM cases WHERE resubmit != '' AND resubmit <= ? "
+                    "AND resubmit_fired != resubmit AND status NOT IN ('closed', 'rejected')", (iso[:10],)).fetchall():
+                self.db.execute("UPDATE cases SET resubmit_fired=resubmit WHERE id=?", (c["id"],))
+                self._entry(c["id"], "system", "Wiedervorlage", "resubmit", c["resubmit_note"] or "",
+                            {"date": c["resubmit"], "event": "due"}, internal=True)
+                did.append((c["number"], "resubmit"))
+        return did
+
+    def _tick_case(self, r, status, tech, st, ctx, model, now, iso):
+        did, dirty = [], False
+        act = prozess.active_of(st)
+        for sid in list(act):
+            a = act.get(sid)
+            if a is None or st.get("done"):
+                continue          # ein früherer Zeitgeber in diesem Takt hat ihn beendet
+            s = model["steps"].get(sid) or {}
+            name = s.get("name") or sid
+            if a.get("until") and a["until"] <= iso:
+                self._entry(r["id"], "system", "Zeitgeber", "step", f"{name}: Wartezeit vorbei",
+                            {"step": sid, "event": "waited"}, internal=True)
+                self._go(r["id"], status, model, st, ctx, sid, None, "system", "Zeitgeber", tech, now)
+                did.append(f"waited {sid}")
+                continue
+            if a.get("due") and a["due"] <= iso and not a.get("overdue"):
+                a["overdue"] = iso
+                self._entry(r["id"], "system", "Frist", "step",
+                            f"Frist überschritten: {name} (Frist {s.get('deadline', '')}, seit "
+                            f"{a.get('since', '')[:16].replace('T', ' ')})",
+                            {"step": sid, "event": "overdue", "due": a["due"]}, internal=True)
+                self._process_event(r["id"], st, "stepoverdue", sid, model)
+                did.append(f"overdue {sid}")
+                dirty = True
+            for b, due in sorted((a.get("timers") or {}).items()):
+                if due > iso or b in a.get("fired", ()) or sid not in act:
+                    continue
+                bs = model["steps"].get(b) or {}
+                a.setdefault("fired", []).append(b)
+                todo = [(f, model["flows"][f]["to"]) for f in bs.get("out", [])]
+                if bs.get("interrupting", True):
+                    act.pop(sid, None)
+                    self._entry(r["id"], "system", "Frist", "step",
+                                f"{bs.get('name') or b}: Frist abgelaufen, „{name}“ abgebrochen",
+                                {"step": b, "event": "timer", "on": sid, "interrupting": True}, internal=True)
+                else:
+                    self._entry(r["id"], "system", "Frist", "step",
+                                f"{bs.get('name') or b}: Frist abgelaufen, „{name}“ läuft weiter",
+                                {"step": b, "event": "timer", "on": sid, "interrupting": False}, internal=True)
+                self._run(r["id"], status, model, st, ctx, todo, tech, now)
+                did.append(f"timer {b}")
+                dirty = False
+        if dirty and not st.get("done"):
+            self._save(r["id"], tech, st, ctx)
+        every = model.get("status_every")
+        if (every and not st.get("done") and r["reporter"] != REMOVED
+                and not str(r["reporter"]).startswith("app:")
+                and _epoch(st.get("noted") or r["created"]) + prozess.seconds(every) <= now):
+            # §6.3: der Text der Leitung, sonst die Vorlage des Prozesses; {schritt} = wo er steht
+            text = st.get("status_text") or model.get("status_text") or "Ihr Vorgang ist in Bearbeitung."
+            text = text.replace("{schritt}", ", ".join(prozess.step_label(model, x) for x in prozess.active_of(st)))
+            st["noted"] = iso
+            self._save(r["id"], tech, st, ctx)
+            self._entry(r["id"], "system", "Statusnotiz", "comment", _clip(text, 2000), {"status_note": True})
+            did.append("status note")
+        return did
+
+    def set_resubmit(self, c, date, note, actor, actor_name):
+        """Wiedervorlage am Tag `date` (JJJJ-MM-TT, leer = keine): an dem Tag meldet der Takt
+        den Vorgang fällig, er steht oben in der Liste und in der Prozessansicht (§6.3)."""
+        date, note = (date or "").strip(), _clip((note or "").strip(), 300)
+        if date:
+            try:
+                time.strptime(date, "%Y-%m-%d")
+            except ValueError:
+                raise Refused("Wiedervorlage: ein Datum (JJJJ-MM-TT).")
+        with self.lock, self.db:
+            r = self.db.execute("SELECT status FROM cases WHERE id=?", (c["id"],)).fetchone()
+            if not r or r["status"] in ENDED:
+                raise Refused("Ein beendeter Vorgang kommt nicht wieder vor.")
+            self.db.execute("UPDATE cases SET resubmit=?, resubmit_note=?, resubmit_fired='' WHERE id=?",
+                            (date, note if date else "", c["id"]))
+            self._entry(c["id"], actor, actor_name, "resubmit", note if date else "",
+                        {"date": date, "event": "set" if date else "cleared"}, internal=True)
+
+    def set_status_text(self, c, text, actor, actor_name):
+        """Der Text der regelmäßigen Statusnotiz für diesen Vorgang (leer = die Vorlage)."""
+        text = (text or "").strip()
+        if len(text) > prozess.STATUS_TEXT_MAX:
+            raise Refused(f"Höchstens {prozess.STATUS_TEXT_MAX} Zeichen.")
+        with self.lock, self.db:
+            _, tech, st, ctx, model = self._case_process(c, None)
+            if not model.get("status_every"):
+                raise Refused("Dieser Prozess schickt keine Statusnotizen (oaap:statusEvery fehlt).")
+            st["status_text"] = text
+            self._save(c["id"], tech, st, ctx)
+            self._entry(c["id"], actor, actor_name, "step",
+                        "Text der Statusnotiz " + ("festgelegt" if text else "auf die Vorlage zurückgesetzt"),
+                        {"event": "status_text"}, internal=True)

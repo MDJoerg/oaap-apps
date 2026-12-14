@@ -220,9 +220,27 @@ Pflichtfelder, falscher Typ, unbekannte Einheit, ein Prozess ohne öffentliches
 Startformular, eine veraltete Version. Die Seite eines Prozesses sagt, ob er ein
 Startformular hat. Der Baustein dazu ist „Prozessformular“ in `webbau` ab 0.11.0.
 
-Noch nicht: Fristen, Diagramm und
-Prozessansicht (Stufe 4), parallele Gateways, Aufrufe und Service-Aufgaben
-(Stufen 4/5; das Hochladen lehnt sie bis dahin ab).
+**Parallele Wege, Fristen, Ansicht (seit 0.30.0, Stufe 4):** Ein paralleles Gateway
+teilt einen Vorgang in mehrere Wege (`tech.process.active`: je Schritt seit wann, seine
+Zuordnung, seine Fristen) und führt sie zusammen, wenn über jeden Eingang ein Weg
+angekommen ist (`joins`); `at` nennt weiter den ersten aktiven Schritt. Ein Takt
+(jede Minute, `process_tick`) wirkt: `oaap:deadline` an einer Aufgabe meldet eine
+überschrittene Frist einmal (Eintrag, Ereignis, rot im Vorgang und in der Ansicht); ein
+Grenzereignis mit Zeitgeber bricht die Aufgabe ab oder öffnet, nicht unterbrechend,
+einen Weg dazu; ein Zwischenereignis mit Zeitgeber wartet. Die Leitung setzt eine
+**Wiedervorlage** (jeder Vorgang; die Liste hat die Ansicht „Wiedervorlage fällig“).
+`oaap:statusEvery` und `oaap:statusText` am Prozess schicken der meldenden Person
+regelmäßig eine **Statusnotiz** (`{schritt}` wird der jetzige Schritt; die Leitung kann
+den Text je Vorgang setzen; nicht an eine App als Meldende). Die Seite eines Prozesses
+hat die **Prozessansicht**: das Diagramm aus den BPMNDI-Angaben als SVG ohne Skript, je
+Schritt offen / überfällig / ohne Halter, ein Klick listet die Vorgänge (nur die, die
+man sehen darf). Der Vorgang zeigt dasselbe Bild mit seinen Schritten markiert. Die
+Schritte melden sich als Ereignisse an den Mandanten (`app.vorgaenge.process.*.v1`,
+`audience: tenant`). Ein Vorgang aus 0.26–0.29 läuft weiter; Fristen gelten für Schritte,
+die ab 0.30.0 beginnen.
+
+Noch nicht: Start mit Zeitgeber oder Nachricht, Aufrufe und Service-Aufgaben (Stufe 5;
+das Hochladen lehnt sie bis dahin ab).
 
 ## Schreibtisch im Chat (seit 0.24.0, RFC-0138)
 
@@ -616,6 +634,7 @@ python3 apps/vorgaenge/test_tasks.py    # Aufträge eines Leiters (RFC-0134 Stuf
 python3 apps/vorgaenge/test_close_review.py   # Schließen durch den Leiter, Prüfung (Stufe 3)
 python3 apps/vorgaenge/test_desk.py      # Schreibtisch im Chat (RFC-0138)
 python3 apps/vorgaenge/test_prozess.py   # Prozesse im Vorgang (RFC-0152 Stufe 1)
+python3 apps/vorgaenge/test_stufe4.py    # parallele Wege, Fristen, Ansicht (RFC-0152 Stufe 4)
 ```
 
 Der Test startet einen echten Server und setzt die Gateway-Kopfzeilen

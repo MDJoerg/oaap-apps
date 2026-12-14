@@ -80,6 +80,42 @@ an; der Webbaukasten zeigt gelb, bis neu veröffentlicht ist. Lehnt der Prozess 
 Formular ab, geht es als Vorgang ohne Prozess mit allen Angaben in den Eingang – verloren
 geht nichts.
 
+## Parallele Wege, Fristen und Warten
+
+Ein **paralleles Gateway** (die Raute mit dem Plus) teilt den Vorgang: alle Wege laufen
+gleichzeitig, jeder Schritt hat sein eigenes Formular im Vorgang. Ein zweites paralleles
+Gateway führt sie wieder zusammen, sobald jeder Weg angekommen ist. Die Ausgänge eines
+parallelen Gateways haben keine `oaap:option`.
+
+- **Frist** (`oaap:deadline` an einer Aufgabe, z. B. `P2D`): ist sie um, steht im Verlauf
+  „Frist überschritten“, der Vorgang zeigt sie rot, und die Prozessansicht zählt ihn als
+  überfällig. Der Schritt bleibt offen.
+- **Grenzereignis mit Zeitgeber** an einer Aufgabe: unterbrechend bricht es die Aufgabe ab
+  und geht seinen Weg (z. B. zu einer Eskalation an die Leitung); nicht unterbrechend
+  (`cancelActivity="false"`) öffnet es einen Weg dazu, und die Aufgabe läuft weiter.
+- **Warten** (Zwischenereignis mit Zeitgeber): der Vorgang wartet, bis die Zeit um ist.
+
+Die Zeit prüft die App jede Minute.
+
+## Wiedervorlage und Statusnotiz
+
+Die Leitung eines Vorgangs setzt im Vorgang eine **Wiedervorlage** mit Datum und Hinweis.
+An dem Tag steht der Vorgang in der Liste unter „Wiedervorlage fällig“ und in der
+Prozessansicht.
+
+Steht am Prozess `oaap:statusEvery` (z. B. `P7D`, mindestens `PT1H`), bekommt die
+meldende Person in diesem Abstand eine **Statusnotiz** im Vorgang. Der Text kommt aus
+`oaap:statusText` am Prozess; `{schritt}` wird dort der Name des jetzigen Schritts. Die
+Leitung kann für einen Vorgang einen eigenen Text setzen.
+
+## Die Prozessansicht
+
+Die Seite eines Prozesses zeigt je Version den Ablauf als Bild, mit der Zahl offener
+Vorgänge an jedem Schritt (rot, wenn einer überfällig ist), und eine Tabelle: offen,
+überfällig, ohne Halter. Ein Klick auf einen Schritt listet seine Vorgänge – nur die, die
+man sehen darf; die übrigen werden gezählt. Das Bild entsteht aus den Diagramm-Angaben,
+die der BPMN-Modellierer mitspeichert; ein Modell ohne sie zeigt nur die Tabelle.
+
 ## Versionen
 
 Jedes Hochladen ist eine neue Version, die sich nicht mehr ändert. Neue Vorgänge nehmen
@@ -98,11 +134,12 @@ Die OAAP-Angaben stehen im Namensraum `xmlns:oaap="urn:oaap:bpmn:1"`.
 | Aufgabe | `oaap:writes`, `oaap:requires` | Felder des Formulars, Pflichtfelder (Namen mit Leerzeichen getrennt) |
 | Start | `oaap:public="true"` mit `oaap:writes`, `oaap:requires` | Startformular für Webseiten (Baustein „Prozessformular“ im Webbaukasten) |
 | Aufgabe | `oaap:prompt` | Hinweis für die Bearbeitenden |
-| Aufgabe | `oaap:deadline` | Frist als ISO-Dauer, z. B. `P2D` (wird angezeigt, wirkt später) |
+| Aufgabe | `oaap:deadline` | Frist als ISO-Dauer, z. B. `P2D`; überschritten wird sie gemeldet |
+| Prozess | `oaap:statusEvery`, `oaap:statusText` | Statusnotiz an die meldende Person, z. B. alle `P7D`; `{schritt}` im Text |
 | Entscheidung (exklusives Gateway) | `oaap:question` | die Frage an die Leitung |
 | Entscheidung | `oaap:rule` | z. B. `betrag > 5000 and land = "DE"`; wahr führt zum Ausgang `ja`, falsch zu `nein` |
 | Ausgang einer Entscheidung | `oaap:option` | der Name der Option |
 
-Erlaubt sind Start, Ende, Benutzeraufgabe, exklusives Gateway, Grenzereignis mit
-Zeitgeber und Bahnen. Das Hochladen lehnt alles andere ab und nennt jedes Element,
+Erlaubt sind Start, Ende, Benutzeraufgabe, exklusives und paralleles Gateway,
+Grenzereignis mit Zeitgeber, Zwischenereignis mit Zeitgeber (Warten) und Bahnen. Das Hochladen lehnt alles andere ab und nennt jedes Element,
 auch Sackgassen und Verzweigungen ohne Gateway.
