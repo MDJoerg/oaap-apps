@@ -239,8 +239,23 @@ Schritte melden sich als Ereignisse an den Mandanten (`app.vorgaenge.process.*.v
 `audience: tenant`). Ein Vorgang aus 0.26–0.29 läuft weiter; Fristen gelten für Schritte,
 die ab 0.30.0 beginnen.
 
-Noch nicht: Start mit Zeitgeber oder Nachricht, Aufrufe und Service-Aufgaben (Stufe 5;
-das Hochladen lehnt sie bis dahin ab).
+**Kind-Vorgänge, Dienste, Starts ohne Person (seit 0.31.0, Stufe 5):** Ein Aufruf
+(`callActivity`) legt einen Kind-Vorgang im Bereich `oaap:queue` an, mit dem Prozess aus
+`calledElement` oder ohne, und gibt ihm die Felder aus `oaap:passes` mit. Der Eltern-Vorgang
+wartet; ist das Kind beantwortet (es schließt sich dann selbst) oder geschlossen, kommen
+sein Abschlusstext und die Felder aus `oaap:returns` zurück, und es geht weiter. Die Tabelle
+`cases` hat dafür die Spalte `parent`; der Bereich der Eltern beobachtet das Kind, die
+meldende Person des Kinds ist `case:<Nummer>`, nach außen spricht nur die Leitung der Eltern.
+Höchstens fünf Ebenen. Eine Service-Aufgabe ruft über eine Destination der Plattform
+(`oaap:destination`, `oaap:path`; das Manifest nimmt mit `any: true` beliebig viele) einen
+Dienst: der Takt schickt POST JSON mit den Feldern aus `oaap:reads`, die Antwort
+`{"fields": {...}, "text": "..."}` schreibt die Felder aus `oaap:writes`. Scheitert er,
+kommen drei weitere Versuche (nach 1, 5, 30 Minuten), danach entscheidet die Leitung:
+erneut versuchen oder mit Grund ohne den Dienst weiter (Ereignis `stepfailed`). Ein Start mit
+Zeitgeber (`timeCycle` R/Dauer oder R/Beginn/Dauer, mindestens PT1H; `timeDate` einmal)
+legt im Bereich `oaap:queue` einen Vorgang an, gemeldet vom „Zeitgeber“; ein Start mit
+Nachricht beginnt mit einer Lieferung durch ein Tor, dessen Prozess so heißt wie der
+BPMN-Prozess, die Felder des Tors aus `oaap:writes` stehen dann im Kontext.
 
 ## Schreibtisch im Chat (seit 0.24.0, RFC-0138)
 
@@ -635,6 +650,7 @@ python3 apps/vorgaenge/test_close_review.py   # Schließen durch den Leiter, Pr�
 python3 apps/vorgaenge/test_desk.py      # Schreibtisch im Chat (RFC-0138)
 python3 apps/vorgaenge/test_prozess.py   # Prozesse im Vorgang (RFC-0152 Stufe 1)
 python3 apps/vorgaenge/test_stufe4.py    # parallele Wege, Fristen, Ansicht (RFC-0152 Stufe 4)
+python3 apps/vorgaenge/test_stufe5.py    # Kind-Vorgänge, Dienste, Starts (RFC-0152 Stufe 5)
 ```
 
 Der Test startet einen echten Server und setzt die Gateway-Kopfzeilen

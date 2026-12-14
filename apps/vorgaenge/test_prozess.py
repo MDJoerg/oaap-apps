@@ -123,10 +123,10 @@ for label, xml, needles in [
      ["f3: Bedingungsausdruck"]),
     ("paralleles Gateway mit Optionen (0.30.0: es läuft, aber ohne Optionen)", variant('<bpmn:exclusiveGateway id="gw_leitung"', '<bpmn:parallelGateway id="gw_leitung"')
      .replace('name="Freigeben?" oaap:question="Angebot so freigeben?"/>', 'name="x"/>'), ["keine Optionen"]),
-    ("Start mit Zeitgeber erst Stufe 5",
+    ("Start mit Zeitgeber nur mit timeCycle oder timeDate (0.31.0)",
      variant('<bpmn:startEvent id="start" name="Anfrage"/>',
              '<bpmn:startEvent id="start"><bpmn:timerEventDefinition><bpmn:timeDuration>P1D'
-             '</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>'), ["Stufe 5"]),
+             '</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>'), ["timeCycle oder timeDate"]),
     ("zwei Starts", variant('<bpmn:startEvent id="start" name="Anfrage"/>',
                             '<bpmn:startEvent id="start" name="Anfrage"/><bpmn:startEvent id="s2"/>'
                             '<bpmn:sequenceFlow id="fs2" sourceRef="s2" targetRef="erfassen"/>'), ["genau ein Start"]),

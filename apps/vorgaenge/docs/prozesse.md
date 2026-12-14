@@ -116,6 +116,40 @@ Vorgänge an jedem Schritt (rot, wenn einer überfällig ist), und eine Tabelle:
 man sehen darf; die übrigen werden gezählt. Das Bild entsteht aus den Diagramm-Angaben,
 die der BPMN-Modellierer mitspeichert; ein Modell ohne sie zeigt nur die Tabelle.
 
+## Kind-Vorgänge
+
+Ein **Aufruf** (im Modellierer: Aufrufaktivität) gibt einen Teil der Arbeit an einen
+anderen Bereich ab. Erreicht der Vorgang ihn, entsteht ein **Kind-Vorgang** im Bereich, den
+der Aufruf nennt – mit eigenem Prozess oder ohne. Er bekommt die Felder, die der Aufruf
+übergibt, und im Text, woher er kommt. Der Bereich des ursprünglichen Vorgangs liest mit.
+
+Der ursprüngliche Vorgang wartet. Ist das Kind beantwortet oder geschlossen, kommen sein
+Abschlusstext und die vereinbarten Felder zurück, und es geht weiter. Ein beantwortetes
+Kind schließt sich dabei selbst: es hat keine meldende Person, die eine Antwort annimmt.
+Nach außen, also zur meldenden Person, spricht nur die Leitung des ursprünglichen
+Vorgangs. Endet er vorher, steht das im Kind; es läuft weiter.
+
+## Dienste
+
+Eine **Service-Aufgabe** ruft einen Dienst, zum Beispiel einen Flow. Welchen, sagt eine
+**Destination**, die die Verwaltung des Mandanten dieser Vorgänge-Instanz zuordnet; die
+Anmeldedaten bleiben bei der Plattform. Der Takt ruft den Dienst innerhalb einer Minute.
+Antwortet er nicht oder falsch, versucht er es nach 1, 5 und 30 Minuten noch einmal. Danach
+steht der Schritt als gescheitert im Vorgang, und die Leitung entscheidet: **Erneut
+versuchen** oder **ohne den Dienst weiter** (mit Grund; fehlende Felder kann sie danach
+berichtigen).
+
+## Starten ohne Person
+
+- **Mit Zeitgeber:** Der Start im Modell trägt einen Zeitgeber, z. B. jeden Tag um 7 Uhr
+  (`R/2026-01-05T06:00:00Z/P1D`, Zeit in UTC) oder einmal an einem Zeitpunkt. Der Vorgang
+  entsteht im Bereich des Starts; gemeldet hat ihn „Zeitgeber“. Höchstens einer je Stunde;
+  war die App aus, wird ein verpasster Lauf nicht nachgeholt. Es startet immer die neueste
+  Version.
+- **Mit Nachricht:** Eine Lieferung durch ein Tor der Plattform startet den Prozess, dessen
+  Kennung so heißt wie der Prozess des Tors. Die Felder des Tors, die der Start nennt,
+  stehen gleich im Kontext; fehlt ein Pflichtfeld, lehnt das Tor die Lieferung ab.
+
 ## Versionen
 
 Jedes Hochladen ist eine neue Version, die sich nicht mehr ändert. Neue Vorgänge nehmen
@@ -139,7 +173,12 @@ Die OAAP-Angaben stehen im Namensraum `xmlns:oaap="urn:oaap:bpmn:1"`.
 | Entscheidung (exklusives Gateway) | `oaap:question` | die Frage an die Leitung |
 | Entscheidung | `oaap:rule` | z. B. `betrag > 5000 and land = "DE"`; wahr führt zum Ausgang `ja`, falsch zu `nein` |
 | Ausgang einer Entscheidung | `oaap:option` | der Name der Option |
+| Aufruf (`callActivity`) | `calledElement`, `oaap:queue`, `oaap:title`, `oaap:passes`, `oaap:returns` | Prozess des Kind-Vorgangs (leer = ohne), sein Bereich, sein Betreff, übergebene und zurückkommende Felder |
+| Service-Aufgabe | `oaap:destination`, `oaap:path`, `oaap:reads`, `oaap:writes` | Name der Destination, Pfad darunter, gesendete und aus der Antwort geschriebene Felder |
+| Start mit Zeitgeber | `timeCycle` oder `timeDate`, `oaap:queue`, `oaap:title` | wann, in welchem Bereich, mit welchem Betreff |
+| Start mit Nachricht | `messageEventDefinition`, `oaap:writes`, `oaap:requires` | Felder aus der Lieferung des Tors |
 
-Erlaubt sind Start, Ende, Benutzeraufgabe, exklusives und paralleles Gateway,
-Grenzereignis mit Zeitgeber, Zwischenereignis mit Zeitgeber (Warten) und Bahnen. Das Hochladen lehnt alles andere ab und nennt jedes Element,
+Erlaubt sind Start (auch mit Zeitgeber oder Nachricht), Ende, Benutzeraufgabe,
+Service-Aufgabe, Aufruf, exklusives und paralleles Gateway, Grenzereignis mit Zeitgeber an
+einer Aufgabe, Zwischenereignis mit Zeitgeber (Warten) und Bahnen. Das Hochladen lehnt alles andere ab und nennt jedes Element,
 auch Sackgassen und Verzweigungen ohne Gateway.

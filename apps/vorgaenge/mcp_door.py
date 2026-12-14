@@ -194,6 +194,20 @@ def step_state(store, who, rules, c, step=None):
         out["step"]["until"] = (a.get("until") or "")[:16].replace("T", " ")
         out["may_act"] = False
         out["note"] = "Hier wartet der Prozess, bis die Zeit um ist."
+    # 0.31.0 (Stufe 5): ein Aufruf wartet auf seinen Kind-Vorgang, ein Dienst auf den Takt
+    if s.get("kind") == "call":
+        k = next((x for x in c.get("children") or () if x["id"] == a.get("child")), None)
+        out["step"]["child"] = {"number": k["number"], "status": k["status"]} if k else None
+        out["may_act"] = False
+        out["note"] = "Hier wartet der Prozess auf den Kind-Vorgang; sein Ergebnis kommt von selbst zurück."
+    if s.get("kind") == "service":
+        sv = a.get("service") or {}
+        out["step"]["service"] = {"destination": s.get("destination", ""), "path": s.get("path", ""),
+                                  "tries": sv.get("tries", 0), "failed": bool(sv.get("failed")),
+                                  "error": sv.get("error", "")}
+        out["may_act"] = False
+        out["note"] = ("Hier ruft der Prozess einen Dienst. Ist er gescheitert, entscheidet die Leitung auf der "
+                       "Seite des Vorgangs: erneut versuchen oder ohne den Dienst weiter.")
     if s.get("kind") == "task":
         out["step"]["role"] = s.get("role") or ""
         if s.get("prompt"):

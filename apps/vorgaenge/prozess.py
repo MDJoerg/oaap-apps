@@ -13,9 +13,8 @@ Nur Standardbibliothek, kein Netz, keine Platte. Drei Teile:
    auf ihre Bearbeitenden, eine Entscheidung mit Regel entscheidet sich
    selbst, eine ohne Regel wartet auf den Leiter, ein Ende beendet.
 
-Was noch nicht läuft (Aufrufe, Service-Aufgaben, Start mit Zeitgeber oder
-Nachricht), lehnt das Hochladen ab, damit kein Vorgang an einem Schritt hängen
-bleibt, den niemand ausführt.
+Was noch nicht läuft, lehnt das Hochladen ab, damit kein Vorgang an einem
+Schritt hängen bleibt, den niemand ausführt.
 
 Stufe 4 (0.30.0): parallele Gateways (Teilen und Zusammenführen), Fristen
 (`oaap:deadline`, Grenzereignisse mit Zeitgeber, unterbrechend oder nicht),
@@ -23,6 +22,12 @@ Warten (Zwischenereignis mit Zeitgeber), die Statusnotiz am Prozess
 (`oaap:statusEvery`, `oaap:statusText`) und das Diagramm aus den
 BPMN-Angaben (`diagram`, `svg`). Ein Vorgang kann an mehreren Schritten
 zugleich stehen: `walk` geht von einer Liste von Wegen aus weiter.
+
+Stufe 5 (0.31.0): der Aufruf (`callActivity`) startet einen Kind-Vorgang und
+wartet auf sein Ende (§7); die Service-Aufgabe ruft über eine Destination der
+Plattform einen Dienst, z. B. einen Node-RED-Flow (§6.5); ein Start mit
+Zeitgeber (`timeCycle`, `timeDate`) oder mit Nachricht (eine Lieferung durch ein
+Tor der Plattform, §3).
 """
 import html
 import re
@@ -46,8 +51,15 @@ SUBSET = {
     "parallelGateway": "parallel", "boundaryEvent": "boundary",
     "callActivity": "call", "intermediateCatchEvent": "wait",
 }
-# in der Teilmenge, aber erst in einer späteren Stufe ausgeführt
-LATER = {"service": "Stufe 5", "call": "Stufe 5"}
+# in der Teilmenge, aber erst in einer späteren Stufe ausgeführt (seit 0.31.0: nichts mehr)
+LATER = {}
+# 0.31.0: der Name einer Destination (wie die Plattform ihn annimmt) und ein Pfad darunter
+DEST = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
+DEST_PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,199}$")
+QUEUE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+# ein Start mit Zeitgeber: höchstens ein Vorgang je Stunde
+START_EVERY_MIN = 3600
+ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$")
 STRUCTURE = {"sequenceFlow", "laneSet", "extensionElements", "documentation"}
 EVENT_DEFS = {
     "startEvent": {None, "timerEventDefinition", "messageEventDefinition"},
@@ -309,11 +321,14 @@ def parse(data):
             d = defs[0] if defs else None
             if len(defs) > 1 or d not in EVENT_DEFS[t]:
                 bad.append(f"{eid}: {t} mit {d}")
-            if t == "startEvent" and d:
-                bad.append(f"{eid}: Start mit Zeitgeber oder Nachricht erst ab Stufe 5")
             if t == "intermediateCatchEvent" and d != "timerEventDefinition":
                 bad.append(f"{eid}: ein Zwischenereignis nur mit Zeitgeber (Warten)")
-            if d == "timerEventDefinition":
+            if t == "startEvent" and d:
+                # Stufe 5: ein Start mit Zeitgeber oder mit Nachricht (Tor)
+                s["trigger"] = "timer" if d == "timerEventDefinition" else "message"
+                if d == "timerEventDefinition":
+                    bad += [f"{eid}: {x}" for x in _start_timer(el, s)]
+            elif d == "timerEventDefinition":
                 dur = el.find(f".//{{{BPMN}}}timeDuration")
                 s["timer"] = (dur.text or "").strip() if dur is not None else ""
                 if not ISO_DURATION.match(s["timer"]):
@@ -323,6 +338,14 @@ def parse(data):
                 s["interrupting"] = el.get("cancelActivity", "true") == "true"
         if kind == "start":
             s["public"] = a.get("public") == "true"
+            if s["public"] and s.get("trigger"):
+                bad.append(f"{eid}: ein öffentliches Startformular startet ohne Zeitgeber und Nachricht")
+            if s.get("trigger") == "timer":
+                # wer einen Vorgang meldet, den niemand gemeldet hat: der Bereich und ein Betreff
+                s["queue"] = a.get("queue", "")
+                s["title"] = a.get("title", "")[:120]
+                if s["queue"] and not QUEUE.match(s["queue"]):
+                    bad.append(f"{eid}: oaap:queue {s['queue']!r} ist keine Kennung eines Bereichs")
             # Stufe 3 (§8): die Felder des Startformulars, wie bei einer Aufgabe
             s["writes"] = a.get("writes", "").split()
             s["requires"] = a.get("requires", "").split()
@@ -348,6 +371,38 @@ def parse(data):
                         bad.append(f"{eid}: {k} nennt das unbekannte Feld {n!r}")
             if s["unit_field"] and s["unit_field"] not in names:
                 bad.append(f"{eid}: unitField nennt das unbekannte Feld {s['unit_field']!r}")
+        if kind == "service":
+            # §6.5: über eine Destination der Plattform (die App sieht den Schlüssel nie)
+            s["destination"] = a.get("destination", "")
+            s["path"] = a.get("path", "") or "/"
+            s["reads"] = a.get("reads", "").split()
+            s["writes"] = a.get("writes", "").split()
+            if not DEST.match(s["destination"]):
+                bad.append(f"{eid}: eine Service-Aufgabe braucht oaap:destination (Name einer Destination)")
+            if not DEST_PATH.match(s["path"]) or ".." in s["path"]:
+                bad.append(f"{eid}: oaap:path {s['path']!r} ist kein Pfad (z. B. /angebot)")
+            for k in ("reads", "writes"):
+                for n in s[k]:
+                    if n not in names:
+                        bad.append(f"{eid}: {k} nennt das unbekannte Feld {n!r}")
+        if kind == "call":
+            # §7: ein Kind-Vorgang in einem Bereich, mit eigenem Prozess oder ohne
+            s["process"] = (el.get("calledElement") or a.get("process", "")).strip()
+            s["queue"] = a.get("queue", "")
+            s["title"] = a.get("title", "")[:120]
+            s["passes"] = a.get("passes", "").split()
+            s["returns"] = a.get("returns", "").split()
+            if s["process"] and not KEY.match(s["process"]):
+                bad.append(f"{eid}: calledElement {s['process']!r} ist keine Kennung eines Prozesses")
+            if s["queue"] and not QUEUE.match(s["queue"]):
+                bad.append(f"{eid}: oaap:queue {s['queue']!r} ist keine Kennung eines Bereichs")
+            for k in ("passes", "returns"):
+                for n in s[k]:
+                    if n not in names:
+                        bad.append(f"{eid}: {k} nennt das unbekannte Feld {n!r}")
+            if s["returns"] and not s["process"]:
+                bad.append(f"{eid}: ein Kind-Vorgang ohne Prozess gibt nur seinen Abschlusstext zurück "
+                           "(oaap:returns braucht calledElement)")
         if kind == "decision":
             s["question"] = a.get("question", "")[:300] or s["name"]
             s["rule"] = a.get("rule")
@@ -379,6 +434,49 @@ def parse(data):
             "fields": fields, "steps": steps, "flows": flows, "lanes": lanes,
             "start": starts[0], "status_every": status_every,
             "status_text": pa.get("statusText", "").strip()[:STATUS_TEXT_MAX]}
+
+
+def _start_timer(el, s):
+    """Stufe 5: `timeCycle` als R/Dauer oder R/Beginn/Dauer (Beginn in UTC, …Z), oder
+    `timeDate` einmal. -> Fehler; schreibt s["every"] (Sekunden, 0 = einmal), s["first"]."""
+    cyc = el.find(f".//{{{BPMN}}}timeCycle")
+    date = el.find(f".//{{{BPMN}}}timeDate")
+    s["every"], s["first"] = 0, ""
+    if cyc is not None:
+        parts = (cyc.text or "").strip().split("/")
+        if len(parts) not in (2, 3) or parts[0] != "R":
+            return ["timeCycle als R/PT24H oder R/2026-12-15T07:00:00Z/P1D (ohne Zahl der Wiederholungen)"]
+        dur = parts[-1]
+        if not ISO_DURATION.match(dur):
+            return [f"timeCycle: {dur!r} ist keine ISO-Dauer"]
+        if len(parts) == 3:
+            if not ISO_TIME.match(parts[1]):
+                return [f"timeCycle: Beginn {parts[1]!r} als 2026-12-15T07:00:00Z (UTC)"]
+            s["first"] = parts[1] if len(parts[1]) == 20 else parts[1][:-1] + ":00Z"
+        s["every"] = seconds(dur)
+        if s["every"] < START_EVERY_MIN:
+            return ["ein Start mit Zeitgeber höchstens einmal je Stunde (mindestens PT1H)"]
+        return []
+    if date is not None:
+        t = (date.text or "").strip()
+        if not ISO_TIME.match(t):
+            return [f"timeDate {t!r} als 2026-12-15T07:00:00Z (UTC)"]
+        s["first"] = t if len(t) == 20 else t[:-1] + ":00Z"
+        return []
+    return ["ein Start mit Zeitgeber braucht timeCycle oder timeDate"]
+
+
+def start_trigger(model):
+    """Wie der Prozess startet: "" (eine Person, ein Formular), "timer" oder "message"."""
+    return model["steps"][model["start"]].get("trigger", "")
+
+
+def gate_values(model, values):
+    """Stufe 5: was eine Lieferung durch ein Tor in den Kontext schreibt -- die Felder,
+    die der Start mit Nachricht in oaap:writes nennt (ohne writes: jedes gleichnamige)."""
+    s = model["steps"][model["start"]]
+    allowed = s.get("writes") or [f["name"] for f in model["fields"]]
+    return {k: v for k, v in (values or {}).items() if k in allowed}
 
 
 def key_from(model):
@@ -685,7 +783,9 @@ def svg(model, di, now=(), done=(), counts=None, links=None, late=()):
         shape = ""
         if k in ("task", "service", "call"):
             shape = (f"<rect x='{x}' y='{y}' width='{bw}' height='{bh}' rx='8' fill='{fill}' stroke='{stroke}' "
-                     f"stroke-width='{sw}'/>")
+                     f"stroke-width='{max(sw, 3.5) if k == 'call' else sw}'/>")
+            if k == "service":
+                shape += f"<text x='{x + 6}' y='{y + 14}' font-size='12' fill='#555'>⚙</text>"
             lines = _wrap(s.get("name") or sid, bw - 8)
             ty = y + bh / 2 - (len(lines) - 1) * 7 + 4
             shape += "".join(f"<text x='{x + bw / 2}' y='{ty + i * 14:.0f}' font-size='12' text-anchor=middle>{e(ln)}</text>"

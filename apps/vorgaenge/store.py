@@ -109,7 +109,15 @@ NEXT = _with_substatus(NEXT)
 # Schließen, kein eigener Status. Leer: von den Bearbeitenden geschlossen.
 MARK_LABEL = {"accepted": "Lösung passt", "no_response": "ohne Rückmeldung",
               # 0.23.0 (RFC-0134 §7, D7): der Leiter schloss einen Vorgang eines anderen Systems mit Beleg
-              "closed_by_lead": "durch die Leitung"}
+              "closed_by_lead": "durch die Leitung",
+              # 0.31.0 (RFC-0152 Stufe 5, §7): ein Kind-Vorgang gab sein Ergebnis an den Eltern-Vorgang
+              "returned": "an den übergeordneten Vorgang zurückgegeben"}
+# 0.31.0 (Stufe 5): Kind-Vorgänge höchstens so tief geschachtelt; ein Service-Aufruf
+# wartet so lange, und nach einem Fehler kommt der nächste Versuch nach diesen Sekunden
+CALL_DEPTH_MAX = 5
+SERVICE_TIMEOUT = 20
+SERVICE_RETRY = (60, 300, 1800)
+SERVICE_ANSWER_MAX = 64 * 1024
 ACCEPT_DAYS = 14
 OPEN = ("new", "triage", "in_progress", "answered", "reopened", "handed_over") + SUBSTATUS
 
@@ -240,6 +248,31 @@ def check_fields(subkind, fields):
     return subkind, fields
 
 
+def _service_call(url, doc, timeout=SERVICE_TIMEOUT):
+    """0.31.0 (§6.5): POST JSON an die Destination; die Antwort ist ein JSON-Objekt.
+    -> (True, Objekt) oder (False, Fehler in einem Satz). Den Schlüssel ergänzt die Plattform."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, data=json.dumps(doc, ensure_ascii=False).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read(SERVICE_ANSWER_MAX + 1)
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except Exception as e:          # Netz, Zeit, TLS: ein Satz, kein Stapel
+        return False, f"nicht erreichbar ({type(e).__name__})"
+    if len(raw) > SERVICE_ANSWER_MAX:
+        return False, f"Antwort größer als {SERVICE_ANSWER_MAX // 1024} KB"
+    try:
+        ans = json.loads(raw.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError):
+        return False, "Antwort ist kein JSON"
+    if not isinstance(ans, dict):
+        return False, "Antwort ist kein JSON-Objekt"
+    return True, ans
+
+
 class Store:
     def __init__(self, path, events=False):
         # 0.20.0 (RFC-0127 Stufe 1.5): nur mit OAAP_EVENTS_KEY füllt sich der
@@ -248,6 +281,10 @@ class Store:
         # 0.28.0 (RFC-0152 Stufe 2): die Einheiten (einheiten.Source) -- None = Rollen
         # lösen sich wie in Stufe 1 in den Bereich auf
         self.org = None
+        # 0.31.0 (Stufe 5, §6.5): Name einer Destination -> ihre Adresse (die App liest
+        # OAAP_DESTINATION_<NAME>_URL); und wie ein Service gerufen wird (Tests ersetzen es)
+        self.destination_url = lambda name: None
+        self.service_call = _service_call
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -343,6 +380,14 @@ class Store:
             for col in ("resubmit", "resubmit_note", "resubmit_fired"):
                 if col not in {r[1] for r in self.db.execute("PRAGMA table_info(cases)")}:
                     self.db.execute(f"ALTER TABLE cases ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            # 0.31.0 (RFC-0152 Stufe 5, §7, D8): der Eltern-Vorgang eines Kind-Vorgangs (id)
+            if "parent" not in {r[1] for r in self.db.execute("PRAGMA table_info(cases)")}:
+                self.db.execute("ALTER TABLE cases ADD COLUMN parent TEXT NOT NULL DEFAULT ''")
+            self.db.execute("CREATE INDEX IF NOT EXISTS cases_parent ON cases(parent)")
+            # 0.31.0: Prozesse, die ein Zeitgeber startet -- je Kennung die Version und der nächste Lauf
+            self.db.execute("CREATE TABLE IF NOT EXISTS process_starts (key TEXT PRIMARY KEY, "
+                            "version INTEGER NOT NULL, next TEXT NOT NULL, every INTEGER NOT NULL, "
+                            "runs INTEGER NOT NULL DEFAULT 0, last TEXT NOT NULL DEFAULT '')")
             # 0.28.0 (RFC-0152 Stufe 2, Weg 1): wer eine Rolle für eine Einheit hält --
             # eine Person oder ein Bereich; die Einheit ist die id im Zwilling
             self.db.execute("CREATE TABLE IF NOT EXISTS role_holders (unit TEXT NOT NULL, "
@@ -606,7 +651,7 @@ class Store:
     def create(self, *, kind, title, body, reporter, reporter_name,
                queue=DEFAULT_QUEUE, obj=None, attested=None, browser=None,
                allowed_kinds=KINDS, asserted=None, subkind=None, fields=None,
-               delivered=None, process=None, version=None, start=None):
+               delivered=None, process=None, version=None, start=None, start_via="form"):
         """Legt einen Vorgang an. `attested` kommt vom Gateway (oder, fuer
         einen in der App angelegten Vorgang, von der App selbst), `browser`
         vom Client -- getrennt gespeichert, Client-Felder gefiltert."""
@@ -644,7 +689,22 @@ class Store:
             pm = self.process(process, version)
             if not pm:
                 raise Refused("Diesen Prozess gibt es nicht.")
-            if start and not prozess.start_form(pm["model"]):
+            if start_via == "gate":
+                # 0.31.0 (Stufe 5): ein Start mit Nachricht -- eine Lieferung durch ein Tor
+                if prozess.start_trigger(pm["model"]) != "message":
+                    raise Refused("Dieser Prozess startet nicht durch ein Tor (Start mit Nachricht).")
+                st0 = pm["model"]["steps"][pm["model"]["start"]]
+                start, errs = prozess.check_values(pm["model"], prozess.gate_values(pm["model"], start),
+                                                   st0.get("writes") or [f["name"] for f in pm["model"]["fields"]],
+                                                   self._codes())
+                miss = prozess.missing(pm["model"], st0, start)
+                if errs or miss:
+                    raise Refused("Für den Prozess: " + "; ".join(
+                        errs + [f"{prozess.field(pm['model'], n)['label']} fehlt" for n in miss]))
+            elif start_via == "timer":
+                if prozess.start_trigger(pm["model"]) != "timer":
+                    raise Refused("Dieser Prozess startet nicht durch einen Zeitgeber.")
+            elif start and not prozess.start_form(pm["model"]):
                 raise Refused("Dieser Prozess hat kein öffentliches Startformular.")
             tech["subkind"] = pm["key"]
             tech["context"] = {}
@@ -654,34 +714,44 @@ class Store:
             # 0.21.0 (RFC-0135): die technischen Felder einer Lieferung durch ein
             # Tor -- geprueft gegen die Feldliste des Tors, nicht beglaubigt
             tech["delivered"] = {str(k)[:40]: _clip(v, 2000) for k, v in delivered.items()}
-        cid = str(uuid.uuid4())
-        at = _now()
+        reason = {"gate": "Lieferung durch das Tor", "timer": "Start durch den Zeitgeber"}.get(
+            start_via, "Startformular der Webseite")
         with self.lock, self.db:
-            if not self.db.execute("SELECT 1 FROM queues WHERE id=?", (queue,)).fetchone():
-                queue = DEFAULT_QUEUE
-            number = self._number()
-            self.db.execute(
-                "INSERT INTO cases (id, number, kind, title, body, status, queue, "
-                "reporter, reporter_name, object_kind, object_id, source_instance, "
-                "source_app, tech, created, updated) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (cid, number, kind, title, body or "", "new", queue,
-                 reporter, _clip(reporter_name, 120), ok_kind, ok_id,
-                 _clip((attested or {}).get("instance"), 80),
-                 _clip((attested or {}).get("app"), 80),
-                 json.dumps(tech, ensure_ascii=False), at, at))
-            self._entry(cid, reporter, reporter_name, "created", "",
-                        {"queue": queue})
-            if pm:
-                st = dict(tech["process"])
-                ctx = {}
-                if start:
-                    # Stufe 3: was das Startformular schrieb, ein Eintrag wie jede Änderung
-                    self._write_context(cid, ctx, start, pm["model"]["start"], reporter, reporter_name,
-                                        "Startformular der Webseite")
-                self._go(cid, "new", pm["model"], st, ctx, pm["model"]["start"], None,
-                         reporter, reporter_name)
-            self._first_responder(cid, queue)
+            return self._create_in(kind, title, body, reporter, reporter_name, queue, ok_kind, ok_id,
+                                   attested, tech, pm, start, reason)
+
+    def _create_in(self, kind, title, body, reporter, reporter_name, queue, ok_kind, ok_id,
+                   attested, tech, pm, start, reason, parent="", cid=None):
+        """In der Sperre: den Vorgang schreiben und seinen Prozess starten. 0.31.0: auch
+        für einen Kind-Vorgang (`parent`), den ein Aufruf im Eltern-Vorgang anlegt."""
+        cid = cid or str(uuid.uuid4())
+        at = _now()
+        if not self.db.execute("SELECT 1 FROM queues WHERE id=?", (queue,)).fetchone():
+            queue = DEFAULT_QUEUE
+        number = self._number()
+        self.db.execute(
+            "INSERT INTO cases (id, number, kind, title, body, status, queue, "
+            "reporter, reporter_name, object_kind, object_id, source_instance, "
+            "source_app, tech, created, updated, parent) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, number, kind, title, body or "", "new", queue,
+             reporter, _clip(reporter_name, 120), ok_kind, ok_id,
+             _clip((attested or {}).get("instance"), 80),
+             _clip((attested or {}).get("app"), 80),
+             json.dumps(tech, ensure_ascii=False), at, at, parent or ""))
+        self._entry(cid, reporter, reporter_name, "created", "",
+                    {"queue": queue})
+        if pm:
+            st = dict(tech["process"])
+            ctx = {}
+            if start:
+                # Stufe 3: was das Startformular schrieb, ein Eintrag wie jede Änderung
+                # (0.31.0: ebenso eine Lieferung durch ein Tor oder die Felder eines Aufrufs)
+                self._write_context(cid, ctx, start, pm["model"]["start"], reporter, reporter_name,
+                                    reason)
+            self._go(cid, "new", pm["model"], st, ctx, pm["model"]["start"], None,
+                     reporter, reporter_name)
+        self._first_responder(cid, queue)
         return {"id": cid, "number": number}
 
     def _entry(self, cid, actor, actor_name, typ, text, data=None, internal=False):
@@ -693,6 +763,11 @@ class Store:
         self.db.execute("UPDATE cases SET updated=? WHERE id=?", (_now(), cid))
         if self.events and typ == "status" and (data or {}).get("to"):
             self._status_event(cid, data)
+        # 0.31.0 (Stufe 5, §7): ein Kind-Vorgang, der fertig ist, gibt sein Ergebnis zurück;
+        # ein Eltern-Vorgang, der endet, sagt es seinen offenen Kindern
+        if typ == "status" and (data or {}).get("to") in ("answered",) + ENDED \
+                and (data or {}).get("mark") != "returned":
+            self._child_status(cid, data["to"], text or "")
 
     EVENT_TYPE = "app.vorgaenge.case.statuschanged.v1"
 
@@ -758,6 +833,13 @@ class Store:
             c["review_reasons"] = [x for x in (c.get("review_mark") or "").split(",") if x]
             c["consults"] = [dict(r) for r in self.db.execute(
                 "SELECT * FROM consults WHERE case_id=? ORDER BY seq", (c["id"],))]
+            # 0.31.0 (Stufe 5, §7): Eltern-Vorgang und Kind-Vorgänge
+            p = self.db.execute("SELECT number, title, status, queue FROM cases WHERE id=?",
+                                (c.get("parent") or "",)).fetchone()
+            c["parent_case"] = dict(p) if p else None
+            c["children"] = [dict(r) for r in self.db.execute(
+                "SELECT id, number, title, status, queue, created FROM cases WHERE parent=? ORDER BY created",
+                (c["id"],))]
         return c
 
     def listing(self, *, queues=(), reporter=None, open_only=True, person=None, involved=None):
@@ -1821,6 +1903,7 @@ class Store:
             self.db.execute("INSERT INTO processes VALUES (?,?,?,?,?,?,?,?,?)",
                             (key, version, model["name"], bytes(xml), json.dumps(model, ensure_ascii=False),
                              sha, _now(), actor, _clip(actor_name, 120)))
+            self._plan_start(key, version, model, time.time())
         return {"key": key, "version": version, "name": model["name"], "same": False}
 
     def processes(self):
@@ -2008,6 +2091,12 @@ class Store:
                 a["due"] = _iso(now + prozess.seconds(s["deadline"]))
             if s["kind"] == "wait" and s.get("timer"):
                 a["until"] = _iso(now + prozess.seconds(s["timer"]))
+            if s["kind"] == "service":
+                # 0.31.0 (§6.5): der Takt ruft den Dienst, außerhalb der Sperre
+                a["service"] = {"tries": 0, "next": _iso(now)}
+            if s["kind"] == "call":
+                # 0.31.0 (§7): die id des Kinds steht VOR seinem Anlegen im Eltern-Vorgang
+                a["child"] = str(uuid.uuid4())
             timers = {b: _iso(now + prozess.seconds(bs["timer"])) for b, bs in model["steps"].items()
                       if bs["kind"] == "boundary" and bs.get("on") == sid and bs.get("timer")}
             if timers:
@@ -2048,6 +2137,8 @@ class Store:
             word = "wartet auf die Leitung" if s["kind"] == "decision" else (
                 f"Rolle {res['path'] if res else s.get('role') or '–'}" if s["kind"] == "task"
                 else f"wartet {s.get('timer', '')}" if s["kind"] == "wait"
+                else f"Dienst {s.get('destination', '')}{s.get('path', '')}" if s["kind"] == "service"
+                else f"Kind-Vorgang im Bereich {s.get('queue') or 'des Vorgangs'}" if s["kind"] == "call"
                 else prozess.KIND_WORD.get(s["kind"], ""))
             self._entry(cid, "system", "Prozess", "step", f"{s['name']} ({word})",
                         {"step": sid, "event": "started",
@@ -2058,6 +2149,9 @@ class Store:
             self._process_event(cid, st, "stepstarted", sid, model)
             if res and res.get("via") == "none":
                 self._process_event(cid, st, "roleunresolved", sid, model, {"role": res.get("role", "")})
+        for sid in started:
+            if model["steps"][sid]["kind"] == "call":
+                self._call(cid, model, model["steps"][sid], ctx, act[sid]["child"])
         return st["at"]
 
     @staticmethod
@@ -2076,7 +2170,7 @@ class Store:
 
     # Ereignisse des Prozesses (§9, RFC-0127): an den ganzen Mandanten, dünn
     PROCESS_EVENTS = ("stepstarted", "stepcompleted", "decisiontaken", "roleunresolved", "stepoverdue",
-                      "processended")
+                      "processended", "stepfailed")
 
     def _process_event(self, cid, st, kind, step, model, extra=None):
         if not self.events or kind not in self.PROCESS_EVENTS:
@@ -2293,12 +2387,16 @@ class Store:
                 "AND status NOT IN ('closed', 'rejected') "
                 "AND COALESCE(json_extract(tech, '$.process.done'), '') = '' ORDER BY created")]
         for r in rows:
-            with self.lock, self.db:
-                try:
+            try:
+                with self.lock, self.db:
                     status, tech, st, ctx, model = self._case_process({"id": r["id"]}, None)
-                except Refused:
-                    continue
-                did += [(r["number"], w) for w in self._tick_case(r, status, tech, st, ctx, model, now, iso)]
+                    did += [(r["number"], w) for w in self._tick_case(r, status, tech, st, ctx, model, now, iso)]
+            except Refused as e:
+                # 0.31.0: ein Übergang, der scheitert (z. B. ein aufgerufener Prozess fehlt), rollt
+                # nur diesen Vorgang zurück; im nächsten Takt wieder
+                did.append((r["number"], f"refused {e}"))
+        did += self._services_tick(now)
+        did += self._starts_tick(now)
         with self.lock, self.db:
             for c in self.db.execute(
                     "SELECT id, number, resubmit, resubmit_note FROM cases WHERE resubmit != '' AND resubmit <= ? "
@@ -2323,6 +2421,12 @@ class Store:
                             {"step": sid, "event": "waited"}, internal=True)
                 self._go(r["id"], status, model, st, ctx, sid, None, "system", "Zeitgeber", tech, now)
                 did.append(f"waited {sid}")
+                # 0.31.0: ein Übergang kann einen Kind-Vorgang angelegt und zurückbekommen haben
+                try:
+                    status, tech, st, ctx, model = self._case_process({"id": r["id"]}, None)
+                except Refused:
+                    return did
+                act = prozess.active_of(st)
                 continue
             if a.get("due") and a["due"] <= iso and not a.get("overdue"):
                 a["overdue"] = iso
@@ -2351,11 +2455,17 @@ class Store:
                 self._run(r["id"], status, model, st, ctx, todo, tech, now)
                 did.append(f"timer {b}")
                 dirty = False
+                try:
+                    status, tech, st, ctx, model = self._case_process({"id": r["id"]}, None)
+                except Refused:
+                    return did
+                act = prozess.active_of(st)
+                break
         if dirty and not st.get("done"):
             self._save(r["id"], tech, st, ctx)
         every = model.get("status_every")
         if (every and not st.get("done") and r["reporter"] != REMOVED
-                and not str(r["reporter"]).startswith("app:")
+                and not str(r["reporter"]).startswith(("app:", "case:"))
                 and _epoch(st.get("noted") or r["created"]) + prozess.seconds(every) <= now):
             # §6.3: der Text der Leitung, sonst die Vorlage des Prozesses; {schritt} = wo er steht
             text = st.get("status_text") or model.get("status_text") or "Ihr Vorgang ist in Bearbeitung."
@@ -2364,6 +2474,272 @@ class Store:
             self._save(r["id"], tech, st, ctx)
             self._entry(r["id"], "system", "Statusnotiz", "comment", _clip(text, 2000), {"status_note": True})
             did.append("status note")
+        return did
+
+    # ------------------------------------------- Aufruf und Kind-Vorgänge (0.31.0, Stufe 5, §7)
+    def _depth(self, cid):
+        """Wie viele Eltern über diesem Vorgang stehen."""
+        n, cur = 0, cid
+        while n <= CALL_DEPTH_MAX:
+            r = self.db.execute("SELECT parent FROM cases WHERE id=?", (cur,)).fetchone()
+            if not r or not r["parent"]:
+                return n
+            n, cur = n + 1, r["parent"]
+        return n
+
+    def _call(self, cid, model, s, ctx, child_id):
+        """In der Sperre: der Aufruf `s` legt den Kind-Vorgang `child_id` an -- im Bereich
+        des Aufrufs (sonst dem des Eltern-Vorgangs), mit eigenem Prozess oder ohne, mit den
+        Feldern aus `oaap:passes`. Der Bereich des Eltern-Vorgangs beobachtet das Kind."""
+        if self._depth(cid) + 1 > CALL_DEPTH_MAX:
+            raise Refused(f"{s['name']}: Kind-Vorgänge höchstens {CALL_DEPTH_MAX} Ebenen tief.")
+        p = self.db.execute("SELECT number, title, queue FROM cases WHERE id=?", (cid,)).fetchone()
+        passed = {n: ctx[n] for n in s.get("passes", ()) if ctx.get(n) not in (None, "")}
+        tech, pm, start = {"attested": {"parent": p["number"], "step": s["id"]}}, None, None
+        if s.get("process"):
+            r = self.db.execute("SELECT * FROM processes WHERE key=? ORDER BY version DESC LIMIT 1",
+                                (s["process"],)).fetchone()
+            if not r:
+                raise Refused(f"{s['name']}: den aufgerufenen Prozess „{s['process']}“ gibt es nicht.")
+            pm = {"key": r["key"], "version": r["version"], "name": r["name"], "model": json.loads(r["model"])}
+            names = [n for n in passed if prozess.field(pm["model"], n)]
+            start, errs = prozess.check_values(pm["model"], passed, names, self._codes())
+            tech["subkind"] = pm["key"]
+            tech["context"] = {}
+            tech["process"] = {"key": pm["key"], "version": pm["version"], "name": pm["name"],
+                               "at": "", "since": "", "done": ""}
+            if errs:
+                self._entry(cid, "system", "Prozess", "step", f"{s['name']}: nicht übergeben: " + "; ".join(errs),
+                            {"step": s["id"], "event": "call_fields"}, internal=True)
+        title = _clip(s.get("title") or f"{s['name']}: {p['title']}", TITLE_MAX)
+        lines = [f"Aus Vorgang {p['number']} („{p['title']}“), Schritt „{s['name']}“."]
+        for n, v in passed.items():
+            f = prozess.field(model, n) or {}
+            lines.append(f"{f.get('label') or n}: {'ja' if v is True else 'nein' if v is False else v}")
+        queue = s.get("queue") or p["queue"]
+        made = self._create_in("internal", title, _clip("\n".join(lines), BODY_MAX), f"case:{p['number']}",
+                               f"Vorgang {p['number']}", queue, "", "", {}, tech, pm, start or None,
+                               f"übergeben von {p['number']}", parent=cid, cid=child_id)
+        q = self.db.execute("SELECT queue FROM cases WHERE id=?", (child_id,)).fetchone()["queue"]
+        if p["queue"] != q:
+            self.db.execute("INSERT OR IGNORE INTO observers VALUES (?,?)", (child_id, p["queue"]))
+        self._entry(cid, "system", "Prozess", "step",
+                    f"Kind-Vorgang {made['number']} angelegt (Bereich {q})" + (f", Prozess {pm['key']}" if pm else ""),
+                    {"step": s["id"], "event": "child", "child": made["number"]}, internal=True)
+        return made
+
+    def _child_status(self, cid, to, text):
+        """Aus `_entry`, in der Sperre. Ein Kind beantwortet -> es schließt sich und gibt das
+        Ergebnis zurück; ein Kind beendet -> Rückgabe; ein Eltern-Vorgang beendet -> seine
+        offenen Kinder bekommen einen Hinweis."""
+        r = self.db.execute("SELECT number, parent, status FROM cases WHERE id=?", (cid,)).fetchone()
+        if not r:
+            return
+        if to in ENDED:
+            for k in self.db.execute("SELECT id FROM cases WHERE parent=? AND status NOT IN ('closed', 'rejected')",
+                                     (cid,)).fetchall():
+                self._entry(k["id"], "system", "Prozess", "comment",
+                            f"Der übergeordnete Vorgang {r['number']} ist beendet; dieser läuft weiter.",
+                            {"parent_ended": r["number"]}, internal=True)
+        if not r["parent"]:
+            return
+        if to == "answered":
+            # ein Kind hat keine meldende Person, die abnimmt: beantwortet heißt fertig
+            if self.db.execute("UPDATE cases SET status='closed', mark='returned', ended=? WHERE id=? "
+                               "AND status='answered'", (_now(), cid)).rowcount:
+                self._entry(cid, "system", "Prozess", "status", "Ergebnis an den übergeordneten Vorgang gegeben.",
+                            {"from": "answered", "to": "closed", "mark": "returned"})
+        self._return_to_parent(cid, r["parent"], r["number"], to, text)
+
+    def _return_to_parent(self, child, parent, number, outcome, text):
+        try:
+            status, tech, st, ctx, model = self._case_process({"id": parent}, None)
+        except Refused:
+            self._entry(child, "system", "Prozess", "comment",
+                        "Der übergeordnete Vorgang wartet nicht mehr auf dieses Ergebnis.", {}, internal=True)
+            return
+        sid = next((x for x, a in prozess.active_of(st).items() if a.get("child") == child), None)
+        if not sid:
+            return
+        s = model["steps"][sid]
+        cr = self.db.execute("SELECT tech FROM cases WHERE id=?", (child,)).fetchone()
+        cctx = json.loads(cr["tech"] or "{}").get("context") or {}
+        vals, errs = prozess.check_values(model, {n: cctx[n] for n in s.get("returns", ()) if n in cctx},
+                                          s.get("returns", ()), self._codes())
+        word = {"rejected": "abgelehnt", "closed": "abgeschlossen", "answered": "beantwortet"}.get(outcome, outcome)
+        self._entry(parent, "system", f"Kind-Vorgang {number}", "step",
+                    f"Kind-Vorgang {number} {word}" + (f": {_clip(text, 2000)}" if text else ""),
+                    {"step": sid, "event": "returned", "child": number, "outcome": outcome,
+                     "fields": sorted(vals), **({"errors": errs} if errs else {})}, internal=True)
+        if vals:
+            self._write_context(parent, ctx, vals, sid, "system", f"Kind-Vorgang {number}", f"Ergebnis von {number}")
+        self._process_event(parent, st, "stepcompleted", sid, model, {"child": number})
+        self._go(parent, status, model, st, ctx, sid, None, "system", f"Kind-Vorgang {number}", tech)
+
+    # ------------------------------------------- Service-Aufgaben (0.31.0, Stufe 5, §6.5)
+    def _services_tick(self, now):
+        """Fällige Service-Aufgaben: in der Sperre lesen, OHNE Sperre rufen, in der Sperre
+        eintragen (ein langsamer Dienst hält die App nicht an)."""
+        iso, jobs, did = _iso(now), [], []
+        with self.lock:
+            for r in self.db.execute(
+                    "SELECT id, number, tech FROM cases WHERE json_extract(tech, '$.process.key') IS NOT NULL "
+                    "AND status NOT IN ('closed', 'rejected') AND tech LIKE '%\"service\"%' ORDER BY created"):
+                tech = json.loads(r["tech"] or "{}")
+                st = tech.get("process") or {}
+                for sid, a in (st.get("active") or {}).items():
+                    sv = a.get("service")
+                    if not sv or sv.get("failed") or sv.get("next", "") > iso:
+                        continue
+                    jobs.append({"id": r["id"], "number": r["number"], "step": sid, "tries": sv.get("tries", 0),
+                                 "key": st.get("key"), "version": st.get("version"),
+                                 "context": tech.get("context") or {}})
+        for j in jobs:
+            p = self.process(j["key"], j["version"])
+            s = (p["model"]["steps"].get(j["step"]) if p else None) or {}
+            url = self.destination_url(s.get("destination", ""))
+            doc = {"case": j["number"], "process": j["key"], "version": j["version"], "step": j["step"],
+                   "name": s.get("name", j["step"]),
+                   "fields": {n: j["context"][n] for n in s.get("reads", ()) if n in j["context"]}}
+            if not url:
+                ok, ans = False, f"die Destination „{s.get('destination', '')}“ ist dieser Instanz nicht zugeordnet"
+            else:
+                ok, ans = self.service_call(url.rstrip("/") + s.get("path", "/"), doc)
+            did.append((j["number"], self._service_result(j, ok, ans, now)))
+        return did
+
+    def _service_result(self, j, ok, ans, now):
+        with self.lock, self.db:
+            try:
+                status, tech, st, ctx, model = self._case_process({"id": j["id"]}, j["step"])
+            except Refused:
+                return "service gone"
+            a = prozess.active_of(st)[j["step"]]
+            sv, s = a.get("service") or {}, model["steps"][j["step"]]
+            if sv.get("tries", 0) != j["tries"] or sv.get("failed"):
+                return "service moved"          # die Leitung hat inzwischen neu gestartet oder übersprungen
+            where = f"{s.get('destination', '')}{s.get('path', '')}"
+            if ok:
+                vals, errs = prozess.check_values(model, ans.get("fields") if isinstance(ans.get("fields"), dict)
+                                                  else {}, s.get("writes", ()), self._codes())
+                miss = [n for n in s.get("writes", ()) if n not in vals]
+                if errs or miss:
+                    ok, ans = False, "Antwort abgelehnt: " + "; ".join(
+                        errs + [f"{(prozess.field(model, n) or {}).get('label', n)} fehlt" for n in miss])
+            if ok:
+                self._write_context(j["id"], ctx, vals, j["step"], "system", f"Dienst {where}", f"Antwort von {where}")
+                note = _clip(str(ans.get("text") or ""), 2000)
+                self._entry(j["id"], "system", f"Dienst {where}", "step",
+                            f"{s['name']} abgeschlossen" + (f": {note}" if note else ""),
+                            {"step": j["step"], "event": "completed", "service": where}, internal=True)
+                self._process_event(j["id"], st, "stepcompleted", j["step"], model)
+                self._go(j["id"], status, model, st, ctx, j["step"], None, "system", f"Dienst {where}", tech, now)
+                return "service ok"
+            n = sv.get("tries", 0) + 1
+            sv["tries"], sv["error"] = n, _clip(ans, 300)
+            if n <= len(SERVICE_RETRY):
+                sv["next"] = _iso(now + SERVICE_RETRY[n - 1])
+                self._entry(j["id"], "system", f"Dienst {where}", "step",
+                            f"{s['name']}: Versuch {n} gescheitert ({sv['error']}); nächster "
+                            f"{sv['next'][11:16]} UTC", {"step": j["step"], "event": "service_error", "try": n},
+                            internal=True)
+            else:
+                sv["failed"] = _iso(now)
+                self._entry(j["id"], "system", f"Dienst {where}", "step",
+                            f"{s['name']}: nach {n} Versuchen gescheitert ({sv['error']}). Die Leitung kann es "
+                            "erneut versuchen oder ohne den Dienst weitergehen.",
+                            {"step": j["step"], "event": "service_failed"}, internal=True)
+                self._process_event(j["id"], st, "stepfailed", j["step"], model, {"error": sv["error"]})
+            a["service"] = sv
+            self._save(j["id"], tech, st, ctx)
+            return "service failed" if sv.get("failed") else "service retry"
+
+    def service_retry(self, c, step, actor, actor_name):
+        """Die Leitung: den Dienst gleich noch einmal rufen (die Zählung beginnt neu)."""
+        with self.lock, self.db:
+            _, tech, st, ctx, model = self._case_process(c, step)
+            a = prozess.active_of(st)[step]
+            if model["steps"][step]["kind"] != "service":
+                raise Refused("Dieser Schritt ruft keinen Dienst.")
+            a["service"] = {"tries": 0, "next": _iso(time.time())}
+            self._save(c["id"], tech, st, ctx)
+            self._entry(c["id"], actor, actor_name, "step", f"{model['steps'][step]['name']}: erneut versuchen",
+                        {"step": step, "event": "service_retry"}, internal=True)
+
+    def service_skip(self, c, step, reason, actor, actor_name):
+        """Die Leitung geht ohne den Dienst weiter -- nur mit Grund; die Felder des Dienstes
+        bleiben, wie sie sind (die Leitung kann sie berichtigen)."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise Refused("Ohne den Dienst weitergehen braucht einen Grund.")
+        with self.lock, self.db:
+            status, tech, st, ctx, model = self._case_process(c, step)
+            if model["steps"][step]["kind"] != "service":
+                raise Refused("Dieser Schritt ruft keinen Dienst.")
+            self._entry(c["id"], actor, actor_name, "step",
+                        f"{model['steps'][step]['name']} ohne den Dienst weiter: {_clip(reason, 2000)}",
+                        {"step": step, "event": "service_skipped"}, internal=True)
+            self._process_event(c["id"], st, "stepcompleted", step, model, {"by": "lead"})
+            status = self._working(c["id"], status, actor, actor_name)
+            return self._go(c["id"], status, model, st, ctx, step, None, actor, actor_name, tech)
+
+    # ------------------------------------------- Start mit Zeitgeber (0.31.0, Stufe 5)
+    def _plan_start(self, key, version, model, now):
+        """In der Sperre: startet die NEUESTE Version mit Zeitgeber, steht ihr nächster Lauf
+        hier; eine neue Version ohne Zeitgeber hält den Start an."""
+        s = model["steps"][model["start"]]
+        if s.get("trigger") != "timer":
+            self.db.execute("DELETE FROM process_starts WHERE key=?", (key,))
+            return
+        every = int(s.get("every") or 0)
+        nxt = _epoch(s["first"]) if s.get("first") else now + every
+        if every:
+            while nxt <= now:
+                nxt += every
+        elif nxt <= now:
+            self.db.execute("DELETE FROM process_starts WHERE key=?", (key,))
+            return
+        self.db.execute("INSERT OR REPLACE INTO process_starts (key, version, next, every, runs, last) "
+                        "VALUES (?,?,?,?,COALESCE((SELECT runs FROM process_starts WHERE key=?), 0),"
+                        "COALESCE((SELECT last FROM process_starts WHERE key=?), ''))",
+                        (key, version, _iso(nxt), every, key, key))
+
+    def process_start(self, key):
+        """Der geplante Start eines Prozesses (für seine Seite) oder None."""
+        with self.lock:
+            r = self.db.execute("SELECT * FROM process_starts WHERE key=?", (key,)).fetchone()
+        return dict(r) if r else None
+
+    def _starts_tick(self, now):
+        """Fällige Starts: höchstens ein Vorgang je Prozess und Takt; verpasste Läufe (die App
+        lief nicht) werden übersprungen, nicht nachgeholt."""
+        iso, did = _iso(now), []
+        with self.lock, self.db:
+            due = [dict(r) for r in self.db.execute("SELECT * FROM process_starts WHERE next <= ?", (iso,))]
+            for r in due:
+                if r["every"]:
+                    nxt = _epoch(r["next"])
+                    while nxt <= now:
+                        nxt += r["every"]
+                    self.db.execute("UPDATE process_starts SET next=?, runs=runs+1, last=? WHERE key=?",
+                                    (_iso(nxt), iso, r["key"]))
+                else:
+                    self.db.execute("DELETE FROM process_starts WHERE key=?", (r["key"],))
+        for r in due:
+            p = self.process(r["key"], r["version"])
+            if not p:
+                continue
+            s = p["model"]["steps"][p["model"]["start"]]
+            try:
+                made = self.create(kind="internal", title=f"{s.get('title') or p['name']} ({iso[:10]})",
+                                   body=f"Gestartet vom Zeitgeber des Prozesses „{p['name']}“ am "
+                                        f"{iso[:16].replace('T', ' ')} UTC.",
+                                   reporter="app:vorgaenge", reporter_name="Zeitgeber",
+                                   queue=s.get("queue") or DEFAULT_QUEUE, process=r["key"], version=r["version"],
+                                   start_via="timer")
+                did.append((made["number"], f"started {r['key']}"))
+            except Refused as e:
+                did.append(("", f"start refused {r['key']}: {e}"))
         return did
 
     def set_resubmit(self, c, date, note, actor, actor_name):

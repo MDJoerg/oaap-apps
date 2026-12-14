@@ -157,9 +157,9 @@ for label, xml, words in (
                                          '<bpmn:messageEventDefinition/>'), ["warten"]),
         ("statusEvery keine ISO-Dauer", variant(PARA, 'oaap:statusEvery="PT1H"', 'oaap:statusEvery="stündlich"'), ["ISO-Dauer"]),
         ("statusEvery kürzer als eine Stunde", variant(PARA, 'oaap:statusEvery="PT1H"', 'oaap:statusEvery="PT5M"'), ["PT1H"]),
-        ("Start mit Zeitgeber erst Stufe 5", variant(PARA, '<bpmn:startEvent id="start"/>',
+        ("Start mit Zeitgeber nur mit timeCycle oder timeDate (0.31.0)", variant(PARA, '<bpmn:startEvent id="start"/>',
                                                     '<bpmn:startEvent id="start"><bpmn:timerEventDefinition><bpmn:timeDuration>P1D'
-                                                    '</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>'), ["Stufe 5"])):
+                                                    '</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>'), ["timeCycle oder timeDate"])):
     good, why = refused(xml, *words)
     ok(f"Leser lehnt ab: {label}", good, why)
 ok("Dauer: P2D, PT1H30M, P1W in Sekunden",

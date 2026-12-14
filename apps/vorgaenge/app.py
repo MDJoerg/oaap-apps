@@ -73,7 +73,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.30.0"
+VERSION = "0.31.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -236,6 +236,15 @@ def outbox_loop(store, kick):
 
 
 PROCESS_SECONDS = 60
+
+
+def destination_url(name):
+    """0.31.0 (RFC-0152 Stufe 5, §6.5): die Adresse einer Destination, die der Mandant dieser
+    Instanz zugeordnet hat (`any: true` im Manifest) -- die Plattform setzt sie als
+    OAAP_DESTINATION_<NAME>_URL und ergänzt die Anmeldung; die App sieht nie einen Schlüssel."""
+    if not prozess.DEST.match(name or ""):
+        return None
+    return os.environ.get(f"OAAP_DESTINATION_{name.upper().replace('-', '_')}_URL", "").strip() or None
 
 
 def process_loop(store):
@@ -1502,6 +1511,11 @@ class Handler(BaseHTTPRequestHandler):
         kind = proc.get("kind") if proc.get("kind") in KINDS else "internal"
         queue = proc.get("queue") if QUEUE_ID.fullmatch(str(proc.get("queue") or "")) \
             else DEFAULT_QUEUE
+        # 0.31.0 (RFC-0152 Stufe 5): heißt ein Prozess dieser App wie der Prozess des Tors und
+        # startet er mit Nachricht, startet die Lieferung ihn -- mit den Feldern als Kontext
+        pkey = str(proc.get("process") or "")
+        pm = self.store.process(pkey) if prozess.KEY.match(pkey) else None
+        bpmn = pm["key"] if pm and prozess.start_trigger(pm["model"]) == "message" else None
         try:
             made = self.store.create(
                 kind=kind, title=m["title"], body=m["text"], reporter=principal,
@@ -1509,8 +1523,9 @@ class Handler(BaseHTTPRequestHandler):
                 obj={"kind": "gate", "id": oid},
                 attested=dict(ctx["src"], submitted_by=principal, gate=name,
                               access=principal, access_label=ctx["label"],
-                              process=str(proc.get("process") or "")),
-                delivered=m["tech"])
+                              process=pkey),
+                delivered=m["tech"], process=bpmn, start=values if bpmn else None,
+                start_via="gate" if bpmn else "form")
         except Refused as e:
             return self.gate_send(422, {"error": "abgelehnt: " + str(e)}, query)
         print(f"case {made['number']} through gate {name} from {principal}", flush=True)
@@ -2242,7 +2257,10 @@ Betreff und Text.</p>
         steps = "".join(
             f"<tr><td>{esc(s['name'])}<div class=muted><code>{esc(s['id'])}</code></div></td>"
             f"<td>{esc(prozess.KIND_WORD.get(s['kind'], s['kind']))}</td>"
-            f"<td>{esc(s.get('role') or '')}</td>"
+            f"<td>{esc(s.get('role') or '')}"
+            f"{'Dienst <code>' + esc(s['destination'] + s.get('path', '')) + '</code>' if s['kind'] == 'service' else ''}"
+            f"{'ruft <code>' + esc(s.get('process') or 'ohne Prozess') + '</code>, Bereich ' + esc(s.get('queue') or 'des Vorgangs') if s['kind'] == 'call' else ''}"
+            "</td>"
             f"<td>{esc(' '.join(s.get('writes') or []))}</td>"
             f"<td>{esc(' '.join(s.get('requires') or []))}</td>"
             f"<td>{esc(s.get('question') or '')}"
@@ -2276,6 +2294,20 @@ Betreff und Text.</p>
                      "(<code>oaap:writes</code> am Start) – kein Formular für Webseiten.</p>")
         else:
             snote = ""
+        # 0.31.0 (Stufe 5): Start mit Zeitgeber oder durch ein Tor
+        if start.get("trigger") == "timer":
+            plan = self.store.process_start(key)
+            snote += ("<p>Start mit Zeitgeber: "
+                      + (f"alle {start['every'] // 3600} Stunden" if start.get("every") else "einmal")
+                      + f", Bereich <code>{esc(start.get('queue') or DEFAULT_QUEUE)}</code>"
+                      + (f" · nächster Lauf <b>{esc(plan['next'][:16].replace('T', ' '))} UTC</b> (Version "
+                         f"{plan['version']}, bisher {plan['runs']})" if plan else " · kein Lauf geplant")
+                      + ". Es startet immer die neueste Version.</p>")
+        elif start.get("trigger") == "message":
+            snote += (f"<p>Start mit Nachricht: eine Lieferung durch ein Tor der Plattform, dessen Prozess "
+                      f"<code>{esc(key)}</code> heißt, startet diesen Prozess"
+                      + (f"; sie schreibt {esc(', '.join(start['writes']))}" if start.get("writes") else "")
+                      + ".</p>")
         body = (note + f"<p class=muted>Kennung <code>{esc(key)}</code> · Version {pv['version']}</p>"
                 + snote + self.process_view_html(who, key, pv, view) + "<h2>Felder des Kontexts</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr>"
                 "<th>Feld</th><th>Bezeichnung</th><th>Typ</th><th>Beschreibung</th></tr></thead><tbody>"
@@ -2475,6 +2507,32 @@ Betreff und Text.</p>
             else:
                 out += ("<div class=rights>Hier entscheidet die Leitung des Vorgangs: die verantwortliche "
                         "Person, sonst die Bearbeitenden des Bereichs.</div>")
+            return out
+        if s.get("kind") == "call":
+            # 0.31.0 (§7): der Eltern-Vorgang wartet auf sein Kind
+            k = next((x for x in c.get("children") or () if x["id"] == a.get("child")), None)
+            link = (f"<a href='/v/{quote(k['number'])}'>{esc(k['number'])}</a> ({esc(STATUS_LABEL.get(k['status'], k['status']))})"
+                    if k else "<span class=muted>–</span>")
+            return (f"<p>Wartet auf den Kind-Vorgang {link} · <b>{esc(s['name'])}</b> · seit {since}</p>"
+                    "<div class=muted>Ist er beantwortet oder geschlossen, kommen sein Abschlusstext"
+                    + (" und die Felder " + esc(", ".join(s["returns"])) if s.get("returns") else "")
+                    + " hierher zurück, und es geht weiter.</div>")
+        if s.get("kind") == "service":
+            # 0.31.0 (§6.5): der Takt ruft den Dienst; scheitert er, entscheidet die Leitung
+            sv = a.get("service") or {}
+            state = ("<span class='msg error' style='display:inline'>gescheitert</span>" if sv.get("failed")
+                     else f"Versuch {sv.get('tries', 0) + 1} ab {esc((sv.get('next') or '')[11:16])} UTC")
+            out = (f"<p>Jetzt: <b>{esc(s['name'])}</b> · Dienst <code>{esc(s.get('destination', ''))}"
+                   f"{esc(s.get('path', ''))}</code> · seit {since} · {state}</p>")
+            if sv.get("error"):
+                out += f"<div class=muted>Zuletzt: {esc(sv['error'])}</div>"
+            if lead:
+                out += (f"<form method=post action='{base}/dienst' class=inline><input type=hidden name=_step "
+                        f"value='{esc(sid)}'><button name=_do value=retry>Erneut versuchen</button></form>"
+                        f"<details><summary class=muted>Ohne den Dienst weiter (Leitung, mit Grund)</summary>"
+                        f"<form method=post action='{base}/dienst'><input type=hidden name=_step value='{esc(sid)}'>"
+                        f"<label>Grund</label><input type=text name=text required maxlength=2000>"
+                        f"<p><button name=_do value=skip>Weiter ohne Dienst</button></p></form></details>")
             return out
         if s.get("kind") != "task":
             return ""
@@ -2817,6 +2875,16 @@ Betreff und Text.</p>
                       + f"<div class=muted><code>{esc(o['handover_id'][:8])}</code> · {state}</div>")
         observers = (f"<div class=muted>Beobachtet von: {esc(', '.join(qt.get(o, o) for o in c['observers']))}</div>"
                      if c["observers"] else "")
+        # 0.31.0 (RFC-0152 Stufe 5, §7): Eltern- und Kind-Vorgänge (den Betreff der Eltern
+        # bekommt das Kind ohnehin in seinem Text mit)
+        pc = c.get("parent_case")
+        if pc:
+            observers += (f"<div class=muted>Teil von Vorgang <a href='/v/{quote(pc['number'])}'>{esc(pc['number'])}</a>"
+                          f" „{esc(pc['title'])}“. Nach außen spricht nur dessen Leitung.</div>")
+        if c.get("children"):
+            observers += ("<div class=muted>Kind-Vorgänge: " + ", ".join(
+                f"<a href='/v/{quote(k['number'])}'>{esc(k['number'])}</a> "
+                f"({esc(STATUS_LABEL.get(k['status'], k['status']))})" for k in c["children"]) + "</div>")
         # 0.10.0 (D3): verantwortlich, zugewiesen, beteiligt -- nur für die Bearbeitenden
         if handles(who, c):
             rs, asg = c.get("responsible"), c.get("assignee")
@@ -3013,6 +3081,15 @@ Betreff und Text.</p>
             if not can_lead(who, c):
                 raise Refused("Die Wiedervorlage setzt die Leitung des Vorgangs.")
             self.store.set_resubmit(c, f.get("date", ""), f.get("text", ""), who.id, who.name)
+        elif action == "dienst":
+            # 0.31.0 (Stufe 5, §6.5): eine Service-Aufgabe erneut rufen oder ohne sie weiter
+            if not can_lead(who, c):
+                raise Refused("Das entscheidet die Leitung des Vorgangs.")
+            if f.get("_do") == "skip":
+                self.store.service_skip(c, f.get("_step", ""), f.get("text", ""), who.id, who.name)
+            else:
+                self.store.service_retry(c, f.get("_step", ""), who.id, who.name)
+            return "prozess"
         elif action == "feld":
             if not can_lead(who, c):
                 raise Refused("Felder berichtigt die Leitung des Vorgangs.")
@@ -3227,6 +3304,8 @@ def main():
     if STORE.events:
         threading.Thread(target=events_loop, args=(STORE,), daemon=True).start()
     # 0.30.0 (RFC-0152 Stufe 4): Fristen, Warten, Statusnotizen, Wiedervorlagen
+    # 0.31.0 (Stufe 5): dazu Service-Aufgaben über Destinationen und Starts mit Zeitgeber
+    STORE.destination_url = destination_url
     threading.Thread(target=process_loop, args=(STORE,), daemon=True).start()
     AUTHZ = authz_client.Authz(app=None)
     if not AUTHZ.url:

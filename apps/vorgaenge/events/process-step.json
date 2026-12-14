@@ -7,4 +7,6 @@
    "name": {"type": "string", "maxLength": 120, "description": "Name des Schritts"},
    "option": {"type": "string", "maxLength": 80, "description": "bei einer Entscheidung: die Option"},
    "by": {"type": "string", "maxLength": 80, "description": "bei einer Entscheidung: rule oder lead"},
-   "role": {"type": "string", "maxLength": 80, "description": "bei roleunresolved: die Rolle"}}}
+   "role": {"type": "string", "maxLength": 80, "description": "bei roleunresolved: die Rolle"},
+   "child": {"type": "string", "maxLength": 20, "description": "bei einem Aufruf: der Kind-Vorgang, dessen Ergebnis zurückkam"},
+   "error": {"type": "string", "maxLength": 80, "description": "bei stepfailed: der letzte Fehler des Dienstes"}}}
