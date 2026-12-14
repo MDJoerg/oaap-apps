@@ -361,6 +361,101 @@ def b_form(ctx, b, first):
     return '<div class="wb-wrap wb-narrow">' + head + form + "</div>"
 
 
+# ------------------------------------------- Prozessformular (0.11.0, RFC-0152 Stufe 3)
+PROCESS_ACTION = "/_form/prozess"
+PROCESS_TEXT_AREA = 200       # längere Textfelder als mehrzeiliges Feld
+
+
+def live_form(ctx, b):
+    """Im Editor: das Startformular, wie die Vorgänge es JETZT anbieten (oder None)."""
+    for x in ((ctx.cases or {}).get("forms") or []):
+        if x.get("key") == b.get("process"):
+            return x
+    return None
+
+
+def process_input(f):
+    """Ein Feld des Startformulars als Eingabe ohne Skript. Name f_<feld>."""
+    n = "f_" + f["name"]
+    req = " required" if f.get("required") else ""
+    t = f.get("type")
+    choices = f.get("choices") if t in ("choice", "unit") else None
+    if t == "yesno":
+        ctl = (f'<select name="{esc(n)}"{req}><option value="">—</option><option value="ja">Ja</option>'
+               '<option value="nein">Nein</option></select>')
+    elif choices:
+        ctl = (f'<select name="{esc(n)}"{req}><option value="">—</option>'
+               + "".join(f'<option value="{esc(c)}">{esc(c)}</option>' for c in choices) + "</select>")
+    elif t == "number":
+        ctl = f'<input type="number" step="any" name="{esc(n)}"{req}>'
+    elif t == "date":
+        ctl = f'<input type="date" name="{esc(n)}"{req}>'
+    else:
+        mx = int(f.get("max") or 200)
+        ctl = (f'<textarea name="{esc(n)}" rows="5" maxlength="{mx}"{req}></textarea>' if mx > PROCESS_TEXT_AREA
+               else f'<input name="{esc(n)}" maxlength="{mx}"{req}>')
+    label = esc(f.get("label") or f["name"]) + ("" if f.get("required") else " (freiwillig)")
+    hint = f'<small class="wb-help">{esc(f["description"])}</small>' if f.get("description") else ""
+    return f'<label class="wb-fl"><span>{label}</span>{ctl}{hint}</label>'
+
+
+def process_chip(ctx, b):
+    """Im Editor: welcher Prozess (die öffentlichen Startformulare der Vorgänge)."""
+    c = ctx.cases or {}
+    if not c.get("ok"):
+        return ""
+    cur = b.get("process") or ""
+    opts = [("", "– Prozess wählen –")] + [(x["key"], f'{x.get("name") or x["key"]} (V{x.get("version")})')
+                                           for x in c.get("forms") or []]
+    if cur and cur not in {k for k, _ in opts}:
+        opts.append((cur, f"{cur} (kein öffentliches Startformular)"))
+    sel = "".join(f'<option value="{esc(k)}"{" selected" if k == cur else ""}>{esc(v)}</option>' for k, v in opts)
+    return (f'<label class="wb-edit-chip wb-form-queue">Startet den Prozess: '
+            f'<select data-wb-select="process">{sel}</select></label>')
+
+
+def b_process(ctx, b, first):
+    """Das Startformular eines Prozesses (§8): veröffentlicht ein Formular ohne Skript aus
+    der eingefrorenen Feldliste (`form`); im Editor die Wahl des Prozesses und die Felder,
+    wie sie die Vorgänge jetzt anbieten."""
+    btn_text = b.get("button_text") or ""
+    privacy = (' <a href="' + esc(page_href(ctx, "datenschutz")) + '">Datenschutz</a>') if ctx.has_privacy else ""
+    consent = ("Ich bin einverstanden, dass meine Angaben zur Bearbeitung meiner Anfrage gespeichert "
+               "werden." + privacy)
+    head = (heading(ctx, b.get("title"), "title", "Ihre Anfrage")
+            + field(ctx, "div", b.get("text"), "text", "Ein Satz, wozu das Formular dient (darf leer bleiben)",
+                    "wb-prose", False))
+    if ctx.edit:
+        spec = live_form(ctx, b) or b.get("form")
+        if spec:
+            boxes = "".join(
+                f'<div class="wb-fl"><span>{esc(f.get("label") or f["name"])}'
+                f'{"" if f.get("required") else " (freiwillig)"}</span><span class="wb-fake"></span></div>'
+                for f in spec.get("fields") or [])
+        else:
+            boxes = ('<p class="wb-edit-warn">Noch kein Prozess gewählt – die Felder kommen aus dem Prozess '
+                     '(App „Vorgänge“, Reiter „Prozesse“, ein Start mit Formular für Webseiten).</p>')
+        form = ('<div class="wb-form">' + boxes
+                + f'<p class="wb-consent"><span class="wb-fake wb-fake-box"></span> <span>{consent}</span></p>'
+                + '<span class="wb-btn">' + field(ctx, "span", btn_text, "button_text", "Absenden")
+                + '</span></div>'
+                + '<div class="wb-edit-thanks"><span>Nach dem Senden steht da:</span>'
+                + field(ctx, "div", b.get("thanks"), "thanks", "Danke! Ihre Anfrage ist angekommen.", "", False)
+                + '</div>' + process_chip(ctx, b) + queue_chip(ctx, b, "Der Vorgang beginnt im Eingang: "))
+    else:
+        spec = b.get("form") or {}
+        form = (f'<form class="wb-form" method="post" action="{PROCESS_ACTION}">'
+                f'<input type="hidden" name="p" value="{esc(ctx.slug)}">'
+                f'<input type="hidden" name="b" value="{esc(b["id"])}">'
+                '<div class="wb-hp" aria-hidden="true"><label>Bitte leer lassen '
+                '<input name="website" tabindex="-1" autocomplete="off"></label></div>'
+                + "".join(process_input(f) for f in spec.get("fields") or [])
+                + f'<label class="wb-consent"><input type="checkbox" name="consent" value="1" required> '
+                f'<span>{consent}</span></label>'
+                f'<button class="wb-btn" type="submit">{esc(btn_text or "Absenden")}</button></form>')
+    return '<div class="wb-wrap wb-narrow">' + head + form + "</div>"
+
+
 def items_of(ctx, b, need):
     """(Index, Eintrag) der Einträge, die erscheinen: im Editor alle, sonst die mit
     einem der Felder `need`."""
@@ -578,7 +673,7 @@ def b_news(ctx, b, first):
 
 RENDER = {"hero": b_hero, "text_image": b_text_image, "text": b_text, "cta": b_cta,
           "events": b_events, "cards": b_cards, "sponsors": b_sponsors, "contact": b_contact,
-          "form": b_form, "features": b_features, "gallery": b_gallery, "faq": b_faq, "pricing": b_pricing,
+          "form": b_form, "process": b_process, "features": b_features, "gallery": b_gallery, "faq": b_faq, "pricing": b_pricing,
           "hours": b_hours, "stats": b_stats, "quotes": b_quotes, "news": b_news}
 
 
@@ -673,6 +768,8 @@ def is_empty(b):
     """Ein Baustein ohne Text, Bild und Eintrag erscheint öffentlich nicht."""
     if b["type"] == "form" or (b["type"] == "quotes" and b.get("collect")):
         return False          # das Formular selbst ist der Inhalt
+    if b["type"] == "process":
+        return not (b.get("form") or {}).get("fields")     # ohne eingefrorene Felder kein Formular
     if b["type"] in ESSENTIAL:
         need = ESSENTIAL[b["type"]]
         return not any(any(it.get(k) for k in need) for it in b.get("items") or [])
@@ -754,7 +851,7 @@ def render_page(site, page, ctx, noindex=False):
         if not fn or (not ctx.edit and is_empty(b)):
             continue
         anchor = (' id="kontakt"' if b["type"] == "contact" else
-                  f' id="formular-{esc(b["id"])}"' if b["type"] == "form" else "")
+                  f' id="formular-{esc(b["id"])}"' if b["type"] in ("form", "process") else "")
         data = ""
         if ctx.edit:
             data = (f' data-wb-block="{esc(b["id"])}" data-wb-type="{esc(b["type"])}"'
@@ -953,6 +1050,28 @@ def checks(site, page, site_url="", cases=None):
             gone = [b["queue"] for b in forms if b.get("queue") and b["queue"] not in (cases.get("queues") or {})]
             out.append(("warn", f"Eingang „{gone[0]}“ gibt es nicht – Nachrichten landen im Standard-Eingang.")
                        if gone else ("ok", "Nachrichten aus dem Formular werden Vorgänge"))
+    procs = [b for b in page["blocks"] if b["type"] == "process"]
+    if procs and cases is not None:
+        known = {x.get("key"): x for x in cases.get("forms") or []} if cases.get("ok") else None
+        for b in procs:
+            if not b.get("process"):
+                out.append(("err", "Prozessformular ohne Prozess – es erscheint nicht auf der Seite."))
+            elif known is None:
+                out.append(("err" if not b.get("form") else "warn",
+                            "Die Vorgänge sind gerade nicht erreichbar – " + (
+                                "das Prozessformular erscheint erst, wenn sie es wieder sind."
+                                if not b.get("form") else "beim Veröffentlichen bleibt die bisherige Feldliste.")))
+            elif b["process"] not in known:
+                out.append(("err", f"Der Prozess „{b['process']}“ hat kein öffentliches Startformular (mehr) – "
+                                   "das Formular erscheint nach dem Veröffentlichen nicht."))
+            else:
+                x = known[b["process"]]
+                old = b.get("form") or {}
+                if old and old.get("version") != x.get("version"):
+                    out.append(("warn", f"„{x.get('name')}“ hat eine neue Version {x.get('version')} – bitte neu "
+                                        "veröffentlichen (die alte wird noch 30 Tage angenommen)."))
+                else:
+                    out.append(("ok", f"Das Formular startet den Prozess „{x.get('name') or x['key']}“"))
     voices = [b for b in page["blocks"] if b["type"] == "quotes" and b.get("collect")]
     if voices and cases is not None:
         if not cases.get("ok"):
@@ -967,7 +1086,7 @@ def checks(site, page, site_url="", cases=None):
         txt = " ".join((b.get("text") or "") + " " + (b.get("title") or "") for b in page["blocks"]).lower()
         if "stimme" not in txt and "bewertung" not in txt:
             out.append(("warn", "Besucher können Stimmen abgeben – die Datenschutzerklärung sollte das nennen."))
-    if page["slug"] == "datenschutz" and any(b["type"] == "form" for p in site["pages"] for b in p["blocks"]):
+    if page["slug"] == "datenschutz" and any(b["type"] in ("form", "process") for p in site["pages"] for b in p["blocks"]):
         txt = " ".join((b.get("text") or "") + " " + (b.get("title") or "") for b in page["blocks"])
         if "formular" not in txt.lower():
             out.append(("warn", "Die Seite hat ein Kontaktformular – die Datenschutzerklärung sollte es nennen."))
@@ -1108,7 +1227,7 @@ font-family:var(--fh);color:var(--p);line-height:1.1;margin-top:8px}.wb-pr-dots{
 .wb-news{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
 .wb-news-i{padding:26px;border-radius:var(--r);border:1px solid var(--line);background:var(--bg);color:var(--ink);height:100%}
 .wb-news-i time{display:block;font-size:.85rem;color:var(--a);font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
-.wb-form{display:grid;gap:14px;margin-top:8px}.wb-fl{display:grid;gap:4px;font-weight:600;font-size:.95rem}
+.wb-form{display:grid;gap:14px;margin-top:8px}.wb-help{font-weight:400;font-size:.85rem;color:var(--mut)}.wb-fl{display:grid;gap:4px;font-weight:600;font-size:.95rem}
 .wb-fl input,.wb-fl textarea,.wb-fl select{font:inherit;font-weight:400;padding:12px 14px;border:1px solid #cbd5e1;
 border-radius:10px;background:#fff;color:#0f172a;width:100%}.wb-fl input:focus,.wb-fl textarea:focus,.wb-fl select:focus{outline:3px solid
 color-mix(in srgb,var(--p) 35%,transparent);border-color:var(--p)}

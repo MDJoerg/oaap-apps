@@ -141,6 +141,23 @@ nicht im Store-Katalog.
   - Alle öffentlichen Antworten tragen `Content-Security-Policy: script-src 'none'; object-src
     'none'; base-uri 'none'` (D10), auch im Normalfall.
 
+- **Prozessformular (0.11.0, RFC-0152 Stufe 3):** Baustein `process` (`process` = Kennung
+  eines Prozesses der App „Vorgänge“, `queue` wie beim Formular). Die Liste der öffentlichen
+  Startformulare kommt mit `GET /platform/cases/submit` (`forms`, vorgaenge ab 0.29.0). Beim
+  Veröffentlichen (`publish`, nicht in einer Ausgabe) friert `forms.freeze_forms` je Baustein
+  die Feldliste ein (`form` = key, version, name, fields); sind die Vorgänge nicht erreichbar,
+  bleibt die bisherige, bietet der Prozess keins mehr an, fällt sie weg und der Baustein
+  erscheint nicht. Öffentlich ein Formular ohne Skript an `/_form/prozess`: Felder `f_<name>`
+  nach Typ (Text/Person: Zeile, über 200 Zeichen mehrzeilig; Zahl; Datum; Ja/Nein und
+  Auswahl/Einheit als Liste), Hilfetext, Pflicht. `forms.check_process` prüft vor, die
+  Vorgänge prüfen noch einmal; abgeschickt wird `{process, version, fields, title, body,
+  queue, object}`. Lehnen die Vorgänge ab (4xx), geht ein Rückfall ohne Prozess (Art Frage,
+  alle Angaben im Text); im Ausgang reist er als `_fallback` mit. Köder, Bremse, Einwilligung,
+  Test-Ausgabe wie beim Kontaktformular. Ampel: ohne Prozess rot, Prozess ohne Startformular
+  rot, neue Version gelb. In der Redaktion holt die Redaktion die Felder bei ihren Vorgängen,
+  die Ausgabe schickt an die ihres Mandanten: dort muss es denselben Prozess geben, sonst
+  greift der Rückfall.
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in
@@ -166,6 +183,7 @@ App den ersten Namen der Instanz. Für das Kontaktformular braucht der Mandant d
 ```
 py -3 test_webbau.py      # Normalfall
 py -3 test_redaktion.py   # Redaktion + zwei Ausgaben als echte Prozesse (RFC-0151)
+py -3 test_prozessformular.py   # Prozessformular (RFC-0152 Stufe 3)
 ```
 
 ## Offen (vor einem RFC)

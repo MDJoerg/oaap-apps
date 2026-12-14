@@ -23,6 +23,8 @@ Seit 0.10.0 zwei weitere Betriebsarten (RFC-0151, WEBBAU_MODE): `office` -- die 
 bearbeitet und schickt Fassungen an eine Test- und eine Produktiv-Ausgabe (webbau/office.py);
 `outlet` -- die Ausgabe nimmt sie über /_ausgabe/v1 an und liefert aus (webbau/outlet.py).
 Ohne Einstellung bleibt alles wie bisher (`single`).
+Seit 0.11.0 das Prozessformular (RFC-0152 Stufe 3): ein Baustein, der das öffentliche
+Startformular eines Prozesses der App „Vorgänge“ zeigt; /_form/prozess startet den Prozess.
 
 Nur Standardbibliothek plus appframe/ (Kopie aus lib/).
 """
@@ -43,7 +45,7 @@ from webbau import feeds, forms, indexnow, model, office, outlet, render, templa
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -341,6 +343,9 @@ def record_version(s, by):
 
 def publish(s, by):
     """„Veröffentlichen“: hier (single), an die erste Ausgabe (office), nie in einer Ausgabe."""
+    if MODE != "outlet" and any(b["type"] == "process" for pg in s["pages"] for b in pg["blocks"]):
+        # 0.11.0 (RFC-0152 D9): die Feldlisten der Prozessformulare jetzt holen und einfrieren
+        s = forms.freeze_forms(s, CASES.info(max_age=0))
     if MODE == "office":
         return office_publish(s, by)
     if MODE == "outlet":
@@ -799,16 +804,53 @@ class Handler(BaseHTTPRequestHandler):
                                     f"{e}\n\nIhre Eingaben sind noch da, wenn Sie im Browser zurückgehen.",
                                     "Zurück", back)
 
+    def process_send(self):
+        """0.11.0 (RFC-0152 Stufe 3): ein Startformular von der Seite -> ein Vorgang mit
+        Prozess. Köder, Bremse, Ausgang und Einwilligung wie beim Kontaktformular."""
+        site = load_published()
+        back = "/"
+        try:
+            if "application/x-www-form-urlencoded" not in (self.headers.get("Content-Type") or ""):
+                raise forms.Refused("Das Formular kam nicht vollständig an.")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > FORM_BODY_LIMIT:
+                raise forms.Refused("Die Angaben sind zu lang.")
+            raw = parse_qs(self.rfile.read(n).decode("utf-8", "replace"), keep_blank_values=True)
+            f = {k: v[0] for k, v in raw.items() if v}
+            page, block = forms.find_form(site, f.get("p", ""), f.get("b", ""), "process")
+            back = render.page_href(render.Ctx(), page["slug"]) + f"#formular-{block['id']}"
+            thanks = "/_form/danke?k=p&p=" + quote(page["slug"]) + "&b=" + quote(block["id"])
+            if f.get("website"):
+                return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
+            vals = forms.check_process(block.get("form"), f)
+            LIMITER.hit(self.sender())
+            if MODE == "outlet" and OUTLET.role() == "test":      # RFC-0151 D4
+                return self.send(303, "", extra={"Location": thanks + "&t=1", "Cache-Control": "no-store"})
+            case, fallback = forms.case_of_process(site, page, block, vals)
+            ok = CASES.submit(case, fallback)
+            print(f"Prozessformular {page['slug'] or '-'}/{block['id']} ({case['process']} "
+                  f"V{case['version']}): " + ("an die Vorgänge" if ok else "wartet im Ausgang"), flush=True)
+            return self.send(303, "", extra={"Location": thanks, "Cache-Control": "no-store"})
+        except forms.Refused as e:
+            code = 429 if isinstance(e, forms.Busy) else 400
+            return self.form_answer(code, site, "Das hat nicht geklappt",
+                                    f"{e}\n\nIhre Eingaben sind noch da, wenn Sie im Browser zurückgehen.",
+                                    "Zurück", back)
+
     def form_thanks(self):
         site = load_published()
         q = parse_qs(urlparse(self.path).query)
         voice = (q.get("k") or [""])[0] == "v"
+        proc = (q.get("k") or [""])[0] == "p"
         text = ("Danke für Ihre Stimme! Sie erscheint auf der Seite, sobald wir sie freigegeben haben." if voice
                 else "Danke! Ihre Nachricht ist angekommen.")
         back = "/"
         try:
             page, block = forms.find_form(site, (q.get("p") or [""])[0], (q.get("b") or [""])[0],
-                                          "quotes" if voice else "form")
+                                          "quotes" if voice else "process" if proc else "form")
             if not voice:
                 text = block.get("thanks") or "Danke! Ihre Nachricht ist angekommen. Wir melden uns bald."
             back = render.page_href(render.Ctx(), page["slug"])
@@ -953,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def all_checks(s):
         url = site_url()
-        cases = CASES.info() if any(b["type"] == "form" or (b["type"] == "quotes" and b.get("collect"))
+        cases = CASES.info() if any(b["type"] in ("form", "process") or (b["type"] == "quotes" and b.get("collect"))
                                     for pg in s["pages"] for b in pg["blocks"]) else None
         return {pg["slug"]: render.checks(s, pg, url, cases) for pg in s["pages"]}
 
@@ -967,6 +1009,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.form_send()
         if path == render.VOICE_ACTION:
             return self.voice_send()
+        if path == render.PROCESS_ACTION:
+            return self.process_send()
         if not path.startswith("/edit/api/"):
             return self.send(405, "", "text/plain; charset=utf-8", {"Allow": "GET, HEAD"})
         w = who(self.headers)

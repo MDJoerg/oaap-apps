@@ -206,7 +206,21 @@ Zugang zum Zwilling (oder wenn er nicht antwortet) gilt die Regel von Stufe 1,
 der Pfad nennt den Grund. Realm-Teams als Halter und ein Reiter im Portal
 folgen, wenn Apps Teams lesen können.
 
-Noch nicht: Startformular auf der Webseite (Stufe 3), Fristen, Diagramm und
+**Startformular auf der Webseite (seit 0.29.0, Stufe 3):** Ein Start mit
+`oaap:public="true"` und `oaap:writes` (dazu wahlweise `oaap:requires`) ist ein
+Startformular für Webseiten. Die Tür `/platform/cases/submit` nennt beim Lesen
+(GET, nur mit dem Schlüssel einer App) unter `forms` je Prozess die neueste
+Version mit ihrer Feldliste – nie das Modell; ein Feld vom Typ `unit` bekommt die
+Kürzel der Einheiten als Auswahl. Ein POST mit `process`, `version` und `fields`
+startet den Prozess: der Kontext kommt aus dem Formular (geprüft wie im Vorgang,
+ein Eintrag „Startformular der Webseite“), die Regeln danach laufen, der erste
+Schritt löst seine Rolle auf. Eine ältere Version wird noch 30 Tage nach der
+nächsten angenommen. Abgelehnt mit Grund (400): unbekannte Felder, fehlende
+Pflichtfelder, falscher Typ, unbekannte Einheit, ein Prozess ohne öffentliches
+Startformular, eine veraltete Version. Die Seite eines Prozesses sagt, ob er ein
+Startformular hat. Der Baustein dazu ist „Prozessformular“ in `webbau` ab 0.11.0.
+
+Noch nicht: Fristen, Diagramm und
 Prozessansicht (Stufe 4), parallele Gateways, Aufrufe und Service-Aufgaben
 (Stufen 4/5; das Hochladen lehnt sie bis dahin ab).
 

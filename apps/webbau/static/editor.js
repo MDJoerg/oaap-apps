@@ -140,7 +140,7 @@
   });
 
   // ----------------------------------------------------------- Palette
-  var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍",
+  var ICONS = {hero: "▀", text_image: "▤", text: "≡", events: "📅", cards: "👥", sponsors: "★", cta: "➜", contact: "✉", form: "✍", process: "⚙",
                features: "▦", gallery: "🖼", faq: "?", pricing: "€", hours: "🕑", stats: "#", quotes: "❝", news: "📰"};
   function renderPalette() {
     $("palette").innerHTML = BOOT.blocks.map(function (b) {

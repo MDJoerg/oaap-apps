@@ -117,6 +117,89 @@ def case_of(site, page, block, v):
             "object": {"kind": "webbau.form", "id": f"{page['slug'] or '-'}/{block['id']}"}}
 
 
+# ---------------------------------------------- Prozessformular (0.11.0, RFC-0152 Stufe 3)
+NUMBER_RE = re.compile(r"^-?\d+(?:[.,]\d+)?$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def check_process(form, fields):
+    """Felder f_<name> gegen die eingefrorene Feldliste -> {name: Wert} oder Refused.
+    Die Vorgänge prüfen noch einmal (D4); hier nur, damit der Besucher es gleich hört."""
+    if not form or not form.get("fields"):
+        raise Refused("Dieses Formular ist gerade nicht verfügbar. Bitte laden Sie die Seite neu.")
+    out = []
+    vals = {}
+    for f in form["fields"]:
+        label = f.get("label") or f["name"]
+        v = (fields.get("f_" + f["name"]) or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        t = f.get("type")
+        if not v:
+            if f.get("required"):
+                out.append(f"Bitte füllen Sie „{label}“ aus.")
+            continue
+        if t in ("text", "person", "unit") and len(v) > int(f.get("max") or 200):
+            out.append(f"„{label}“ ist zu lang (höchstens {f.get('max') or 200} Zeichen).")
+        elif t == "number":
+            if not NUMBER_RE.match(v):
+                out.append(f"„{label}“: bitte eine Zahl.")
+            v = v.replace(",", ".")
+        elif t == "date" and not DATE_RE.match(v):
+            out.append(f"„{label}“: bitte ein Datum.")
+        elif t == "yesno" and v not in ("ja", "nein"):
+            out.append(f"„{label}“: bitte Ja oder Nein.")
+        elif t in ("choice", "unit") and f.get("choices") and v not in f["choices"]:
+            out.append(f"„{label}“: bitte einen der angebotenen Werte wählen.")
+        if t not in ("text", "person"):
+            v = " ".join(v.split())
+        vals[f["name"]] = v
+    if out:
+        raise Refused(" ".join(out))
+    if fields.get("consent") != "1":
+        raise Refused("Bitte stimmen Sie zu, dass wir Ihre Angaben zur Bearbeitung speichern.")
+    text = " ".join(v for v in vals.values())
+    if len(re.findall(r"https?://|www\.", text, re.I)) > LINKS_MAX:
+        raise Refused(f"Bitte höchstens {LINKS_MAX} Links.")
+    return vals
+
+
+def case_of_process(site, page, block, vals):
+    """(Vorgang mit Prozess, Rückfall ohne Prozess). Der Rückfall geht an die Vorgänge, wenn
+    sie den Prozess ablehnen (Version veraltet, Einheit gelöscht …) -- verloren geht nichts."""
+    form = block["form"]
+    where = page["title"] if page["slug"] else "Startseite"
+    first = next((vals[f["name"]] for f in form["fields"]
+                  if f.get("type") in ("text", "person") and vals.get(f["name"])), "")
+    title = f"{form.get('name') or form['key']} über die Webseite" + (f": {first}" if first else "")
+    lines = [f"Über das Prozessformular der Webseite (Seite „{where}“).", ""]
+    for f in form["fields"]:
+        if f["name"] in vals:
+            lines.append(f"{f.get('label') or f['name']}: {vals[f['name']]}")
+    obj = {"kind": "webbau.process", "id": f"{page['slug'] or '-'}/{block['id']}"}
+    case = {"process": form["key"], "version": form.get("version"), "fields": vals,
+            "title": title[:200], "body": "\n".join(lines), "queue": block.get("queue") or "", "object": obj}
+    fallback = {"kind": "question", "title": title[:200], "queue": block.get("queue") or "", "object": obj,
+                "body": "\n".join(lines + ["", f"Der Prozess „{form['key']}“ (Version {form.get('version')}) "
+                                            "hat das Formular nicht angenommen; darum ein Vorgang ohne Prozess."])}
+    return case, fallback
+
+
+def freeze_forms(site, info):
+    """Beim Veröffentlichen (D9): je Prozessformular die Feldliste, wie die Vorgänge sie
+    jetzt anbieten, in den Baustein (`form`). Sind die Vorgänge nicht erreichbar, bleibt
+    die bisherige; bietet der Prozess kein Startformular mehr an, fällt sie weg (das
+    Formular erscheint dann nicht). Gibt eine Kopie zurück."""
+    import copy
+    s = copy.deepcopy(site)
+    known = {x.get("key"): x for x in info.get("forms") or []} if info.get("ok") else None
+    for p in s.get("pages") or []:
+        for b in p["blocks"]:
+            if b.get("type") != "process" or known is None:
+                continue
+            x = known.get(b.get("process") or "")
+            b["form"] = ({k: x.get(k) for k in ("key", "version", "name", "fields")} if x else None)
+    return s
+
+
 # ------------------------------------------------------------------ Stimmen (0.7.0)
 VOICES_MAX = 200
 
@@ -257,7 +340,9 @@ class Cases:
                 try:
                     j = self._call()
                     v = {"ok": True, "default": j.get("default") or "",
-                         "queues": {q["id"]: q.get("title") or q["id"] for q in j.get("queues") or []}}
+                         "queues": {q["id"]: q.get("title") or q["id"] for q in j.get("queues") or []},
+                         # 0.11.0: die öffentlichen Startformulare (vorgaenge ab 0.29.0)
+                         "forms": [x for x in j.get("forms") or [] if isinstance(x, dict) and x.get("key")]}
                 except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
                     code = getattr(e, "code", None)
                     v = {"ok": False, "why": "Die Vorgänge sind gerade nicht erreichbar"
@@ -265,14 +350,21 @@ class Cases:
             self._info = {"at": now, "v": v}
         return dict(v, waiting=self.waiting())
 
-    def submit(self, case):
-        """True = als Vorgang angelegt, False = wartet im Ausgang."""
+    def submit(self, case, fallback=None):
+        """True = als Vorgang angelegt, False = wartet im Ausgang. `fallback` (0.11.0): der
+        Vorgang ohne Prozess, falls die Vorgänge den mit Prozess ablehnen."""
         if self.enabled:
             try:
                 self._call(case)
                 return True
             except urllib.error.HTTPError as e:
-                if 400 <= e.code < 500 and e.code not in (403, 404, 408, 429):
+                if fallback and 400 <= e.code < 500 and e.code not in (403, 404, 408, 429):
+                    try:
+                        self._call(fallback)
+                        return True
+                    except (urllib.error.URLError, OSError, ValueError):
+                        pass
+                elif 400 <= e.code < 500 and e.code not in (403, 404, 408, 429):
                     # Die Tür lehnt den Inhalt ab (z. B. Eingang falsch geschrieben):
                     # einmal in den Standard-Eingang, sonst warten.
                     if case.get("queue"):
@@ -283,7 +375,7 @@ class Cases:
                             pass
             except (urllib.error.URLError, OSError, ValueError):
                 pass
-        self.park(case)
+        self.park(dict(case, _fallback=fallback) if fallback else case)
         return False
 
     # ---------------------------------------------------------- Ausgang
@@ -321,12 +413,13 @@ class Cases:
                 try:
                     with open(path, encoding="utf-8") as f:
                         case = json.load(f)
+                    fallback = case.pop("_fallback", None)
                     self._call(case)
                 except urllib.error.HTTPError as e:
                     if e.code != 400:
                         break
                     try:
-                        self._call(dict(case, queue=""))
+                        self._call(fallback or dict(case, queue=""))
                     except urllib.error.HTTPError as e2:
                         if e2.code != 400:
                             break

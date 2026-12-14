@@ -305,6 +305,16 @@ def parse(data):
                 s["interrupting"] = el.get("cancelActivity", "true") == "true"
         if kind == "start":
             s["public"] = a.get("public") == "true"
+            # Stufe 3 (§8): die Felder des Startformulars, wie bei einer Aufgabe
+            s["writes"] = a.get("writes", "").split()
+            s["requires"] = a.get("requires", "").split()
+            for k in ("writes", "requires"):
+                for n in s[k]:
+                    if n not in names:
+                        bad.append(f"{eid}: {k} nennt das unbekannte Feld {n!r}")
+            for n in s["requires"]:
+                if n not in s["writes"]:
+                    bad.append(f"{eid}: requires nennt {n!r}, das das Startformular nicht schreibt")
         if kind == "task":
             s["role_own"] = a.get("role", "")[:80]
             s["writes"] = a.get("writes", "").split()
@@ -381,6 +391,22 @@ def check_values(model, values, allowed, units=None):
             if v and v not in units:
                 errs.append(f"{f['label']}: die Einheit „{v}“ gibt es nicht")
     return vals, errs
+
+
+def start_form(model):
+    """Stufe 3 (§8, D9): das Startformular für eine Webseite -- nur wenn der Start
+    `oaap:public="true"` trägt und Felder schreibt. -> None oder die Feldliste
+    (je Feld: name, type, label, description, required, max/choices); das Modell
+    selbst sieht die Seite nie."""
+    s = model["steps"][model["start"]]
+    if not (s.get("public") and s.get("writes")):
+        return None
+    out = []
+    for n in s["writes"]:
+        f = dict(field(model, n))
+        f["required"] = n in s.get("requires", ())
+        out.append(f)
+    return out
 
 
 def missing(model, step, context):

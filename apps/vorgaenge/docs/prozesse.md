@@ -62,6 +62,24 @@ sich Einheiten oder Halter, drückt die Leitung **Zuordnung neu prüfen**. Ein F
 
 Die Einheiten liegen im Zwilling des Mandanten und sind dort auch für andere Apps lesbar.
 
+## Startformular auf der Webseite
+
+Ein Prozess kann auf einer Webseite beginnen, die mit dem **Webbaukasten** gebaut ist.
+Dafür steht am Start im Modell `oaap:public="true"` und, welche Felder das Formular hat:
+`oaap:writes` (und die Pflichtfelder in `oaap:requires`). Die Seite des Prozesses zeigt
+dann „Startformular für Webseiten: ja“.
+
+Im Webbaukasten wählt die Administration im Baustein **Prozessformular** den Prozess. Beim
+Veröffentlichen holt die Seite die Felder (ein Feld vom Typ `unit` als Auswahl der
+Einheiten); das Modell selbst sieht sie nie. Was ein Besucher abschickt, wird ein Vorgang:
+der Prozess beginnt mit den Feldern aus dem Formular, Regeln danach laufen sofort, und der
+erste Schritt findet seine Halter wie oben. Im Verlauf steht „Startformular der Webseite“.
+
+Kommt eine neue Version des Prozesses, nimmt der Vorgang Formulare der alten noch 30 Tage
+an; der Webbaukasten zeigt gelb, bis neu veröffentlicht ist. Lehnt der Prozess ein
+Formular ab, geht es als Vorgang ohne Prozess mit allen Angaben in den Eingang – verloren
+geht nichts.
+
 ## Versionen
 
 Jedes Hochladen ist eine neue Version, die sich nicht mehr ändert. Neue Vorgänge nehmen
@@ -78,6 +96,7 @@ Die OAAP-Angaben stehen im Namensraum `xmlns:oaap="urn:oaap:bpmn:1"`.
 | Aufgabe oder Bahn (Lane) | `oaap:role` | wer den Schritt tut; steht nichts an der Aufgabe, gilt die Rolle ihrer Bahn |
 | Aufgabe | `oaap:unitField` | das Feld (Typ `unit`), dessen Einheit die Halter der Rolle bestimmt |
 | Aufgabe | `oaap:writes`, `oaap:requires` | Felder des Formulars, Pflichtfelder (Namen mit Leerzeichen getrennt) |
+| Start | `oaap:public="true"` mit `oaap:writes`, `oaap:requires` | Startformular für Webseiten (Baustein „Prozessformular“ im Webbaukasten) |
 | Aufgabe | `oaap:prompt` | Hinweis für die Bearbeitenden |
 | Aufgabe | `oaap:deadline` | Frist als ISO-Dauer, z. B. `P2D` (wird angezeigt, wirkt später) |
 | Entscheidung (exklusives Gateway) | `oaap:question` | die Frage an die Leitung |

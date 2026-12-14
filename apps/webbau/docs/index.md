@@ -126,6 +126,23 @@ die Nachricht in seiner Arbeitsliste und antwortet dem Besucher per E-Mail.
 - Gegen Werbung und Programme ist das Formular gebremst: ein unsichtbares Köderfeld, wenige
   Nachrichten je Absender, höchstens drei Links.
 
+## Prozessformular
+
+Der Baustein **Prozessformular** startet einen Prozess der App „Vorgänge“, etwa „Angebot
+anfragen“ mit Name, Budget und Standort. Welche Felder er hat, legt der Prozess fest, nicht
+die Seite.
+
+- Im Baustein wählen Sie den Prozess (angeboten werden die mit einem Startformular für
+  Webseiten) und den Eingang, in dem der Vorgang beginnt. Im Editor sehen Sie die Felder.
+- Beim **Veröffentlichen** holt die Seite die aktuelle Feldliste. Ändert sich der Prozess
+  später, zeigt die Ampel gelb: bitte neu veröffentlichen (die alte Fassung wird noch 30
+  Tage angenommen).
+- Was ein Besucher abschickt, wird ein Vorgang, in dem der Prozess mit diesen Angaben
+  beginnt. Lehnt der Prozess es ab, kommt es als Vorgang ohne Prozess an; ist die App
+  „Vorgänge“ nicht erreichbar, wartet es und wird nachgereicht.
+- Zustimmung, Köderfeld und Bremse wie beim Kontaktformular; nennen Sie das Formular in der
+  Datenschutzerklärung.
+
 ## Stimmen und Sterne
 
 Im Baustein **Stimmen** zeigen Sie, was andere über Sie sagen – auf Wunsch mit 1 bis 5

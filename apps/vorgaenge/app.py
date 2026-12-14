@@ -73,7 +73,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -1216,7 +1216,55 @@ class Handler(BaseHTTPRequestHandler):
                                             "Schlüssel (OAAP_CASES_KEY)."})
         return self.json(200, {"default": DEFAULT_QUEUE,
                                "queues": [{"id": q["id"], "title": q.get("title") or q["id"]}
-                                          for q in self.store.queues()]})
+                                          for q in self.store.queues()],
+                               "forms": self.public_forms()})
+
+    def public_forms(self):
+        """0.29.0 (RFC-0152 Stufe 3, §8): die öffentlichen Startformulare -- nur die
+        Feldliste, nie das Modell. Ein Feld vom Typ Einheit bekommt die Kürzel als Auswahl,
+        wie sie jetzt sind (die Seite friert sie beim Veröffentlichen ein)."""
+        forms = self.store.public_forms()
+        codes = None
+        if any(f["type"] == "unit" for x in forms for f in x["fields"]) and self.store.org:
+            units, _ = self.store.org.try_units()
+            codes = sorted(u["code"] for u in units) if units is not None else None
+        for x in forms:
+            for f in x["fields"]:
+                if f["type"] == "unit" and codes:
+                    f["choices"] = codes
+        return forms
+
+    def start_submit(self, doc, src, queue):
+        """Stufe 3: ein Startformular von der Webseite -> ein Vorgang mit Prozess, dem
+        Kontext aus dem Formular und dem ersten Schritt aufgelöst. Dieselbe Prüfung wie
+        im Vorgang (D4); was die Seite schickt, ist Text von außen (§11)."""
+        key = str(doc.get("process") or "")
+        version = self.store.start_version(key, doc.get("version"))
+        pm = self.store.process(key, version)
+        fields = prozess.start_form(pm["model"]) if pm else None
+        if not fields:
+            raise Refused("Dieser Prozess hat kein öffentliches Startformular.")
+        given = doc.get("fields")
+        if not isinstance(given, dict):
+            raise Refused("fields: ein Objekt Feld → Wert.")
+        names = [f["name"] for f in fields]
+        unknown = sorted(k for k in given if k not in names)
+        if unknown:
+            raise Refused("Unbekannte Felder: " + ", ".join(unknown))
+        vals, errs = prozess.check_values(pm["model"], given, names, self.store._codes())
+        for f in fields:
+            if f["required"] and (f["type"] != "yesno" and not vals.get(f["name"])
+                                  or f["type"] == "yesno" and given.get(f["name"]) in (None, "")):
+                errs.append(f"{f['label']}: bitte ausfüllen")
+        if errs:
+            raise Refused("; ".join(errs))
+        title = str(doc.get("title") or "").strip() or f"{pm['name']} über die Webseite"
+        return self.store.create(
+            kind="question", title=title[:200], body=str(doc.get("body") or ""),
+            reporter=f"app:{src['instance']}", reporter_name=f"Webseite ({src.get('app') or src['instance']})",
+            queue=queue, obj=doc.get("object"),
+            attested=dict(src, submitted_by=f"app:{src['instance']}"),
+            process=key, version=version, start=vals)
 
     def backend_submit(self):
         """Nur der Maschinenprinzipal DER Instanz, aus der das Gateway die
@@ -1249,6 +1297,12 @@ class Handler(BaseHTTPRequestHandler):
             # 0.25.0: einen unbekannten Eingang nicht still ersetzen, sondern sagen
             asked = str(doc.get("queue") or DEFAULT_QUEUE)
             used = asked if self.store.queue(asked) else DEFAULT_QUEUE
+            if doc.get("process"):
+                made = self.start_submit(doc, src, used)
+                print(f"case {made['number']} from start form {doc.get('process')} of {src['instance']}",
+                      flush=True)
+                return self.json(201, {"ok": True, "number": made["number"], "id": made["id"], "queue": used,
+                                       "process": doc.get("process")})
             made = self.store.create(
                 kind=doc.get("kind") or "internal", title=doc.get("title"),
                 body=doc.get("body") or "",
@@ -2170,8 +2224,19 @@ Betreff und Text.</p>
             f"<td>{esc(v['published_by_name'])}</td><td class=oaap-minor><code>{esc(v['sha256'][:12])}</code></td>"
             f"<td><a href='/prozess/{quote(key)}/{v['version']}.bpmn'>BPMN</a></td></tr>"
             for v in self.store.process_versions(key))
+        sf = prozess.start_form(m)
+        start = m["steps"][m["start"]]
+        if sf:
+            snote = ("<p>Startformular für Webseiten: <b>ja</b> – Felder "
+                     + esc(", ".join(f["label"] + (" *" if f["required"] else "") for f in sf))
+                     + ". Im Webbaukasten als Baustein „Prozessformular“ wählbar.</p>")
+        elif start.get("public"):
+            snote = ("<p class=muted>Der Start ist öffentlich, schreibt aber keine Felder "
+                     "(<code>oaap:writes</code> am Start) – kein Formular für Webseiten.</p>")
+        else:
+            snote = ""
         body = (note + f"<p class=muted>Kennung <code>{esc(key)}</code> · neueste Version {pv['version']}</p>"
-                "<h2>Felder des Kontexts</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr>"
+                + snote + "<h2>Felder des Kontexts</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr>"
                 "<th>Feld</th><th>Bezeichnung</th><th>Typ</th><th>Beschreibung</th></tr></thead><tbody>"
                 + fields + "</tbody></table></div>"
                 "<h2>Schritte</h2><div class=oaap-tablewrap><table class=oaap-table><thead><tr><th>Schritt</th>"

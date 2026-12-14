@@ -102,6 +102,12 @@ BLOCKS = {
     "form": {"label": "Kontaktformular", "hint": "Nachricht wird ein Vorgang",
              "fields": {"title": "line", "text": "text", "button_text": "line", "thanks": "text",
                         "queue": "queue"}},
+    # 0.11.0 (RFC-0152 Stufe 3): das Startformular eines Prozesses der App „Vorgänge“.
+    # `process` = Kennung; die Feldliste holt die App beim Veröffentlichen und friert sie
+    # im veröffentlichten Baustein ein (`form`), die Seite sieht das Modell nie.
+    "process": {"label": "Prozessformular", "hint": "Startet einen Prozess der Vorgänge",
+                "fields": {"title": "line", "text": "text", "button_text": "line", "thanks": "text",
+                           "process": "process", "queue": "queue"}},
 }
 CHOICES = {"image_side": ("right", "left")}
 # 0.5.0: Ansichten je Baustein (Odoo „Optionen“), die erste ist der Standard.
@@ -128,6 +134,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 IMG_RE = re.compile(r"^[a-f0-9]{16}(?:-s)?\.(?:webp|jpg|png)$")
 QUEUE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # wie QUEUE_ID in vorgaenge
+PROCESS_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")   # wie prozess.KEY in vorgaenge
 VERIFY_RE = re.compile(r"^[A-Za-z0-9_-]{8,100}$")
 
 # 0.6.0 Sichtbarkeit: wer die Seite finden und lesen darf. Gilt ab dem nächsten
@@ -175,6 +182,9 @@ def new_block(kind):
     if kind == "form":       # sofort brauchbar, alles bleibt änderbar
         b.update(title="Schreiben Sie uns", button_text="Nachricht senden",
                  thanks="Danke! Ihre Nachricht ist angekommen. Wir melden uns bald.")
+    if kind == "process":
+        b.update(title="Ihre Anfrage", button_text="Absenden",
+                 thanks="Danke! Ihre Anfrage ist angekommen und wird bearbeitet.")
     return b
 
 
@@ -288,6 +298,13 @@ def clean_stars(v):
     return v
 
 
+def clean_process(v):
+    v = clean_line(v)
+    if v and not PROCESS_RE.match(v):
+        raise OpError("Unbekannter Prozess.")
+    return v
+
+
 def clean_queue(v):
     v = clean_line(v)
     if v and not QUEUE_RE.match(v):
@@ -296,7 +313,7 @@ def clean_queue(v):
 
 
 CLEAN = {"line": clean_line, "text": clean_text, "link": clean_link, "date": clean_date,
-         "image": clean_image, "queue": clean_queue, "flag": clean_flag, "stars": clean_stars}
+         "image": clean_image, "queue": clean_queue, "process": clean_process, "flag": clean_flag, "stars": clean_stars}
 
 
 # --------------------------------------------------------------- Zugriff

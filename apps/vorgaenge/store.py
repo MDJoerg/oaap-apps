@@ -14,6 +14,7 @@ Server zu starten:
   des Gateways; was der Browser schickt, steht getrennt daneben
   (`tech.browser`) und kann die beglaubigten nie ueberschreiben.
 """
+import calendar
 import hashlib
 import json
 import random
@@ -588,7 +589,7 @@ class Store:
     def create(self, *, kind, title, body, reporter, reporter_name,
                queue=DEFAULT_QUEUE, obj=None, attested=None, browser=None,
                allowed_kinds=KINDS, asserted=None, subkind=None, fields=None,
-               delivered=None, process=None):
+               delivered=None, process=None, version=None, start=None):
         """Legt einen Vorgang an. `attested` kommt vom Gateway (oder, fuer
         einen in der App angelegten Vorgang, von der App selbst), `browser`
         vom Client -- getrennt gespeichert, Client-Felder gefiltert."""
@@ -623,9 +624,11 @@ class Store:
             # und statt freier Felder wächst der getypte Kontext
             if sub:
                 raise Refused("Ein Vorgang hat entweder einen Prozess oder freie Felder.")
-            pm = self.process(process)
+            pm = self.process(process, version)
             if not pm:
                 raise Refused("Diesen Prozess gibt es nicht.")
+            if start and not prozess.start_form(pm["model"]):
+                raise Refused("Dieser Prozess hat kein öffentliches Startformular.")
             tech["subkind"] = pm["key"]
             tech["context"] = {}
             tech["process"] = {"key": pm["key"], "version": pm["version"], "name": pm["name"],
@@ -654,7 +657,12 @@ class Store:
                         {"queue": queue})
             if pm:
                 st = dict(tech["process"])
-                self._go(cid, "new", pm["model"], st, {}, pm["model"]["start"], None,
+                ctx = {}
+                if start:
+                    # Stufe 3: was das Startformular schrieb, ein Eintrag wie jede Änderung
+                    self._write_context(cid, ctx, start, pm["model"]["start"], reporter, reporter_name,
+                                        "Startformular der Webseite")
+                self._go(cid, "new", pm["model"], st, ctx, pm["model"]["start"], None,
                          reporter, reporter_name)
             self._first_responder(cid, queue)
         return {"id": cid, "number": number}
@@ -1810,6 +1818,46 @@ class Store:
                     "SELECT COUNT(*) FROM cases WHERE json_extract(tech, '$.process.key')=? "
                     "AND status NOT IN ('closed', 'rejected')", (r["key"],)).fetchone()[0]
         return rows
+
+    START_GRACE_DAYS = 30
+
+    def public_forms(self):
+        """Stufe 3 (§8): je Kennung die neueste Version mit öffentlichem Startformular,
+        nur die Feldliste -- für die Tür, die `webbau` beim Veröffentlichen fragt."""
+        out = []
+        for r in self.processes():
+            pm = self.process(r["key"])
+            fields = prozess.start_form(pm["model"]) if pm else None
+            if fields:
+                out.append({"key": pm["key"], "version": pm["version"], "name": pm["name"],
+                            "fields": fields})
+        return out
+
+    def start_version(self, key, version):
+        """D9: die Version, gegen die ein Startformular abgeschickt wurde. Die neueste
+        immer; eine ältere noch 30 Tage, nachdem die nächste veröffentlicht wurde (die
+        Seite ist vielleicht noch nicht neu veröffentlicht). -> Version oder Refused."""
+        try:
+            version = int(version)
+        except (TypeError, ValueError):
+            raise Refused("version: eine Zahl.")
+        with self.lock:
+            rows = self.db.execute("SELECT version, published FROM processes WHERE key=? ORDER BY version",
+                                   (key,)).fetchall()
+        known = [r["version"] for r in rows]
+        if version not in known:
+            raise Refused("Diese Version des Prozesses gibt es nicht.")
+        if version == known[-1]:
+            return version
+        nxt = next(r["published"] for r in rows if r["version"] > version)
+        try:
+            since = calendar.timegm(time.strptime(nxt[:19], "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            raise Refused("Diese Version des Formulars ist veraltet.")
+        if time.time() - since > self.START_GRACE_DAYS * 86400:
+            raise Refused("Diese Version des Formulars ist veraltet (seit mehr als "
+                          f"{self.START_GRACE_DAYS} Tagen gibt es eine neuere).")
+        return version
 
     def process_versions(self, key):
         with self.lock:
