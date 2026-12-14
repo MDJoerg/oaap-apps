@@ -24,6 +24,7 @@ import time
 import uuid
 from urllib.parse import unquote
 
+import einheiten
 import prozess
 
 KINDS = ("bug", "question", "idea", "change", "internal")
@@ -231,6 +232,9 @@ class Store:
         # 0.20.0 (RFC-0127 Stufe 1.5): nur mit OAAP_EVENTS_KEY füllt sich der
         # Ereignis-Ausgang -- ohne Schlüssel gibt es auf diesem Knoten keine Ereignisse
         self.events = bool(events)
+        # 0.28.0 (RFC-0152 Stufe 2): die Einheiten (einheiten.Source) -- None = Rollen
+        # lösen sich wie in Stufe 1 in den Bereich auf
+        self.org = None
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -321,6 +325,11 @@ class Store:
             self.db.execute("CREATE TABLE IF NOT EXISTS involved (case_id TEXT NOT NULL, "
                             "uid TEXT NOT NULL, role TEXT NOT NULL, since TEXT NOT NULL, "
                             "PRIMARY KEY (case_id, uid, role))")
+            # 0.28.0 (RFC-0152 Stufe 2, Weg 1): wer eine Rolle für eine Einheit hält --
+            # eine Person oder ein Bereich; die Einheit ist die id im Zwilling
+            self.db.execute("CREATE TABLE IF NOT EXISTS role_holders (unit TEXT NOT NULL, "
+                            "role TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, "
+                            "by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (unit, role, kind, ref))")
             # 0.2.0 (RFC-0061 §5): Partner, Uebergaben in beide Richtungen,
             # und der Ausgang, aus dem bis zur Quittung wiederholt wird.
             self.db.executescript("""
@@ -1882,12 +1891,96 @@ class Store:
                 self._entry(cid, "system", "Prozess", "status", f"Der Prozess ist am Ende „{s['name']}“.",
                             {"from": status, "to": "closed", "by": "process"})
             return at
+        res = self._assign(cid, model, s, ctx)
+        if res:
+            st["assign"] = res
+        else:
+            st.pop("assign", None)
         self._save(cid, tech, st, ctx)
         word = "wartet auf die Leitung" if s["kind"] == "decision" else (
-            f"Rolle {s.get('role') or '–'}" if s["kind"] == "task" else prozess.KIND_WORD.get(s["kind"], ""))
+            f"Rolle {res['path'] if res else s.get('role') or '–'}" if s["kind"] == "task"
+            else prozess.KIND_WORD.get(s["kind"], ""))
         self._entry(cid, "system", "Prozess", "step", f"{s['name']} ({word})",
-                    {"step": at, "event": "started"}, internal=True)
+                    {"step": at, "event": "started",
+                     **({"assign": {k: res[k] for k in ("role", "unit", "via", "at")}} if res else {})},
+                    internal=True)
         return at
+
+    # ------------------------------------------- Rollen nach Einheit (0.28.0, Stufe 2)
+    def _assign(self, cid, model, s, ctx):
+        """In der Sperre: die Rolle einer Aufgabe nach Einheit auflösen (§5). Nur für eine
+        Aufgabe mit Rolle UND `oaap:unitField`; sonst None (Stufe 1: der Bereich). Die
+        Halter lesen den Vorgang: ein Bereich als Beobachter, eine Person als Beteiligte."""
+        if not (self.org and s.get("kind") == "task" and s.get("role") and s.get("unit_field")):
+            return None
+        units, err = self.org.try_units()
+        q = self.db.execute("SELECT c.queue, COALESCE(q.title, c.queue) AS title FROM cases c "
+                            "LEFT JOIN queues q ON q.id = c.queue WHERE c.id=?", (cid,)).fetchone()
+        people = self.db.execute("SELECT COUNT(*) FROM queue_members WHERE queue=?",
+                                 (q["queue"],)).fetchone()[0]
+        holders = self._holders_of(s["role"])
+        fd = prozess.field(model, s["unit_field"]) or {}
+        res = einheiten.resolve(s["role"], str(ctx.get(s["unit_field"]) or "").strip(), units, holders,
+                                q["queue"], q["title"], people, fd.get("label", ""), err)
+        if res["via"] == "unit":
+            for h in res["holders"]:
+                if h["kind"] == "queue" and h["ref"] != q["queue"]:
+                    self.db.execute("INSERT OR IGNORE INTO observers VALUES (?,?)", (cid, h["ref"]))
+                elif h["kind"] == "person":
+                    self.db.execute("INSERT OR IGNORE INTO involved VALUES (?,?,?,?)",
+                                    (cid, h["ref"], "holder", _now()))
+        return res
+
+    def _holders_of(self, role=None):
+        sql = ("SELECT h.unit, h.role, h.kind, h.ref, h.by, h.at, "
+               "CASE h.kind WHEN 'person' THEN COALESCE(p.name, h.ref) ELSE COALESCE(q.title, h.ref) END AS name "
+               "FROM role_holders h LEFT JOIN people p ON h.kind='person' AND p.uid=h.ref "
+               "LEFT JOIN queues q ON h.kind='queue' AND q.id=h.ref")
+        args = ()
+        if role is not None:
+            sql, args = sql + " WHERE h.role=?", (role,)
+        return [dict(r) for r in self.db.execute(sql + " ORDER BY h.role, name", args)]
+
+    def holders(self):
+        with self.lock:
+            return self._holders_of()
+
+    def add_holder(self, unit, role, kind, ref, actor):
+        role = (role or "").strip()
+        if not prozess.ROLE.match(role):
+            raise Refused("Rolle: Buchstaben, Ziffern, Bindestrich, Punkt oder Unterstrich, höchstens 80 Zeichen.")
+        if kind not in ("person", "queue"):
+            raise Refused("Halter ist eine Person oder ein Bereich.")
+        if not unit:
+            raise Refused("Bitte eine Einheit wählen.")
+        with self.lock, self.db:
+            table, col = ("people", "uid") if kind == "person" else ("queues", "id")
+            if not self.db.execute(f"SELECT 1 FROM {table} WHERE {col}=?", (ref,)).fetchone():
+                raise Refused("Diese Person hat die App noch nie geöffnet." if kind == "person"
+                              else "Diesen Bereich gibt es nicht.")
+            self.db.execute("INSERT OR IGNORE INTO role_holders VALUES (?,?,?,?,?,?)",
+                            (unit, role, kind, ref, actor, _now()))
+
+    def remove_holder(self, unit, role, kind, ref):
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM role_holders WHERE unit=? AND role=? AND kind=? AND ref=?",
+                            (unit, role, kind, ref))
+
+    def step_reassign(self, c, actor, actor_name):
+        """Die Leitung lässt die Rolle des jetzigen Schritts neu auflösen -- nach einer
+        Änderung der Halter oder der Einheiten. Ein Eintrag mit dem neuen Pfad."""
+        with self.lock, self.db:
+            _, tech, st, ctx, model = self._case_process(c, None)
+            s = model["steps"].get(st.get("at")) or {}
+            res = self._assign(c["id"], model, s, ctx)
+            if not res:
+                raise Refused("Dieser Schritt hat keine Rolle nach Einheit.")
+            st["assign"] = res
+            self._save(c["id"], tech, st, ctx)
+            self._entry(c["id"], actor, actor_name, "step", f"{s['name']} neu zugeordnet: {res['path']}",
+                        {"step": s["id"], "event": "assigned",
+                         "assign": {k: res[k] for k in ("role", "unit", "via", "at")}}, internal=True)
+            return res
 
     def _working(self, cid, status, actor, actor_name):
         """Wer einen Schritt abschließt oder entscheidet, arbeitet: neu/Klärung -> in Arbeit."""
@@ -1907,6 +2000,11 @@ class Store:
                     {"step": step, "changes": changes}, internal=True)
         return True
 
+    def _codes(self):
+        """Die Kürzel der Einheiten für die Prüfung eines Felds vom Typ unit -- None, wenn
+        es keine Einheiten gibt oder sie gerade nicht lesbar sind (dann Text wie Stufe 1)."""
+        return self.org.codes() if self.org else None
+
     def step_save(self, c, step, values, actor, actor_name, complete=False, partial=False):
         """Das Formular einer Aufgabe: speichern, und mit `complete` abschließen.
         Nur Felder aus `writes`; abschließen nur mit allen `requires`. `partial` (der Chat,
@@ -1917,7 +2015,7 @@ class Store:
             s = model["steps"][step]
             if s["kind"] != "task":
                 raise Refused("Dieser Schritt ist keine Aufgabe.")
-            vals, errs = prozess.check_values(model, values, s["writes"])
+            vals, errs = prozess.check_values(model, values, s["writes"], self._codes())
             if errs:
                 raise Refused("Bitte prüfen: " + "; ".join(errs))
             if partial:
@@ -1967,12 +2065,22 @@ class Store:
             _, tech, st, ctx, model = self._case_process(c, None)
             if not prozess.field(model, name):
                 raise Refused("Dieses Feld hat der Prozess nicht.")
-            vals, errs = prozess.check_values(model, {name: value}, [name])
+            vals, errs = prozess.check_values(model, {name: value}, [name], self._codes())
             if errs:
                 raise Refused("Bitte prüfen: " + "; ".join(errs))
             if name not in vals:
                 vals = {name: ""}
             if self._write_context(c["id"], ctx, vals, st.get("at"), actor, actor_name,
                                    _clip(reason, 2000)):
+                # 0.28.0: berichtigt die Leitung die Einheit des jetzigen Schritts, löst
+                # sich seine Rolle neu auf
+                s = model["steps"].get(st.get("at")) or {}
+                if s.get("unit_field") == name:
+                    res = self._assign(c["id"], model, s, ctx)
+                    if res:
+                        st["assign"] = res
+                        self._entry(c["id"], actor, actor_name, "step", f"{s['name']} neu zugeordnet: {res['path']}",
+                                    {"step": s["id"], "event": "assigned",
+                                     "assign": {k: res[k] for k in ("role", "unit", "via", "at")}}, internal=True)
                 self._save(c["id"], tech, st, ctx)
 

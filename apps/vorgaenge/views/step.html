@@ -89,7 +89,7 @@ function shown(v) { return v === null || v === undefined ? "–" : v === true ? 
 
 function control(f) {
   const id = "f-" + f.name;
-  if (f.type === "choice") {
+  if (f.type === "choice" || (f.type === "unit" && (f.choices || []).length)) {
     const s = el("select", {id, name: f.name});
     s.appendChild(el("option", {value: "", textContent: "—"}));
     for (const o of f.choices || []) s.appendChild(el("option", {value: o, textContent: o, selected: o === f.value}));
@@ -126,7 +126,8 @@ function show(result) {
     form.classList.add("hidden");
   } else if (s.kind === "task") {
     $("now").textContent = "Jetzt: " + s.name + " · Rolle " + (s.role || "–") + " · seit " + (s.since || "")
-      + (s.deadline ? " · Frist " + s.deadline : "");
+      + (s.deadline ? " · Frist " + s.deadline : "")
+      + (s.assignment ? " · Zuordnung: " + s.assignment : "");
     for (const f of c.fields || []) {
       const lab = el("label", {htmlFor: "f-" + f.name, textContent: f.label + (f.required ? " *" : "")});
       $("fields").append(lab, control(f));

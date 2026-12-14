@@ -3,10 +3,10 @@ oaap_manifest: "0.21"
 app:
   id: vorgaenge
   name: Vorgänge
-  version: 0.27.0
+  version: 0.28.0
   type: native
   class: frontend
-  description: "Melden und Klären im Mandanten: nimmt die Meldungen des Feedback-Knopfs der Plattform an (in jeder App, Herkunft vom Gateway beglaubigt) und interne Vorgänge; geklärt wird in Bereichen, die der Mandant hier oder in „Rollen & Rechte“ vergibt. Eine Instanz je Mandant. Der Knoten kündigt seinen Neustart hier als Vorgang an und schreibt die Anfragen der Mandanten an den Betreiber hierher. KI-Spezialisten (App Spezialisten) bearbeiten Vorgänge im Hintergrund: je Bereich eine Erstbearbeitung, interne Schritte, Stopp-Knopf; schreibende Aufrufe und Antworten an die Meldende nur nach Freigabe eines Menschen. Prozesse als BPMN-Modell: ein Vorgang folgt ihren Schritten mit Formularen, Regeln und Entscheidungen der Leitung (RFC-0152), dasselbe Formular auch im Chat. Übersicht als Listenbericht mit Suche, Filtern, Sortieren und Blättern; MCP-Tür mit Suchen, Lesen, Melden und Kommentieren. Plattform ab 0.1.199"
+  description: "Melden und Klären im Mandanten: nimmt die Meldungen des Feedback-Knopfs der Plattform an (in jeder App, Herkunft vom Gateway beglaubigt) und interne Vorgänge; geklärt wird in Bereichen, die der Mandant hier oder in „Rollen & Rechte“ vergibt. Eine Instanz je Mandant. Der Knoten kündigt seinen Neustart hier als Vorgang an und schreibt die Anfragen der Mandanten an den Betreiber hierher. KI-Spezialisten (App Spezialisten) bearbeiten Vorgänge im Hintergrund: je Bereich eine Erstbearbeitung, interne Schritte, Stopp-Knopf; schreibende Aufrufe und Antworten an die Meldende nur nach Freigabe eines Menschen. Prozesse als BPMN-Modell: ein Vorgang folgt ihren Schritten mit Formularen, Regeln und Entscheidungen der Leitung (RFC-0152), dasselbe Formular auch im Chat; Rollen lösen sich nach Organisationseinheit auf (Einheiten im Zwilling, Halter auf der Seite Rollen). Übersicht als Listenbericht mit Suche, Filtern, Sortieren und Blättern; MCP-Tür mit Suchen, Lesen, Melden und Kommentieren. Plattform ab 0.1.199"
 
 care:
   # RFC-0071 §15 (Manifest 0.10): Nur Standardbibliothek, beim Bau wird nichts nachgeladen — ein Neubau ändert nur die Basis.
@@ -22,6 +22,9 @@ services:
 # Die Meldungen des Knopfs kommen NICHT über diese Route, sondern über
 # /platform/feedback auf dem Ursprung der meldenden App; das Gateway
 # leitet sie unverändert hierher und setzt die Herkunft.
+# 0.28.0 (RFC-0152 Stufe 2): Einheiten im Zwilling (Typ Organisationseinheit, unten
+# data_model/contributes -- damit bekommt die Instanz OAAP_TWIN_URL/OAAP_PLATFORM_KEY),
+# Halter je Einheit und Rolle in der eigenen Ablage, Seite /rollen. Keine neue Route.
 # 0.27.0 (RFC-0152 §8): das Formular des Schritts im Chat -- MCP-Werkzeuge
 # step_form (mit Ansicht ui://vorgaenge/step) und step_complete; dieselben Rechte und
 # dieselbe Prüfung wie im Vorgang. Keine neue Route.
@@ -74,6 +77,37 @@ storage:
 # RFC-0061 §2.1: ein Bereich (Queue) ist ein Kontext. Der Mandant legt in
 # dieser App Bereiche an und vergibt sie in „Rollen & Rechte“ mit diesen
 # Vorlagen; die Kennung des Bereichs ist der Kontext.
+# 0.28.0 (RFC-0152 Stufe 2, D5): die Organisationseinheiten des Mandanten -- ein Baum
+# über „ist Teil von“, mit Kürzel (HH, HH-VT). Diese App besitzt den Typ und legt
+# Einheiten an; jede App kann ihn mit consumes lesen. Wer welche Rolle für eine
+# Einheit hält, steht in der Ablage der App (Weg 1: Person oder Bereich), nicht hier.
+data_model:
+  object_types:
+    - key: Organisationseinheit
+      title: Organisationseinheit
+      title_plural: Organisationseinheiten
+      identifying: [Kuerzel]
+  attribute_types:
+    - key: Kuerzel
+      title: Kürzel
+      value_type: text
+  relation_types:
+    - key: teilVonEinheit
+      title: "ist Teil von"
+      title_inverse: "hat als Teil"
+      from: Organisationseinheit
+      to: Organisationseinheit
+  group_types:
+    - key: vorgaenge.einheit
+      "on": Organisationseinheit
+      attributes: [Kuerzel]
+      relations: [teilVonEinheit]
+      activities: []
+
+contributes:
+  - type: Organisationseinheit
+    role: owner
+
 authorization:
   objects:
     - key: case

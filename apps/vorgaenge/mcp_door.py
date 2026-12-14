@@ -187,7 +187,11 @@ def step_state(store, who, rules, c):
             out["step"]["prompt"] = s["prompt"]
         if s.get("deadline"):
             out["step"]["deadline"] = s["deadline"]
+        if st.get("assign"):
+            # 0.28.0 (RFC-0152 Stufe 2): wie sich die Rolle nach Einheit aufgelöst hat
+            out["step"]["assignment"] = st["assign"].get("path", "")
         out["may_act"] = bool(rules.can_do_step(who, c))
+        codes = sorted(store.org.codes() or ()) if getattr(store, "org", None) else []
         out["fields"] = []
         for n in s["writes"]:
             fd = prozess.field(m, n)
@@ -196,9 +200,13 @@ def step_state(store, who, rules, c):
             for k in ("description", "choices", "max"):
                 if fd.get(k):
                     f[k] = fd[k]
+            if fd["type"] == "unit" and codes:
+                f["choices"] = codes
             out["fields"].append(f)
         if not out["may_act"]:
-            out["note"] = "Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist."
+            out["note"] = ("Diesen Schritt erledigen die Halter der Rolle und wer zugewiesen ist."
+                           if (st.get("assign") or {}).get("via") == "unit" else
+                           "Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer zugewiesen ist.")
     elif s.get("kind") == "decision":
         out["step"]["question"] = s.get("question") or s.get("name")
         out["options"] = prozess.options(m, s["id"])

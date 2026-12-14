@@ -188,8 +188,25 @@ die genannten Felder: ein nicht genanntes Ja/Nein bleibt offen. Dieselben Rechte
 und dieselbe Prüfung wie im Vorgang; die meldende Person sieht den Prozess auch
 hier nicht. `get_case` nennt den Bearbeitenden den laufenden Schritt.
 
-Noch nicht: Rollen nach Organisationseinheit (Stufe 2),
-Startformular auf der Webseite (Stufe 3), Fristen, Diagramm und
+**Rollen nach Einheit (seit 0.28.0, Stufe 2):** Die Organisationseinheiten des
+Mandanten liegen im Zwilling als Typ `Organisationseinheit` (Kürzel, „ist Teil
+von“), den diese App besitzt (`data_model`, `contributes`); jede App kann ihn
+lesen. Wer welche Rolle für eine Einheit hält, steht in der Ablage der App: eine
+Person oder ein Bereich (dessen Zuständige), gepflegt auf der Seite **Rollen**
+(`/rollen`, ändern nur `tenant_admin`/`admin`). Eine Aufgabe mit
+`oaap:unitField` löst ihre Rolle beim Erreichen auf: Halter an der Einheit aus
+dem Feld, dann an der oberen bis zur Wurzel, dann der Bereich des Vorgangs;
+sonst wartet der Schritt sichtbar. Der Pfad steht im Verlauf und am Schritt;
+ein haltender Bereich liest als Beobachter mit, eine haltende Person als
+Beteiligte. Dann erledigen nur die Halter, die zugewiesene Person und der
+`tenant_admin` den Schritt. Die Leitung lässt nach einer Änderung neu
+zuordnen; berichtigt sie die Einheit, geschieht das von selbst. Ein Feld vom
+Typ `unit` ist eine Auswahl der Kürzel, ein unbekanntes wird abgelehnt. Ohne
+Zugang zum Zwilling (oder wenn er nicht antwortet) gilt die Regel von Stufe 1,
+der Pfad nennt den Grund. Realm-Teams als Halter und ein Reiter im Portal
+folgen, wenn Apps Teams lesen können.
+
+Noch nicht: Startformular auf der Webseite (Stufe 3), Fristen, Diagramm und
 Prozessansicht (Stufe 4), parallele Gateways, Aufrufe und Service-Aufgaben
 (Stufen 4/5; das Hochladen lehnt sie bis dahin ab).
 

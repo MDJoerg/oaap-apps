@@ -64,6 +64,7 @@ import appframe as af
 import authz_client
 # 0.21.0 (RFC-0135): Feldliste und Pruefung eines Tors -- Kopie aus oaap-reference
 import desk
+import einheiten
 import gates
 import mcp_door
 # 0.26.0 (RFC-0152 Stufe 1): Prozesse als BPMN -- Leser und Gang durchs Modell
@@ -72,7 +73,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.27.0"
+VERSION = "0.28.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -373,9 +374,17 @@ def can_set_roles(who, c):
 
 
 def can_do_step(who, c):
-    """0.26.0 (RFC-0152 Stufe 1): eine Aufgabe des Prozesses erledigen. Rollen nach
-    Einheit kommen mit Stufe 2; bis dahin löst sich jede Rolle in die Bearbeitenden
-    des Bereichs auf -- und in die Person, der der Vorgang zugewiesen ist."""
+    """0.26.0 (RFC-0152 Stufe 1): eine Aufgabe des Prozesses erledigen -- die Bearbeitenden
+    des Bereichs und die Person, der der Vorgang zugewiesen ist.
+    0.28.0 (Stufe 2): hat sich die Rolle des Schritts nach Einheit aufgelöst, sind es die
+    Halter (eine Person oder die Zuständigen eines Bereichs), die zugewiesene Person und
+    der Mandanten-Administrator -- nicht mehr jeder im Bereich des Vorgangs. Löst sie sich
+    in den Bereich auf oder findet niemanden, gilt die Regel von Stufe 1."""
+    a = ((c.get("tech") or {}).get("process") or {}).get("assign") or {}
+    if a.get("via") == "unit":
+        return who.tenant_admin or is_assignee(who, c) or any(
+            (h["kind"] == "person" and h["ref"] == who.id)
+            or (h["kind"] == "queue" and who.may("triage", h["ref"])) for h in a.get("holders") or ())
     return who.may("triage", c["queue"]) or is_assignee(who, c)
 
 
@@ -504,7 +513,8 @@ def rights_summary(who, store):
     return "Deine Bereiche — " + " · ".join(parts)
 
 
-TAB_KEYS = {"home": "/", "new": "/neu", "queues": "/bereiche", "processes": "/prozesse", "partners": "/partner"}
+TAB_KEYS = {"home": "/", "new": "/neu", "queues": "/bereiche", "processes": "/prozesse", "roles": "/rollen",
+            "partners": "/partner"}
 
 
 def page(title, body, tab="", *, h1=True, back="", tabs_html="", obj=None, obj_title=None):
@@ -514,6 +524,7 @@ def page(title, body, tab="", *, h1=True, back="", tabs_html="", obj=None, obj_t
     tabs = [("/", "Übersicht"), ("/neu", "Neuer Vorgang"), ("/bereiche", "Bereiche")]
     if who is not None and sees_processes(who, getattr(_REQ, "store", None)):
         tabs.append(("/prozesse", "Prozesse"))
+        tabs.append(("/rollen", "Rollen"))
     if who is not None and who.admin:
         tabs.append(("/partner", "Partner"))
     foot = rights_summary(who, getattr(_REQ, "store", None))
@@ -800,6 +811,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.processes_page(who)
         if p.startswith("/prozess/"):
             return self.process_page(who, unquote(p[len("/prozess/"):]))
+        if p == "/rollen":
+            return self.roles_page(who, (q.get("m") or [""])[0])
         if p.startswith("/v/") and p.endswith("/uebergabe"):
             return self.handover_form(who, p[3:-len("/uebergabe")],
                                       (q.get("partner") or [""])[0])
@@ -860,6 +873,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.approval_key_post(who, f)
             if p == "/partner":
                 return self.partners_post(who, f)
+            if p == "/rollen":
+                return self.roles_post(who, f)
             if p.startswith("/v/") and p.endswith("/uebergabe"):
                 return self.handover_post(who, p[3:-len("/uebergabe")], f)
             if p.startswith("/v/"):
@@ -1929,6 +1944,117 @@ Betreff und Text.</p>
             self.store.set_member(queue, uid, f.get("kind", ""), who.id)
         return self.redirect(queue_href(queue))
 
+    # --- 0.28.0 (RFC-0152 Stufe 2): Einheiten (im Zwilling) und wer welche Rolle für sie
+    # hält (hier). Sehen wie die Prozesse; ändern der Mandanten-Administrator (§10).
+    def roles_page(self, who, m=""):
+        if not sees_processes(who, self.store):
+            return self.send(403, page("Rollen", af.msg("Rollen sehen, wer einen Bereich bearbeitet, "
+                                                        "und der Mandanten-Administrator.", error=True)))
+        note = {"einheit": af.msg("Die Einheit ist angelegt."), "halter": af.msg("Eingetragen."),
+                "weg": af.msg("Ausgetragen.")}.get(m, "")
+        intro = ("<p>Eine <b>Rolle</b> im Prozess (etwa <code>angebotspruefung</code>) gehört zu einer "
+                 "<b>Einheit</b>: Standort, Abteilung … Hier steht, wer sie wo hält – eine Person oder ein "
+                 "Bereich (dessen Zuständige). Eine Aufgabe mit <code>oaap:unitField</code> sucht die Halter "
+                 "an der Einheit aus diesem Feld, dann an der oberen Einheit bis zur Wurzel, dann im Bereich "
+                 "des Vorgangs; findet sie niemanden, wartet der Schritt sichtbar. Der Weg steht im Verlauf.</p>")
+        if not self.store.org:
+            return self.send(200, page("Rollen", note + intro + af.msg(
+                "Diese Instanz hat keinen Zugang zum Zwilling – es gibt keine Einheiten. Rollen lösen sich "
+                "in die Bearbeitenden des Bereichs auf.", error=True), "roles"))
+        units, err = self.store.org.try_units()
+        holders = self.store.holders()
+        by_id = {u["id"]: u for u in units}
+        kids = {}
+        for u in units:
+            kids.setdefault(u["parent"] if u["parent"] in by_id else "", []).append(u)
+        mgr = who.manager
+
+        def hold_line(h):
+            rm = (f"<form method=post action=/rollen class=inline><input type=hidden name=op value=remove>"
+                  + "".join(f"<input type=hidden name={k} value='{esc(h[k])}'>" for k in ("unit", "role", "kind", "ref"))
+                  + "<button title='austragen'>×</button></form>") if mgr else ""
+            return (f"<li><code>{esc(h['role'])}</code>: {'Bereich ' if h['kind'] == 'queue' else ''}"
+                    f"{esc(h['name'])} {rm}</li>")
+
+        def tree(parent, depth, seen):
+            out = ""
+            for u in sorted(kids.get(parent, []), key=lambda x: x["code"]):
+                if u["id"] in seen:
+                    continue
+                seen.add(u["id"])
+                hs = [h for h in holders if h["unit"] == u["id"]]
+                out += (f"<li><b>{esc(u['code'])}</b> {esc(u['title'])}"
+                        + (f"<ul class=muted>{''.join(hold_line(h) for h in hs)}</ul>" if hs else "")
+                        + (f"<ul>{tree(u['id'], depth + 1, seen)}</ul>" if kids.get(u["id"]) else "") + "</li>")
+            return out
+        body = note + intro
+        if err:
+            body += af.msg(err, error=True)
+        body += ("<h2>Einheiten und Halter</h2>"
+                 + (f"<ul>{tree('', 0, set())}</ul>" if units else af.empty("Noch keine Einheit.")))
+        orphans = [h for h in holders if h["unit"] not in by_id]
+        if orphans and not err:
+            body += ("<p class=muted>Halter an Einheiten, die es im Zwilling nicht mehr gibt:</p><ul>"
+                     + "".join(hold_line(h) for h in orphans) + "</ul>")
+        if self.store.org.truncated:
+            body += "<p class=muted>Der Zwilling nennt nur die ersten 500 Einheiten.</p>"
+        if mgr:
+            uopts = "".join(f"<option value='{esc(u['id'])}'>{esc(u['code'])} – {esc(u['title'])}</option>"
+                            for u in sorted(units, key=lambda x: x["code"]))
+            roles = set()
+            for x in self.store.processes():
+                pv = self.store.process(x["key"])
+                roles |= {st.get("role") for st in pv["model"]["steps"].values() if st.get("role")}
+            ropts = "".join(f"<option value='{esc(r)}'>" for r in sorted(roles))
+            qopts = "".join(f"<option value='queue:{esc(q['id'])}'>{esc(q['title'])}</option>"
+                            for q in self.store.queues())
+            popts = "".join(f"<option value='person:{esc(x['uid'])}'>{esc(x['name'])}</option>"
+                            for x in self.store.people())
+            body += (f"<h2>Halter eintragen</h2><form method=post action=/rollen class=oaap-card>"
+                     f"<input type=hidden name=op value=holder>"
+                     f"<label>Einheit</label><select name=unit required>{uopts}</select>"
+                     f"<label>Rolle (wie <code>oaap:role</code> im Modell)</label>"
+                     f"<input name=role list=rollen required maxlength=80 style='width:20rem'>"
+                     f"<datalist id=rollen>{ropts}</datalist>"
+                     f"<label>Halter</label><select name=holder required><optgroup label='Bereiche'>{qopts}"
+                     f"</optgroup><optgroup label='Personen (haben die App schon geöffnet)'>{popts}</optgroup></select>"
+                     f"<p><button class=primary>Eintragen</button></p></form>"
+                     f"<h2>Neue Einheit</h2><form method=post action=/rollen class=oaap-card>"
+                     f"<input type=hidden name=op value=unit>"
+                     f"<label>Kürzel (ohne Leerzeichen, z. B. HH-VT)</label><input name=code required maxlength=40>"
+                     f"<label>Name</label><input name=title required maxlength=120 style='width:24rem'>"
+                     f"<label>Obere Einheit</label><select name=parent><option value=''>keine – oberste</option>"
+                     f"{uopts}</select><p><button>Anlegen</button></p>"
+                     f"<p class=muted>Die Einheit liegt im Zwilling des Mandanten (Typ Organisationseinheit) "
+                     f"und ist dort für jede App lesbar.</p></form>")
+        return self.send(200, page("Rollen", body, "roles"))
+
+    def roles_post(self, who, f):
+        if not who.manager:
+            raise Refused("Einheiten und Halter pflegt der Mandanten-Administrator.")
+        if not self.store.org:
+            raise Refused("Diese Instanz hat keinen Zugang zum Zwilling.")
+        op = f.get("op")
+        if op == "unit":
+            try:
+                self.store.org.create(f.get("code"), f.get("title"), f.get("parent", ""))
+            except (ValueError, einheiten.Unavailable) as e:
+                raise Refused(str(e))
+            return self.redirect("/rollen?m=einheit")
+        if op == "holder":
+            kind, _, ref = (f.get("holder") or "").partition(":")
+            units, err = self.store.org.try_units()
+            if err:
+                raise Refused(err)
+            if f.get("unit") not in {u["id"] for u in units}:
+                raise Refused("Diese Einheit gibt es nicht.")
+            self.store.add_holder(f.get("unit"), f.get("role"), kind, ref, who.id)
+            return self.redirect("/rollen?m=halter")
+        if op == "remove":
+            self.store.remove_holder(f.get("unit", ""), f.get("role", ""), f.get("kind", ""), f.get("ref", ""))
+            return self.redirect("/rollen?m=weg")
+        raise Refused("Unbekannte Aktion.")
+
     # --- 0.26.0 (RFC-0152 Stufe 1): Prozesse. Hochladen = prüfen und als nächste Version
     # einfrieren (D10); ein laufender Vorgang bleibt auf seiner Version.
     def processes_page(self, who, msg=""):
@@ -1946,9 +2072,10 @@ Betreff und Text.</p>
                       "ist dabei eine <b>Leitplanke</b>: sie prüft Pflichtfelder und wer einen Schritt "
                       "abschließen darf, und wo das Modell keine Regel hat, entscheidet die Leitung des "
                       "Vorgangs mit Begründung.</p>"
-                      "<p class=muted>Stufe 1: Rollen lösen sich in die Bearbeitenden des Bereichs auf; "
-                      "Rollen nach Organisationseinheit, Fristen, das Diagramm im Vorgang und Formulare "
-                      "auf der Webseite folgen.</p>")
+                      "<p class=muted>Eine Aufgabe mit <code>oaap:unitField</code> geht an die Halter ihrer "
+                      "Rolle für die Einheit aus diesem Feld (Seite <a href=/rollen>Rollen</a>); ohne löst "
+                      "sich die Rolle in die Bearbeitenden des Bereichs auf. Fristen, das Diagramm im "
+                      "Vorgang und Formulare auf der Webseite folgen.</p>")
         body += ("<div class=oaap-tablewrap><table class=oaap-table><thead><tr><th>Prozess</th>"
                  "<th class=oaap-minor>Kennung</th><th>Version</th><th>veröffentlicht</th>"
                  "<th>offene Vorgänge</th></tr></thead><tbody>" + rows + "</tbody></table></div>"
@@ -2060,10 +2187,14 @@ Betreff und Text.</p>
         name, t = fdef["name"], fdef["type"]
         iid = f"f-{esc(step_id)}-{esc(name)}"
         v = "" if value is None else str(value)
-        if t == "choice":
+        units = self.unit_choices() if t == "unit" else None
+        if t == "choice" or units:
+            pairs = [(o, o) for o in fdef["choices"]] if t == "choice" else units
+            if v and v not in {k for k, _ in pairs}:
+                pairs = [(v, f"{v} (unbekannt)")] + pairs
             ctl = (f"<select id={iid} name='{esc(name)}'><option value=''>—</option>"
-                   + "".join(f"<option{' selected' if o == v else ''}>{esc(o)}</option>"
-                             for o in fdef["choices"]) + "</select>")
+                   + "".join(f"<option value='{esc(k)}'{' selected' if k == v else ''}>{esc(t_)}</option>"
+                             for k, t_ in pairs) + "</select>")
         elif t == "yesno":
             ctl = f"<input type=checkbox id={iid} name='{esc(name)}' value=X{' checked' if v == 'X' else ''}>"
         elif t == "text" and fdef.get("max", 200) > 200:
@@ -2075,6 +2206,15 @@ Betreff und Text.</p>
             ctl = (f"<input type={kind} id={iid} name='{esc(name)}' value='{esc(v)}'{hint}"
                    + (f" maxlength={fdef['max']}" if fdef.get("max") else "") + ">")
         return ctl
+
+    def unit_choices(self):
+        """[(Kürzel, „Kürzel – Name“)] für ein Feld vom Typ unit, oder None (Textfeld)."""
+        if not self.store.org:
+            return None
+        units, err = self.store.org.try_units()
+        if err or not units:
+            return None
+        return [(u["code"], f"{u['code']} – {u['title']}") for u in sorted(units, key=lambda u: u["code"])]
 
     def process_card(self, who, c, base):
         """Der Prozess im Überblick des Vorgangs: Stand, Kontext, das Formular des Schritts."""
@@ -2100,6 +2240,14 @@ Betreff und Text.</p>
             out += (f"<p>Jetzt: <b>{esc(s['name'])}</b> · Rolle <code>{esc(s.get('role') or '–')}</code>"
                     f" · seit {esc((st.get('since') or '')[:16].replace('T', ' '))}"
                     + (f" · Frist {esc(s['deadline'])} (wirkt ab Stufe 4)" if s.get("deadline") else "") + "</p>")
+            a = st.get("assign")
+            if a:
+                cls = "msg error" if a.get("via") == "none" else "muted"
+                out += f"<div class='{cls}'>Zuordnung: {esc(a.get('path', ''))}</div>"
+            if lead and s.get("unit_field") and s.get("role") and self.store.org:
+                out += (f"<form method=post action='{base}/zuordnen' class=inline><button>Zuordnung neu "
+                        f"prüfen</button></form> <span class=muted>nach einer Änderung auf der Seite "
+                        f"<a href=/rollen>Rollen</a></span>")
             if s.get("prompt"):
                 out += f"<div class=muted>Hinweis: {esc(s['prompt'])}</div>"
             if mine and s["writes"]:
@@ -2117,9 +2265,12 @@ Betreff und Text.</p>
             elif mine:
                 out += (f"<form method=post action='{base}/schritt' class=inline><input type=hidden name=_step "
                         f"value='{esc(s['id'])}'><button name=_done value=1 class=primary>Abschließen</button></form>")
+            elif a and a.get("via") == "unit":
+                out += ("<div class=rights>Diesen Schritt erledigen die Halter der Rolle ("
+                        + esc(", ".join(h["name"] for h in a.get("holders") or ())) + ") und wer zugewiesen ist.</div>")
             else:
                 out += ("<div class=rights>Diesen Schritt erledigen die Bearbeitenden des Bereichs und wer "
-                        "zugewiesen ist (in Stufe 1 löst sich jede Rolle so auf).</div>")
+                        "zugewiesen ist.</div>")
         elif s.get("kind") == "decision":
             out += f"<p>Jetzt: <b>Entscheidung</b> · {esc(s.get('question') or s['name'])}</p>"
             if lead:
@@ -2617,6 +2768,12 @@ Betreff und Text.</p>
                 raise Refused("Hier entscheidet die Leitung des Vorgangs.")
             self.store.step_decide(c, f.get("_step", ""), f.get("option", ""), f.get("text", ""), who.id, who.name)
             return "prozess"
+        elif action == "zuordnen":
+            # 0.28.0 (RFC-0152 Stufe 2): die Rolle des Schritts neu auflösen
+            if not can_lead(who, c):
+                raise Refused("Neu zuordnen lässt die Leitung des Vorgangs.")
+            self.store.step_reassign(c, who.id, who.name)
+            return "prozess"
         elif action == "feld":
             if not can_lead(who, c):
                 raise Refused("Felder berichtigt die Leitung des Vorgangs.")
@@ -2817,6 +2974,11 @@ def main():
     global STORE, AUTHZ, RETENTION
     os.makedirs(DATA_DIR, exist_ok=True)
     STORE = Store(os.path.join(DATA_DIR, "vorgaenge.db"), events=bool(EVENTS_URL and EVENTS_KEY))
+    # 0.28.0 (RFC-0152 Stufe 2): Einheiten aus dem Zwilling -- ohne Zugang wie Stufe 1
+    if einheiten.Source.configured():
+        STORE.org = einheiten.Source()
+    else:
+        print("OAAP_TWIN_URL fehlt: keine Einheiten, Rollen lösen sich in den Bereich auf.", flush=True)
     RETENTION = retention_months()
     ACCEPT_DAYS_NOW[0] = accept_days()
     print(f"Löschfrist: {RETENTION} Monate nach Abschluss; beantwortet ohne "

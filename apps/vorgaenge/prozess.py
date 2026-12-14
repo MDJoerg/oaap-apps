@@ -28,6 +28,8 @@ BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 OAAP = "urn:oaap:bpmn:1"
 MAX_BYTES = 1024 * 1024
 KEY = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+# 0.28.0: der Name einer Rolle, wie ihn die Seite „Rollen“ annimmt (oaap:role im Modell)
+ROLE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 TYPES = gates.TYPES + ("person", "unit")
 ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")
 
@@ -354,10 +356,11 @@ def field(model, name):
     return next((f for f in model["fields"] if f["name"] == name), None)
 
 
-def check_values(model, values, allowed):
+def check_values(model, values, allowed, units=None):
     """(geprüfte Werte, Fehler) -- nur Felder aus `allowed`; die Prüfung ist
     gates.validate (RFC-0152 D4: eine Prüfung für Tor, Formular, Schritt).
-    Person und Einheit sind in Stufe 1 Text (Einheiten kommen mit Stufe 2)."""
+    Eine Person ist Text. Eine Einheit ist ihr Kürzel: mit `units` (den Kürzeln
+    des Mandanten, Stufe 2) wird ein unbekanntes abgelehnt; ohne bleibt es Text."""
     spec = []
     for name in allowed:
         f = field(model, name)
@@ -370,7 +373,14 @@ def check_values(model, values, allowed):
         if f["type"] == "choice":
             g["choices"] = f["choices"]
         spec.append(g)
-    return gates.validate(spec, values)
+    vals, errs = gates.validate(spec, values)
+    if units is not None:
+        for name in allowed:
+            f = field(model, name)
+            v = str(vals.get(name) or "").strip() if f and f["type"] == "unit" else ""
+            if v and v not in units:
+                errs.append(f"{f['label']}: die Einheit „{v}“ gibt es nicht")
+    return vals, errs
 
 
 def missing(model, step, context):

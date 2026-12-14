@@ -18,7 +18,8 @@ WORKDIR /srv
 # ACHTUNG: Jedes neue Modul muss hier stehen (einzeln, nicht COPY .).
 # 0.21.0: gates.py ist die Kopie aus oaap-reference (RFC-0135)
 # 0.26.0: prozess.py liest BPMN-Modelle (RFC-0152)
-COPY app.py store.py authz_client.py mcp_door.py gates.py desk.py prozess.py /srv/
+# 0.28.0: einheiten.py (Rollen nach Einheit) und twin.py (Kopie aus raci)
+COPY app.py store.py authz_client.py mcp_door.py gates.py desk.py prozess.py einheiten.py twin.py /srv/
 COPY appframe/ /srv/appframe/
 COPY views/ /srv/views/
 # 0.7.0: Markdown, Mermaid, SVG -- Kopie aus lib/mdview (check-shared.py)
