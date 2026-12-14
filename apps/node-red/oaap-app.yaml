@@ -1,11 +1,11 @@
-oaap_manifest: "0.29"
+oaap_manifest: "0.31"
 
 app:
   id: node-red
   name: Node-RED (Flows)
-  version: 0.4.0
+  version: 0.5.0
   type: wrapped
-  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufen 2-4): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus. Flows einer Testinstanz liegen als Projekt in einem Forgejo-Repository des Mandanten; eine Promotion bringt genau den deployten Commit nach Produktion, wo niemand bearbeitet. Das Dashboard einer Instanz lässt sich ohne Anmeldung öffnen (Hallenanzeige); die Instanzseite nennt die Ziele, mit denen die Flows nach außen sprechen."
+  description: "Flows für den Mandanten (Node-RED 5.0.10, RFC-0146 Stufen 2-4): verbinden, umrechnen, Dashboards in Echtzeit; Knoten für Vorgänge, Zwilling, Ereignisse, KI und MCP. Menschen melden sich über den Anmeldedienst des Mandanten an, eine Realm-Gruppe je Instanz bearbeitet, alle anderen lesen oder sehen nur das Dashboard. Exec ist entfernt, der Palette-Manager aus. Flows einer Testinstanz liegen als Projekt in einem Forgejo-Repository des Mandanten; eine Promotion bringt genau den deployten Commit nach Produktion, wo niemand bearbeitet. Das Dashboard einer Instanz lässt sich ohne Anmeldung öffnen (Hallenanzeige); die Instanzseite nennt die Ziele, mit denen die Flows nach außen sprechen. Flows unter /dienst rufen andere Apps des Mandanten ohne Person über eine Destination app:<instanz> (Service-Aufgaben der Vorgänge)."
 
 care:
   # RFC-0071 §15: Node-RED und die Zusatzknoten auf exakte Versionen
@@ -18,6 +18,11 @@ services:
   nr:
     build: nr
     port: 1880
+    # Manifest 0.31 (RFC-0146 §15): HTTP-Eingänge unter /dienst rufen andere
+    # Apps des Mandanten OHNE Person, über eine Destination app:<instanz>.
+    # Das Gateway nimmt jede Identität weg und setzt X-OAAP-Source-Instance
+    # selbst; Editor, Dashboard und Einrichtungstür liegen nicht darunter.
+    calls: /dienst
 
 storage:
   # Flows, Projekte (Git), verschlüsselter Zugangsspeicher, was die

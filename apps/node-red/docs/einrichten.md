@@ -116,6 +116,49 @@ Gelesen wird auf Knopfdruck und nach jeder Freigabe aus Test:
 sudo oaap app targets <instanz>
 ```
 
+## 8. Flows als Dienst für andere Apps (ab 0.5.0, Plattform 0.1.508)
+
+Ein Prozess in den Vorgängen hat **Service-Aufgaben**: Dort ruft der
+Vorgang ohne Person einen Dienst, schickt Felder und bekommt Felder zurück.
+Ein Flow kann dieser Dienst sein.
+
+**Im Flow:** ein Knoten **http in** mit Methode POST und einer Adresse, die
+mit `/dienst/` beginnt, z. B. `/dienst/preis`, dahinter Deine Knoten und
+am Ende **http response**. Der Vorgang schickt JSON:
+
+```
+{"case": "V-2026-0044", "process": "bestellung", "step": "preis",
+ "name": "Preis holen", "fields": {"betrag": "8000"}}
+```
+
+und erwartet `{"fields": {"preis": 800}, "text": "…"}` zurück.
+
+**Die Verbindung** legt die Verwaltung des Mandanten an, einmal je
+Node-RED-Instanz:
+
+```
+sudo oaap destination add flows --tenant <mandant> --kind http --target app:<instanz>
+sudo oaap destination bind <vorgaenge-instanz> flows
+```
+
+Im Prozessmodell heißt es dann `oaap:destination="flows"
+oaap:path="/preis"`.
+
+Was die Plattform dabei festlegt:
+
+- Erreichbar ist **nur** `/dienst/…`. Editor, Dashboard und die
+  Einrichtungstür liegen nicht darunter; ein Pfad mit `..` wird abgelehnt.
+- Es kommt **keine Person** mit. Die Knoten für MCP und KI halten deshalb an
+  (RFC-0146 D10); für ein Modell ohne Person gibt es die Destination `ki`.
+- Wer ruft, steht in `msg.req.headers["x-oaap-source-instance"]` (dazu
+  `-app` und `-tenant`). Diese Kopfzeilen setzt allein das Gateway; ein Flow
+  kann sie prüfen, wenn nur eine bestimmte App rufen soll.
+- Ein Schlüssel ist nicht nötig: Nur das Gateway erreicht den Container.
+  Eine angemeldete Person kann `/dienst/…` weiter über die normale Adresse
+  öffnen; dann fehlt `x-oaap-source-instance`.
+- Nur Apps **desselben Mandanten**; eine geschlossene Instanz (RFC-0068)
+  ruft keine andere App.
+
 ## Rechte je Instanz
 
 Was eine Instanz im Zwilling und bei den Ereignissen darf, vergibst Du je

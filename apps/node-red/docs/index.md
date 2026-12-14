@@ -14,7 +14,9 @@ Störung einen Vorgang an.
 - **Dashboard** unter `/dashboard`: Seiten mit Zahlen, Diagrammen und
   Knöpfen, die sich live aktualisieren. Alle Menschen des Mandanten sehen sie.
 - **HTTP-Eingänge** der Flows unter `/`: ein Flow kann eine Adresse
-  anbieten, hinter der Anmeldung der Plattform.
+  anbieten, hinter der Anmeldung der Plattform. Unter `/dienst/…` rufen ihn
+  auch andere Apps des Mandanten ohne Person, zum Beispiel ein Prozess der
+  Vorgänge: [Einrichten](einrichten.md#8-flows-als-dienst-für-andere-apps-ab-050-plattform-01508).
 
 ## Anmelden
 

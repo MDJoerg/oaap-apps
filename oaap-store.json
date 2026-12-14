@@ -1181,8 +1181,8 @@
       "id": "node-red",
       "name": "Node-RED (Flows)",
       "type": "wrapped",
-      "version": "0.4.0",
-      "released": "2026-12-08",
+      "version": "0.5.0",
+      "released": "2026-12-14",
       "package": {
         "git": "https://github.com/MDJoerg/oaap-apps",
         "path": "apps/node-red"
