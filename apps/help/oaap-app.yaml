@@ -73,7 +73,7 @@ setup:
 destinations:
   - name: docs-origin
     kind: http
-    purpose: "Archiv des Doku-Repositorys (tar.gz), z. B. https://codeload.github.com/MDJoerg/oaap-docs"
+    purpose: "Archiv des Doku-Repositorys (tar.gz), z. B. https://codeload.github.com/oaap-platform/oaap-docs"
 
 storage:
   # Index (SQLite), zuletzt angenommenes Archiv, Abrufzustand, eigene Notizen.
@@ -94,7 +94,7 @@ config:
     label: "Pfad des Archivs hinter der Destination docs-origin (GitHub codeload: /tar.gz/refs/heads/main; Forgejo: /archive/main.tar.gz)"
     default: "/tar.gz/refs/heads/main"
   - key: HELP_WEB_TEMPLATE
-    label: "Vorlage für Links zum Original, {path} = Pfad im Repository, z. B. https://github.com/MDJoerg/oaap-docs/blob/main/{path} (leer = keine Links)"
+    label: "Vorlage für Links zum Original, {path} = Pfad im Repository, z. B. https://github.com/oaap-platform/oaap-docs/blob/main/{path} (leer = keine Links)"
     default: ""
   - key: HELP_FETCH_HOURS
     label: "Abstand der Abrufe in Stunden"

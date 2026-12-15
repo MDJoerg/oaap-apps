@@ -44,7 +44,7 @@ with open(ENV_FILE, encoding="utf-8") as f:
 # eingetragen: Eine fest verdrahtete Zahl macht den Test bei jeder
 # Versionsanhebung rot, ohne dass etwas kaputt wäre.
 with urllib.request.urlopen(
-        "https://raw.githubusercontent.com/MDJoerg/oaap-apps/main/"
+        "https://raw.githubusercontent.com/oaap-platform/oaap-apps/main/"
         "apps/store-editor/oaap-app.yaml", timeout=30) as _r:
     manifest_version = re.search(r"^\s*version:\s*(\S+)",
                                  _r.read().decode("utf-8"), re.M).group(1)

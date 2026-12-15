@@ -57,7 +57,7 @@ config:
   # die Quellenverwaltung des Editors, wo ein `keyuser` sie pflegt.
   - key: STORE_EDITOR_LISTS
     label: "Listen zum Start (Adressen, durch Komma getrennt)"
-    default: "https://raw.githubusercontent.com/MDJoerg/oaap-store/main/oaap-store.json,https://raw.githubusercontent.com/MDJoerg/oaap-apps/main/oaap-store.json"
+    default: "https://raw.githubusercontent.com/oaap-platform/oaap-store/main/oaap-store.json,https://raw.githubusercontent.com/oaap-platform/oaap-apps/main/oaap-store.json"
 
   # Zugangsschlüssel für private Listen — RFC-0013, Entscheidung Jörgs
   # vom 09.08.2026 (Form A). Sie stehen hier und nicht in der Ablage des

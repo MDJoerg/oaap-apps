@@ -37,7 +37,7 @@ PORTS = {"http": 80, "https": 443}
 TYPES = ("text/html", "application/xhtml+xml", "text/plain", "application/json")
 CACHE_SECONDS = 3600          # D8: eine Stunde, nach dem Hash der Adresse
 CACHE_MAX = 200
-UA = "oaap-recherche/0.1 (+https://github.com/MDJoerg/oaap-apps)"
+UA = "oaap-recherche/0.1 (+https://github.com/oaap-platform/oaap-apps)"
 
 
 class Refused(Exception):

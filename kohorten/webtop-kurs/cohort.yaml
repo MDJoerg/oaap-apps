@@ -19,7 +19,7 @@ shared_storage:
     mount: /gemeinsam
     access: rw
 apps:
-  - git: https://github.com/MDJoerg/oaap-apps
+  - git: https://github.com/oaap-platform/oaap-apps
     path: apps/webtop
     name: desk                     # -> Instanz desk-kurs-desk-01 (Trainer: …-desk-t01)
     channel: test

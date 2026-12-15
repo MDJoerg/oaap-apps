@@ -51,7 +51,7 @@ config:
   # erzeugten Briefing. Eigene Kopie/Fork? Hier die eigene Adresse eintragen.
   - key: STUDIO_CONTRACT_URL
     label: "Adresse des App Deployment Contract"
-    default: "https://github.com/MDJoerg/oaap-spec/blob/main/docs/app-deployment-contract.md"
+    default: "https://github.com/oaap-platform/oaap-spec/blob/main/docs/app-deployment-contract.md"
   # Basis-Adresse des eigenen Git-Hostings (z. B. die Forgejo-App), damit
   # Repo-Vorschläge dazu passen. Leer = keine Vorschläge.
   - key: STUDIO_GIT_BASE

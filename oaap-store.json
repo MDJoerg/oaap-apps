@@ -3,7 +3,7 @@
   "id": "oaap.platform",
   "name": "OAAP Plattform-Apps",
   "description": "Von der Plattform selbst entwickelte Apps (Monorepo oaap-apps). Eigene Funktionen sind Apps wie alle anderen — Installation über den Store.",
-  "publisher": "MDJoerg",
+  "publisher": "oaap-platform",
   "apps": [
     {
       "id": "fleetview",
@@ -12,7 +12,7 @@
       "version": "1.2.2",
       "released": "2026-11-22",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/fleetview"
       },
       "roles": [
@@ -40,16 +40,16 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/fleetview"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/fleetview"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0021-fleet-status-api-and-overview.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0021-fleet-status-api-and-overview.md",
           "label": "RFC-0021 — Fleet Status API und Flotten-Übersicht"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/spec/oaap.fleet.status.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/spec/oaap.fleet.status.md",
           "label": "Spec oaap.fleet.status 0.2"
         }
       ]
@@ -61,7 +61,7 @@
       "version": "0.9.1",
       "released": "2026-12-04",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/studio"
       },
       "profiles": [
@@ -97,16 +97,16 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/studio"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/studio"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/docs/app-deployment-contract.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/docs/app-deployment-contract.md",
           "label": "App Deployment Contract"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0019-artifact-deployment-private-sources.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0019-artifact-deployment-private-sources.md",
           "label": "RFC-0019 — Deployment aus einem Paket"
         }
       ]
@@ -118,7 +118,7 @@
       "version": "0.4.0",
       "released": "2026-11-11",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/store-editor"
       },
       "roles": [
@@ -149,11 +149,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/store-editor"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/store-editor"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0013-store-editor.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0013-store-editor.md",
           "label": "RFC-0013 — Der Store Editor"
         }
       ]
@@ -165,7 +165,7 @@
       "version": "0.2.0",
       "released": "2026-11-06",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/livekit"
       },
       "profiles": [
@@ -198,11 +198,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/livekit"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/livekit"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0017-realtime-media-livekit-reference.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0017-realtime-media-livekit-reference.md",
           "label": "RFC-0017 — Echtzeit-Medien / LiveKit"
         }
       ]
@@ -214,7 +214,7 @@
       "version": "0.18.1",
       "released": "2026-12-11",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/ai-gateway"
       },
       "roles": [
@@ -246,16 +246,16 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/ai-gateway"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/ai-gateway"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/spec/oaap.ai.gateway.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/spec/oaap.ai.gateway.md",
           "label": "Capability oaap.ai.gateway"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0023-ai-gateway.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0023-ai-gateway.md",
           "label": "RFC-0023 — Herkunft, Ort, Berechtigung"
         }
       ]
@@ -267,7 +267,7 @@
       "version": "0.55.0",
       "released": "2026-12-09",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/mcp-gateway"
       },
       "roles": [
@@ -302,16 +302,16 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/mcp-gateway"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/mcp-gateway"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/spec/oaap.ai.mcp-gateway.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/spec/oaap.ai.mcp-gateway.md",
           "label": "Capability oaap.ai.mcp-gateway"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0065-mcp-gateway.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0065-mcp-gateway.md",
           "label": "RFC-0065 — MCP-Gateway"
         }
       ]
@@ -323,7 +323,7 @@
       "version": "0.32.0",
       "released": "2026-12-05",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/chat"
       },
       "roles": [
@@ -354,16 +354,16 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/chat"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/chat"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/spec/oaap.ai.assistants.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/spec/oaap.ai.assistants.md",
           "label": "Capability oaap.ai.assistants"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0074-assistants.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0074-assistants.md",
           "label": "RFC-0074 — Assistenten"
         }
       ]
@@ -375,7 +375,7 @@
       "version": "0.3.0",
       "released": "2026-11-23",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/recherche"
       },
       "roles": [
@@ -405,11 +405,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/recherche"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/recherche"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0116-web-research-as-a-platform-source.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0116-web-research-as-a-platform-source.md",
           "label": "RFC-0116 — Web-Recherche"
         }
       ]
@@ -421,7 +421,7 @@
       "version": "0.2.0",
       "released": "2026-11-11",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/ollama-models"
       },
       "roles": [
@@ -451,7 +451,7 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/ollama-models"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/ollama-models"
         },
         {
           "rel": "docs",
@@ -467,7 +467,7 @@
       "version": "0.2.0",
       "released": "2026-11-09",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/keycloak"
       },
       "roles": [
@@ -496,11 +496,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/keycloak"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/keycloak"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0041-external-identity-providers.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0041-external-identity-providers.md",
           "label": "RFC-0041 — Externe Identitaetsanbieter"
         }
       ]
@@ -512,7 +512,7 @@
       "version": "0.2.0",
       "released": "2026-11-06",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/code-server"
       },
       "roles": [
@@ -544,7 +544,7 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/code-server"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/code-server"
         },
         {
           "rel": "docs",
@@ -560,7 +560,7 @@
       "version": "0.2.0",
       "released": "2026-11-06",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/webtop"
       },
       "roles": [
@@ -595,7 +595,7 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/webtop"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/webtop"
         },
         {
           "rel": "docs",
@@ -611,7 +611,7 @@
       "version": "0.10.0",
       "released": "2026-12-04",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/wegweiser"
       },
       "roles": [
@@ -646,11 +646,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/wegweiser"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/wegweiser"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-apps/blob/main/apps/wegweiser/README.md",
+          "url": "https://github.com/oaap-platform/oaap-apps/blob/main/apps/wegweiser/README.md",
           "label": "README mit REST-API"
         }
       ]
@@ -662,7 +662,7 @@
       "version": "0.5.0",
       "released": "2026-11-19",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/package-catalog"
       },
       "roles": [
@@ -692,7 +692,7 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/package-catalog"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/package-catalog"
         }
       ]
     },
@@ -703,7 +703,7 @@
       "version": "0.5.2",
       "released": "2026-11-22",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/marketplace"
       },
       "roles": [
@@ -738,7 +738,7 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/marketplace"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/marketplace"
         }
       ]
     },
@@ -749,7 +749,7 @@
       "version": "0.3.0",
       "released": "2026-11-15",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/vpn-client"
       },
       "roles": [
@@ -776,7 +776,7 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/vpn-client"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/vpn-client"
         }
       ]
     },
@@ -787,7 +787,7 @@
       "version": "0.5.0",
       "released": "2026-12-05",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/rollen-rechte"
       },
       "roles": [
@@ -814,11 +814,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/rollen-rechte"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/rollen-rechte"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/spec/oaap.core.authorization.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/spec/oaap.core.authorization.md",
           "label": "Spec oaap.core.authorization §2.10 — Verwaltung durch eine App"
         }
       ]
@@ -830,7 +830,7 @@
       "version": "0.3.2",
       "released": "2026-11-22",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/partnerverwaltung"
       },
       "roles": [
@@ -857,11 +857,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/partnerverwaltung"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/partnerverwaltung"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
           "label": "RFC-0031 — Datenmodell und digitaler Zwilling"
         }
       ]
@@ -873,7 +873,7 @@
       "version": "0.3.2",
       "released": "2026-11-22",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/mitarbeiterverwaltung"
       },
       "roles": [
@@ -899,11 +899,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/mitarbeiterverwaltung"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/mitarbeiterverwaltung"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
           "label": "RFC-0031 — Datenmodell und digitaler Zwilling"
         }
       ]
@@ -915,7 +915,7 @@
       "version": "0.3.2",
       "released": "2026-11-22",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/projekt"
       },
       "roles": [
@@ -940,11 +940,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/projekt"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/projekt"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
           "label": "RFC-0031 — Datenmodell und digitaler Zwilling"
         }
       ]
@@ -956,7 +956,7 @@
       "version": "0.3.2",
       "released": "2026-11-22",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/raci"
       },
       "roles": [
@@ -982,11 +982,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/raci"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/raci"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0031-data-model-and-digital-twin.md",
           "label": "RFC-0031 — Datenmodell und digitaler Zwilling"
         }
       ]
@@ -998,7 +998,7 @@
       "version": "0.31.0",
       "released": "2026-12-14",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/vorgaenge"
       },
       "roles": [
@@ -1029,11 +1029,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/vorgaenge"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/vorgaenge"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0061-cases-feedback-and-handover.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0061-cases-feedback-and-handover.md",
           "label": "RFC-0061 — Vorgänge"
         }
       ]
@@ -1045,7 +1045,7 @@
       "version": "0.8.3",
       "released": "2026-11-26",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/spezialisten"
       },
       "roles": [
@@ -1074,11 +1074,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/spezialisten"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/spezialisten"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0105-specialists-in-cases.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0105-specialists-in-cases.md",
           "label": "RFC-0105 — Spezialisten in Vorgängen"
         }
       ]
@@ -1090,7 +1090,7 @@
       "version": "0.10.0",
       "released": "2026-12-09",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/help"
       },
       "roles": [
@@ -1123,11 +1123,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/help"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/help"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0078-help.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0078-help.md",
           "label": "RFC-0078 — Hilfe"
         }
       ]
@@ -1139,7 +1139,7 @@
       "version": "0.3.1",
       "released": "2026-12-05",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/bookstack"
       },
       "roles": [
@@ -1168,11 +1168,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/bookstack"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/bookstack"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0110-a-wiki-in-the-tenant.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0110-a-wiki-in-the-tenant.md",
           "label": "RFC-0110 — Ein Wiki im Mandanten"
         }
       ]
@@ -1184,7 +1184,7 @@
       "version": "0.5.0",
       "released": "2026-12-14",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/node-red"
       },
       "roles": [
@@ -1214,11 +1214,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/node-red"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/node-red"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0146-node-red-as-a-core-component.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0146-node-red-as-a-core-component.md",
           "label": "RFC-0146 — Node-RED als Kernkomponente"
         }
       ]
@@ -1230,7 +1230,7 @@
       "version": "0.1.1",
       "released": "2026-12-05",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/portainer"
       },
       "roles": [
@@ -1265,7 +1265,7 @@
       "version": "0.2.1",
       "released": "2026-12-07",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/sortiment"
       },
       "roles": [
@@ -1291,11 +1291,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/sortiment"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/sortiment"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0123-stock-oriented-ordering.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0123-stock-oriented-ordering.md",
           "label": "RFC-0123 — Bestandsorientierte Bestellung"
         }
       ]
@@ -1307,7 +1307,7 @@
       "version": "0.3.1",
       "released": "2026-12-07",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/bestand"
       },
       "roles": [
@@ -1335,11 +1335,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/bestand"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/bestand"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0123-stock-oriented-ordering.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0123-stock-oriented-ordering.md",
           "label": "RFC-0123 — Bestandsorientierte Bestellung"
         }
       ]
@@ -1351,7 +1351,7 @@
       "version": "0.1.1",
       "released": "2026-12-12",
       "package": {
-        "git": "https://github.com/MDJoerg/oaap-apps",
+        "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/odata-mcp"
       },
       "roles": [
@@ -1379,11 +1379,11 @@
       "links": [
         {
           "rel": "source",
-          "url": "https://github.com/MDJoerg/oaap-apps/tree/main/apps/odata-mcp"
+          "url": "https://github.com/oaap-platform/oaap-apps/tree/main/apps/odata-mcp"
         },
         {
           "rel": "docs",
-          "url": "https://github.com/MDJoerg/oaap-spec/blob/main/rfcs/RFC-0150-odata-services-as-mcp-tools.md",
+          "url": "https://github.com/oaap-platform/oaap-spec/blob/main/rfcs/RFC-0150-odata-services-as-mcp-tools.md",
           "label": "RFC-0150 — OData-Dienste als MCP-Werkzeuge"
         }
       ]

@@ -34,7 +34,7 @@ MANIFEST = {
 ENTRY = {"id": "ollama", "name": "Ollama", "version": "0.9.1",
          "type": "wrapped", "app_class": "service",
          "roles": ["admin", "keyuser"], "summary": "Sprachmodelle lokal.",
-         "package": {"git": "https://github.com/MDJoerg/oaap-store",
+         "package": {"git": "https://github.com/oaap-platform/oaap-store",
                      "path": "apps/ollama"}}
 
 

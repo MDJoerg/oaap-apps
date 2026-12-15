@@ -41,7 +41,7 @@ MANIFEST = {
 ENTRY = {"id": "ollama", "name": "Ollama", "version": "0.9.1",
          "type": "wrapped", "app_class": "service",
          "roles": ["keyuser", "admin"],
-         "package": {"git": "https://github.com/MDJoerg/oaap-store",
+         "package": {"git": "https://github.com/oaap-platform/oaap-store",
                      "path": "apps/ollama"}}
 
 
@@ -99,17 +99,17 @@ ok("abweichende Kennung im Manifest ist ein Fehler, kein Hinweis",
    c.FEHLER in levels(c.compare_entry(ENTRY, fremd), "id"))
 
 print("\n=== woher das Manifest geholt wird ===")
-u, why = c.raw_manifest_url({"git": "https://github.com/MDJoerg/oaap-store",
+u, why = c.raw_manifest_url({"git": "https://github.com/oaap-platform/oaap-store",
                              "path": "apps/ollama"})
 ok("GitHub ohne ref zeigt auf main",
-   u == "https://raw.githubusercontent.com/MDJoerg/oaap-store/main/apps/ollama/oaap-app.yaml", u)
-u, _ = c.raw_manifest_url({"git": "https://github.com/MDJoerg/oaap-store.git",
+   u == "https://raw.githubusercontent.com/oaap-platform/oaap-store/main/apps/ollama/oaap-app.yaml", u)
+u, _ = c.raw_manifest_url({"git": "https://github.com/oaap-platform/oaap-store.git",
                            "path": "apps/ollama", "ref": "v1.2.3"})
 ok("ein angehefteter Stand wird geehrt, .git abgeschnitten",
    u.endswith("/oaap-store/v1.2.3/apps/ollama/oaap-app.yaml"), u)
 u, _ = c.raw_manifest_url({"git": "https://git.joomp.de/kuk/crm"})
 ok("Forgejo/Gitea wird bedient", "/kuk/crm/raw/branch/main/oaap-app.yaml" in u, u)
-u, why = c.raw_manifest_url({"git": "git@github.com:MDJoerg/oaap-store"})
+u, why = c.raw_manifest_url({"git": "git@github.com:oaap-platform/oaap-store"})
 ok("eine Adressform, die der Prüfer nicht kennt, wird gemeldet statt geraten",
    not u and why, f"{u!r} / {why!r}")
 u, why = c.raw_manifest_url({})

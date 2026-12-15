@@ -8,7 +8,7 @@ hierher weiter. Für die Backend-Tür ab **0.1.201**, empfohlen **0.1.202**
 zurückgezogen, RFC-0062).
 
 Schritt-für-Schritt für Betreiber und Mandanten:
-[Szenario „Vorgänge im Mandanten“](https://github.com/MDJoerg/oaap-docs/blob/main/szenarien/vorgaenge-im-mandanten.md).
+[Szenario „Vorgänge im Mandanten“](https://github.com/oaap-platform/oaap-docs/blob/main/szenarien/vorgaenge-im-mandanten.md).
 
 **Eingang je Kanal:** Eine App meldet in den Eingang ihres eigenen Kanals.
 Eine Test-App fällt ersatzweise auf den Produktions-Eingang zurück, eine

@@ -47,7 +47,7 @@ das Ziel benutzt, merkt keinen Unterschied zu einem direkten Ziel.
 
 ```bash
 # 1. Installieren -- nur der Betreiber kann das Tunnelrecht bestätigen
-sudo oaap app install https://github.com/MDJoerg/oaap-apps --path apps/vpn-client \
+sudo oaap app install https://github.com/oaap-platform/oaap-apps --path apps/vpn-client \
      --name vpn --confirm-tun
 
 # 2. Die .ovpn-Datei als EINE Zeile base64 (Konfigwerte sind einzeilig)

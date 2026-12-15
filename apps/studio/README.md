@@ -350,14 +350,14 @@ Anwender im Augenblick der Handlung.**
 ## Installation
 
 ```sh
-sudo oaap app install https://github.com/MDJoerg/oaap-apps --path apps/studio
+sudo oaap app install https://github.com/oaap-platform/oaap-apps --path apps/studio
 ```
 
 Oder im Portal unter „Store", sobald die Plattform-App-Liste als Quelle
 eingetragen ist:
 
 ```sh
-sudo oaap store add-source https://raw.githubusercontent.com/MDJoerg/oaap-apps/main/oaap-store.json
+sudo oaap store add-source https://raw.githubusercontent.com/oaap-platform/oaap-apps/main/oaap-store.json
 ```
 
 ## Konfiguration

@@ -34,7 +34,7 @@ festgenagelte Zahl **prüfbar** statt nur aufgeschrieben.
 ## Installieren
 
 ```sh
-sudo oaap app install https://github.com/MDJoerg/oaap-apps \
+sudo oaap app install https://github.com/oaap-platform/oaap-apps \
   --path apps/keycloak --name auth
 ```
 

@@ -34,7 +34,7 @@ def ok(label, cond, detail=""):
 
 
 LIST_URL = "https://example.invalid/oaap-store.json"
-MANIFEST_URL = ("https://raw.githubusercontent.com/MDJoerg/oaap-store/"
+MANIFEST_URL = ("https://raw.githubusercontent.com/oaap-platform/oaap-store/"
                 "main/apps/ollama/oaap-app.yaml")
 
 PUBLISHED = {
@@ -44,7 +44,7 @@ PUBLISHED = {
         "app_class": "frontend", "roles": ["admin", "keyuser"],
         "summary": "Sprachmodelle lokal.", "maturity": "beta", "status": "active",
         "categories": ["ai"], "links": [{"rel": "source", "url": "https://a"}],
-        "package": {"git": "https://github.com/MDJoerg/oaap-store",
+        "package": {"git": "https://github.com/oaap-platform/oaap-store",
                     "path": "apps/ollama"},
     }],
 }
@@ -173,7 +173,7 @@ try:
                   "link_source": ["https://a"], "links_rest": [""],
                   "screenshots": [""], "released": ["2026-08-09"],
                   "profiles": [""], "icon": [""],
-                  "pkg_git": ["https://github.com/MDJoerg/oaap-store"],
+                  "pkg_git": ["https://github.com/oaap-platform/oaap-store"],
                   "pkg_path": ["apps/ollama"], "pkg_ref": [""]},
                  "klicktest", "keyuser")
     work = app.load_work(LIST_URL)
@@ -213,7 +213,7 @@ try:
                   "tags": ["ki, lokal"], "maturity": ["stable"],
                   "status": ["active"], "link_source": ["https://a"],
                   "released": ["2026-08-09"],
-                  "pkg_git": ["https://github.com/MDJoerg/oaap-store"],
+                  "pkg_git": ["https://github.com/oaap-platform/oaap-store"],
                   "pkg_path": ["apps/ollama"]},
                  "klicktest", "keyuser")
     work = app.load_work(LIST_URL)

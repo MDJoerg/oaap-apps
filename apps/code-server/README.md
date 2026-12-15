@@ -44,7 +44,7 @@ aktualisiert hat, bleibt seine Sache.
 ## Installieren
 
 ```sh
-sudo oaap app install https://github.com/MDJoerg/oaap-apps \
+sudo oaap app install https://github.com/oaap-platform/oaap-apps \
   --path apps/code-server --name ide-07 --channel test --tenant kurs1
 ```
 

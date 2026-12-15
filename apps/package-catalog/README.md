@@ -10,7 +10,7 @@ Die App liest nur `oaap-app.yaml` aus einer ZIP, **entpackt nichts und führt ni
 ## Einrichten (Betreiber, auf dem Knoten)
 
 ```sh
-sudo oaap app install https://github.com/MDJoerg/oaap-apps --path apps/package-catalog --name katalog
+sudo oaap app install https://github.com/oaap-platform/oaap-apps --path apps/package-catalog --name katalog
 sudo oaap store add-catalog katalog --name "Betreiber-Katalog"
 ```
 

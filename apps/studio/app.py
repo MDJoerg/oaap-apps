@@ -118,7 +118,7 @@ STARTER_FILES = ("oaap-app.yaml", "Dockerfile", "app.py", "README.md", "docs/ind
 # Declared configuration (manifest `config`)
 CONTRACT_URL = os.environ.get(
     "STUDIO_CONTRACT_URL",
-    "https://github.com/MDJoerg/oaap-spec/blob/main/docs/app-deployment-contract.md")
+    "https://github.com/oaap-platform/oaap-spec/blob/main/docs/app-deployment-contract.md")
 GIT_BASE = os.environ.get("STUDIO_GIT_BASE", "").rstrip("/")
 
 

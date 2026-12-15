@@ -117,7 +117,7 @@ Die Struktur ist absichtlich dieselbe wie in `oaap-store`: kompatibel zu
 Einzeln aus diesem Repo:
 
 ```sh
-sudo oaap app install https://github.com/MDJoerg/oaap-apps --path apps/studio
+sudo oaap app install https://github.com/oaap-platform/oaap-apps --path apps/studio
 ```
 
 Oder die ganze Liste als Store-Quelle eintragen — danach erscheinen die
@@ -125,7 +125,7 @@ Apps im Portal unter „Store" und lassen sich mit einem Klick installieren:
 
 ```sh
 sudo oaap store add-source \
-  https://raw.githubusercontent.com/MDJoerg/oaap-apps/main/oaap-store.json \
+  https://raw.githubusercontent.com/oaap-platform/oaap-apps/main/oaap-store.json \
   --name "OAAP Plattform-Apps"
 ```
 

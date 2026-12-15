@@ -21,7 +21,7 @@ Zwischenspeicher im Arbeitsspeicher (eine Stunde, nach dem Hash der Adresse).
    mit `view: recherche`.
 
 Schritte 2 und 3 in einem Lauf: das Rezept
-[`recherche`](https://github.com/MDJoerg/oaap-docs/blob/main/szenarien/rezepte/recherche.json)
+[`recherche`](https://github.com/oaap-platform/oaap-docs/blob/main/szenarien/rezepte/recherche.json)
 (Portal → Mandant → Rezepte).
 
 ## Was die App verweigert (§2.3)

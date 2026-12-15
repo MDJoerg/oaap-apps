@@ -17,7 +17,7 @@ So richten Sie den VPN-Client im Portal ein.
 ## An der Kommandozeile (Betreiber)
 
 ```bash
-sudo oaap app install https://github.com/MDJoerg/oaap-apps --path apps/vpn-client \
+sudo oaap app install https://github.com/oaap-platform/oaap-apps --path apps/vpn-client \
      --name vpn --confirm-tun
 sudo oaap app config set vpn VPN_CONFIG "$(base64 -w0 client.ovpn)"
 sudo oaap app config set vpn VPN_AUTH          # benutzer:passwort, verdeckt abgefragt

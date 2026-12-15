@@ -115,9 +115,9 @@ Versionsbereich und Prüfstand.
 
 ```sh
 sudo oaap app install <paket> --name help
-sudo oaap destination add docs-origin --target https://codeload.github.com/MDJoerg/oaap-docs
+sudo oaap destination add docs-origin --target https://codeload.github.com/oaap-platform/oaap-docs
 sudo oaap destination bind help docs-origin
-sudo oaap app config set help HELP_WEB_TEMPLATE "https://github.com/MDJoerg/oaap-docs/blob/main/{path}"
+sudo oaap app config set help HELP_WEB_TEMPLATE "https://github.com/oaap-platform/oaap-docs/blob/main/{path}"
 sudo oaap app config set help HELP_PUBLIC on     # nur die zentrale Instanz
 ```
 

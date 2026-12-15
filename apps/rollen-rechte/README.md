@@ -40,7 +40,7 @@ App, und warum.* Ein Vereinsvorstand, nicht die Technik, bedient diese Seite.
 ## Installation
 
 ```bash
-sudo oaap app install https://github.com/MDJoerg/oaap-apps --path apps/rollen-rechte \
+sudo oaap app install https://github.com/oaap-platform/oaap-apps --path apps/rollen-rechte \
   --tenant <mandant> --confirm-administer
 ```
 

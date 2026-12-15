@@ -337,7 +337,7 @@ class Library:
         if st.get("answering") == "fetch" or st.get("last_good"):
             return None
         how = (" Im Portal unter Destinationen eine Destination docs-origin (Adresse der "
-               "oaap-docs, z. B. https://codeload.github.com/MDJoerg/oaap-docs) anlegen und "
+               "oaap-docs, z. B. https://codeload.github.com/oaap-platform/oaap-docs) anlegen und "
                "dieser Instanz zuordnen (Seite der Instanz, Reiter Netz & Adressen), danach auf "
                "/admin „Jetzt holen“."
                if admin else " Die Verwaltung des Mandanten kann das einrichten.")
