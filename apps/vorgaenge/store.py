@@ -704,6 +704,18 @@ class Store:
             elif start_via == "timer":
                 if prozess.start_trigger(pm["model"]) != "timer":
                     raise Refused("Dieser Prozess startet nicht durch einen Zeitgeber.")
+            elif start_via == "app":
+                # 0.33.0 (V23): created in the app -- the fields of the start and of the
+                # first task, so the person enters what they know when they create it.
+                # Checked like any form; required fields are the task's business, later.
+                if start:
+                    st0 = pm["model"]["steps"][pm["model"]["start"]]
+                    ft = prozess.first_task(pm["model"]) or {}
+                    allowed = list(st0.get("writes") or []) + [n for n in ft.get("writes") or ()
+                                                                if n not in (st0.get("writes") or ())]
+                    start, errs = prozess.check_values(pm["model"], start, allowed, self._codes())
+                    if errs:
+                        raise Refused("Bitte prüfen: " + "; ".join(errs))
             elif start and not prozess.start_form(pm["model"]):
                 raise Refused("Dieser Prozess hat kein öffentliches Startformular.")
             tech["subkind"] = pm["key"]
@@ -714,7 +726,8 @@ class Store:
             # 0.21.0 (RFC-0135): die technischen Felder einer Lieferung durch ein
             # Tor -- geprueft gegen die Feldliste des Tors, nicht beglaubigt
             tech["delivered"] = {str(k)[:40]: _clip(v, 2000) for k, v in delivered.items()}
-        reason = {"gate": "Lieferung durch das Tor", "timer": "Start durch den Zeitgeber"}.get(
+        reason = {"gate": "Lieferung durch das Tor", "timer": "Start durch den Zeitgeber",
+                  "app": "Angaben beim Anlegen"}.get(
             start_via, "Startformular der Webseite")
         with self.lock, self.db:
             return self._create_in(kind, title, body, reporter, reporter_name, queue, ok_kind, ok_id,

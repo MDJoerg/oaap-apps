@@ -433,7 +433,59 @@ def parse(data):
     return {"id": proc.get("id") or "", "name": (proc.get("name") or proc.get("id") or "")[:120],
             "fields": fields, "steps": steps, "flows": flows, "lanes": lanes,
             "start": starts[0], "status_every": status_every,
-            "status_text": pa.get("statusText", "").strip()[:STATUS_TEXT_MAX]}
+            "status_text": pa.get("statusText", "").strip()[:STATUS_TEXT_MAX],
+            "description": _documentation(proc)}
+
+
+def _documentation(proc):
+    """0.33.0 (V23): what the process is for, one or two sentences -- the BPMN element
+    `documentation` directly under the process. A card on „Neuer Vorgang“ shows it."""
+    d = proc.find(f"{{{BPMN}}}documentation")
+    return " ".join((d.text or "").split())[:DESCRIPTION_MAX] if d is not None else ""
+
+
+DESCRIPTION_MAX = 300
+
+
+def first_task(model):
+    """0.33.0 (V23): the task the start leads to directly, or None. Its fields are asked
+    when the case is created in the app."""
+    st = model["steps"][model["start"]]
+    for fid in st.get("out", ()):
+        nxt = model["steps"].get(model["flows"][fid]["to"]) or {}
+        if nxt.get("kind") == "task":
+            return nxt
+    return None
+
+
+def roles(model):
+    """0.33.0 (V23): the roles of the tasks, in model order, each once."""
+    out = []
+    for s in model["steps"].values():
+        if s["kind"] == "task" and s.get("role") and s["role"] not in out:
+            out.append(s["role"])
+    return out
+
+
+BAR_KINDS = ("task", "decision", "call", "service", "wait")
+
+
+def bar(model, done, active, ended):
+    """0.33.0 (V23): the step bar -- what is done (each once, in order), what is now,
+    and the end. -> [(label, state)] with state done | now | todo. Ahead of the current
+    step it names nothing: on a branching process the way ahead is not known yet."""
+    out, seen = [], set()
+    for sid in done:
+        s = model["steps"].get(sid) or {}
+        if sid in seen or s.get("kind") not in BAR_KINDS:
+            continue
+        seen.add(sid)
+        out.append((step_label(model, sid), "done"))
+    for sid in active:
+        if sid not in seen and (model["steps"].get(sid) or {}).get("kind") in BAR_KINDS:
+            out.append((step_label(model, sid), "now"))
+    out.append(("Fertig", "done" if ended else "todo"))
+    return out
 
 
 def _start_timer(el, s):

@@ -378,7 +378,8 @@ ok("ohne Prozess: ein Vorgang wie bisher", "process" not in S.get(num4)["tech"],
 st, _, _ = new_case(proc="gibt-es-nicht")
 ok("unbekannter Prozess: abgelehnt", st == 400, st)
 st, b, _ = call("GET", "/neu", OTHER)
-ok("Neuer Vorgang: Auswahl des Prozesses", "Angebotsprüfung (Version 2)" in text(b), st)
+ok("Neuer Vorgang (V23): der Prozess als Karte", "href='/neu?prozess=angebot-pruefung'" in text(b)
+   and "<span class=t>Angebotsprüfung</span>" in text(b), st)
 
 # --- 0.27.0 (RFC-0152 §8): dasselbe Formular im Chat (MCP-Tür)
 RPC = {"n": 0}
@@ -471,14 +472,16 @@ ok("Chat: ein Vorgang ohne Prozess hat kein Formular", err and "keinem Prozess" 
 # --- 0.32.0 (V23): two keys, one BPMN name -- the selection told them apart only by
 # name and version, so the same process seemed to be listed twice
 st, b, _ = call("GET", "/neu", OTHER)
-ok("V23: ein Name nur einmal -> Auswahl ohne Kennung",
-   "Angebotsprüfung (Version 2)" in text(b) and "angebot-pruefung," not in text(b), st)
-ok("V23: Prozess steht vor der Art; Art nur ohne Prozess",
-   text(b).index("name=process") < text(b).index("name=kind") and "Art (nur ohne Prozess)" in text(b), st)
+ok("V23: ein Name nur einmal -> Karte ohne Kennung",
+   "<span class=t>Angebotsprüfung</span>" in text(b) and "angebot-pruefung," not in text(b), st)
+ok("V23: erst die Karten, keine Art; „Etwas melden“ als eigene Karte",
+   "name=kind" not in text(b) and "href='/neu?prozess=-'" in text(b), st)
+st, b, _ = call("GET", "/neu?prozess=-", OTHER)
+ok("V23: „Etwas melden“ fragt die Art, ohne Prozess", "name=kind" in text(b) and "name=process" not in text(b), st)
 st, b, h = upload(MODEL, key="angebot-zwei")
 ok("V23: dasselbe Modell unter zweiter Kennung veröffentlicht", st == 303, (st, h.get("Location")))
 st, b, _ = call("GET", "/neu", OTHER)
-opts = re.findall(r"<option value='(angebot-[a-z]+)'>([^<]*)</option>", text(b))
+opts = re.findall(r"href='/neu\?prozess=(angebot-[a-z]+)'><span class=t>([^<]*)</span>", text(b))
 ok("V23: gleicher Name -> beide Einträge mit Kennung, keine zwei gleichen Texte",
    len(opts) == 2 and len({t for _, t in opts}) == 2
    and ("angebot-zwei", "Angebotsprüfung (angebot-zwei, Version 1)") in opts

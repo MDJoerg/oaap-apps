@@ -73,7 +73,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.32.1"
+VERSION = "0.33.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -492,6 +492,22 @@ STYLE = """
   .card.c-int{border-left:4px solid var(--oaap-color-warning)}
   .bpmn-wrap{overflow-x:auto;background:#fff;border:1px solid var(--oaap-color-border,#ddd);border-radius:6px;padding:.4rem;margin:.5rem 0}
   .bpmn-wrap svg text{font-family:system-ui,sans-serif}
+  /* 0.33.0 (V23): Prozesse als Karten, Schrittleiste, die Aufgabe jetzt */
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.7rem}
+  .tile{display:block;background:var(--oaap-color-surface);border:1px solid var(--oaap-color-border);border-radius:var(--oaap-radius);padding:.9rem;color:inherit;text-decoration:none}
+  .tile:hover,.tile:focus{border-color:var(--oaap-color-primary);outline:none}
+  .tile .t{display:block;font-weight:600} .tile .d{display:block;color:var(--oaap-color-text-muted);font-size:.88rem;margin-top:.2rem}
+  .tile .w{display:block;font-size:.8rem;margin-top:.5rem;color:var(--oaap-color-primary)}
+  .stepbar{display:flex;gap:.3rem;flex-wrap:wrap;margin:.2rem 0 .6rem;padding:0;list-style:none}
+  .stepbar li{font-size:.82rem;padding:.15rem .6rem;border-radius:999px;border:1px solid var(--oaap-color-border);color:var(--oaap-color-text-muted)}
+  .stepbar li.done{color:var(--oaap-color-success)} .stepbar li.done::before{content:"✓ "}
+  .stepbar li.now{background:var(--oaap-color-primary);border-color:var(--oaap-color-primary);color:var(--oaap-color-primary-text);font-weight:600}
+  .taskcard{border:2px solid var(--oaap-color-primary)} .waitcard{border-left:4px solid var(--oaap-color-border)}
+  .donecard{border-left:4px solid var(--oaap-color-success)}
+  .taskcard .who,.waitcard .who{font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--oaap-color-primary)}
+  .waitcard .who{color:var(--oaap-color-text-muted)}
+  details.card > summary,#ablauf details > summary{cursor:pointer;font-weight:600}
+  .timeline{margin:.4rem 0 0;padding-left:1.2rem} .timeline li{padding:.25rem 0;font-size:.9rem}
   .muted{color:var(--oaap-color-text-muted);font-size:.88rem}
   .err{color:var(--oaap-color-danger)} .ok{color:var(--oaap-color-success)}
   textarea{width:100%;min-height:6rem} input[type=text]{width:100%}
@@ -827,7 +843,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/":
             return self.home(who, q)
         if p == "/neu":
-            return self.new_form(who)
+            return self.new_form(who, q=q)
         if p == "/bereiche":
             return self.queues_page(who)
         if p == "/bereiche/freigabeschluessel":
@@ -1868,54 +1884,133 @@ Betreff und Text.</p>
         body = quick + form + count + table + paging
         return self.send(200, page("Vorgänge", body, "home"))
 
-    def new_form(self, who, err=""):
+    def new_form(self, who, err="", q=None):
+        """0.33.0 (V23): with processes, „Neuer Vorgang“ asks first what the person wants
+        to do: one card per process (its name, what it is for, its steps and roles) and
+        one for „Etwas melden“ without a process. A card leads to a form that asks the
+        title and the fields of the first step -- area, roles and version the process
+        brings along. Without processes the page is the plain form, as before."""
+        q = q or {}
+        procs = self.store.processes()
+        pick = (q.get("prozess") or [""])[0]
+        if procs and pick and pick != "-":
+            return self._new_process_form(who, pick, err)
+        if procs and pick != "-":
+            return self.send(200, page("Was möchten Sie tun?", af.msg(err, error=True) + self._process_tiles(procs),
+                                       "new"))
         queues = self.store.queues()
         kinds = "".join(f"<option value={k}>{esc(KIND_LABEL[k])}</option>" for k in KINDS)
-        qs = "".join(f"<option value='{esc(q['id'])}'>{esc(q['title'])}</option>" for q in queues)
-        # 0.26.0 (RFC-0152): ein Vorgang kann einen Prozess in seiner neuesten Version fahren
-        # 0.32.0 (V23): the process comes first; with a process the kind is not asked
-        # (the case is `internal`), and a script hides the field. Without the script the
-        # kind stays visible and is simply ignored when a process is chosen.
-        procs = self.store.processes()
-        if procs:
-            pr = ("<label for=pr>Prozess (optional; der Vorgang folgt dann seinen Schritten)</label>"
-                  "<select id=pr name=process><option value=''>— ohne Prozess —</option>"
-                  + "".join(f"<option value='{esc(x['key'])}'>{esc(x['label'])}</option>"
-                            for x in procs) + "</select>")
-            kind = (f"<div id=kindbox><label for=k>Art (nur ohne Prozess)</label>"
-                    f"<select id=k name=kind>{kinds}</select></div>")
-            js = """<script>
-(function () {
-  var p = document.getElementById("pr"), k = document.getElementById("kindbox");
-  if (!p || !k) return;
-  function sync() { k.hidden = !!p.value; }
-  p.addEventListener("change", sync); sync();
-})();
-</script>"""
-        else:
-            pr, js = "", ""
-            kind = f"<label for=k>Art</label><select id=k name=kind>{kinds}</select>"
-        body = af.msg(err, error=True) + f"""
+        qs = "".join(f"<option value='{esc(q_['id'])}'>{esc(q_['title'])}</option>" for q_ in queues)
+        back = "<p><a href=/neu>← zurück zur Auswahl</a></p>" if procs else ""
+        body = af.msg(err, error=True) + back + f"""
 <form method=post action=/neu class=oaap-card>
- {pr}
- {kind}
+ <label for=k>Art</label><select id=k name=kind>{kinds}</select>
  <label for=q>Bereich</label><select id=q name=queue>{qs}</select>
  <label for=t>Betreff</label><input type=text id=t name=title maxlength=200 required>
  <label for=b>Beschreibung</label><textarea id=b name=body maxlength=10000></textarea>
- <p><button class=primary>Anlegen</button></p></form>{js}"""
-        return self.send(200, page("Neuer Vorgang", body, "new"))
+ <p><button class=primary>Anlegen</button></p></form>"""
+        return self.send(200, page("Etwas melden" if procs else "Neuer Vorgang", body, "new"))
+
+    def _process_tiles(self, procs):
+        tiles = ""
+        for r in procs:
+            pm = self.store.process(r["key"])
+            if not pm or prozess.start_trigger(pm["model"]):
+                # a timer or a delivery at a gate starts it -- no person does, from here
+                continue
+            m = pm["model"]
+            # the steps of the bar: all but the decisions a rule takes by itself
+            n = sum(1 for x in m["steps"].values() if x["kind"] in prozess.BAR_KINDS
+                    and not (x["kind"] == "decision" and x.get("rule") is not None))
+            rl = prozess.roles(m)
+            meta = f"{n} Schritt{'e' if n != 1 else ''}" + (" · " + ", ".join(rl) if rl else "")
+            # the version only where two processes share a name (0.32.0)
+            name = r["label"] if r["same_name"] else r["name"]
+            tiles += (f"<a class=tile href='/neu?prozess={quote(r['key'])}'><span class=t>{esc(name)}</span>"
+                      + (f"<span class=d>{esc(m.get('description') or '')}</span>" if m.get("description") else "")
+                      + f"<span class=w>{esc(meta)}</span></a>")
+        tiles += ("<a class=tile href='/neu?prozess=-'><span class=t>Etwas melden</span>"
+                  "<span class=d>Ein Fehler, eine Frage, eine Idee – ohne festen Ablauf.</span>"
+                  "<span class=w>frei · Bereich wählen</span></a>")
+        return f"<div class=tiles>{tiles}</div>"
+
+    def _new_process_form(self, who, key, err=""):
+        pm = self.store.process(key)
+        if not pm:
+            return self.send(404, page("Nicht gefunden", "<p>Diesen Prozess gibt es nicht. "
+                                       "<a href=/neu>Zur Auswahl</a></p>"))
+        m = pm["model"]
+        if prozess.start_trigger(m):
+            return self.send(200, page(pm["name"], "<p>Diesen Prozess startet ein "
+                             + ("Zeitgeber" if prozess.start_trigger(m) == "timer" else "Tor (eine Lieferung)")
+                             + ", nicht eine Person. <a href=/neu>Zur Auswahl</a></p>", "new"))
+        st0 = m["steps"][m["start"]]
+        ft = prozess.first_task(m)
+        names = list(st0.get("writes") or [])
+        names += [n for n in (ft or {}).get("writes") or () if n not in names]
+        req = set(st0.get("requires") or ()) | set((ft or {}).get("requires") or ())
+        rows = ""
+        for n in names:
+            fd = prozess.field(m, n)
+            help_ = f" <span class=muted>– {esc(fd['description'])}</span>" if fd.get("description") else ""
+            rows += (f"<label for='f-new-{esc(n)}'>{esc(fd['label'])}{' *' if n in req else ''}{help_}</label>"
+                     + self._field_input(fd, None, "new", prefix="f_"))
+        queues = self.store.queues()
+        if len(queues) > 1:
+            qs = "".join(f"<option value='{esc(q_['id'])}'>{esc(q_['title'])}</option>" for q_ in queues)
+            area = f"<label for=q>Bereich <span class=muted>– wohin der Vorgang gehört</span></label><select id=q name=queue>{qs}</select>"
+        else:
+            area = f"<input type=hidden name=queue value='{esc(queues[0]['id'] if queues else DEFAULT_QUEUE)}'>"
+        bar_ = self._bar(prozess.bar(m, [], [ft["id"]] if ft else [], False))
+        send = ("Absenden" if ft else "Anlegen")
+        body = af.msg(err, error=True) + f"""<p><a href=/neu>← zurück zur Auswahl</a></p>
+<form method=post action=/neu class=oaap-card>
+ <input type=hidden name=process value='{esc(pm['key'])}'>
+ {bar_}
+ {f"<p class=muted>{esc(m['description'])}</p>" if m.get('description') else ""}
+ <label for=t>Worum geht es? <span class=muted>– ein kurzer Titel</span></label>
+ <input type=text id=t name=title maxlength=200 required>
+ {rows}
+ <label for=b>Bemerkung <span class=muted>– optional</span></label><textarea id=b name=body maxlength=10000></textarea>
+ {area}
+ <p><button class=primary name=_done value=1>{send}</button> {"<button name=_done value=0>Als Entwurf speichern</button>" if ft else ""}</p>
+ {"<p class=muted>* nötig zum Absenden.</p>" if req else ""}
+</form>"""
+        return self.send(200, page(pm["name"], body, "new"))
+
+    @staticmethod
+    def _bar(items):
+        """0.33.0 (V23): the step bar as a list -- done, now, still to come."""
+        return ("<ol class=stepbar aria-label='Schritte'>"
+                + "".join(f"<li class={st}{' aria-current=step' if st == 'now' else ''}>{esc(t)}</li>"
+                          for t, st in items) + "</ol>")
 
     def new_post(self, who, f):
         process = (f.get("process") or "").strip() or None
         # 0.32.0 (V23): a process case is internal work, whatever the (hidden) kind says
         kind = "internal" if process else f.get("kind")
+        start = {k[2:]: v for k, v in f.items() if k.startswith("f_")} if process else None
         made = self.store.create(kind=kind, title=f.get("title"), body=f.get("body", ""),
                             reporter=who.id, reporter_name=who.name,
                             queue=f.get("queue") or DEFAULT_QUEUE,
                             attested={"app": APP_ID, "version": VERSION,
                                       "user_id": who.id, "via": "app"},
-                            process=process)
-        return self.redirect(f"/v/{quote(made['number'])}")
+                            process=process, start=start or None, start_via="app")
+        num = made["number"]
+        if process and f.get("_done") == "1":
+            # 0.33.0 (V23): „Absenden“ closes the first step when the person may do it --
+            # the fields are already in the context; what is missing stays on the case page
+            c = self.store.get(num)
+            st = (c["tech"] or {}).get("process") or {}
+            sid = st.get("at")
+            pm = self.store.process(st.get("key", ""), st.get("version") or 0)
+            ft = prozess.first_task(pm["model"]) if pm else None
+            if ft and sid == ft["id"] and can_do_step(who, c, sid):
+                try:
+                    self.store.step_save(c, sid, {}, who.id, who.name, complete=True, partial=True)
+                except Refused as e:
+                    return self.redirect(f"/v/{quote(num)}?m={quote(str(e))}#prozess")
+        return self.redirect(f"/v/{quote(num)}")
 
     KIND_WORD = {"handler": "Bearbeiter/in", "clearing": "Clearing"}
 
@@ -2411,10 +2506,11 @@ Betreff und Text.</p>
                     + listed(view["resubmit"], lambda r: esc(r["resubmit"])))
         return out
 
-    def _field_input(self, fdef, value, step_id):
-        """Ein Feld des Prozesses als Formularfeld (§8): Typ, Pflicht, Hilfetext."""
-        name, t = fdef["name"], fdef["type"]
-        iid = f"f-{esc(step_id)}-{esc(name)}"
+    def _field_input(self, fdef, value, step_id, prefix=""):
+        """Ein Feld des Prozesses als Formularfeld (§8): Typ, Pflicht, Hilfetext.
+        0.33.0: `prefix` keeps the fields apart from the form's own (title, queue …)."""
+        name, t = prefix + fdef["name"], fdef["type"]
+        iid = f"f-{esc(step_id)}-{esc(fdef['name'])}"
         v = "" if value is None else str(value)
         units = self.unit_choices() if t == "unit" else None
         if t == "choice" or units:
@@ -2445,48 +2541,140 @@ Betreff und Text.</p>
             return None
         return [(u["code"], f"{u['code']} – {u['title']}") for u in sorted(units, key=lambda u: u["code"])]
 
-    def process_card(self, who, c, base):
-        """Der Prozess im Überblick des Vorgangs: Stand, Diagramm, Kontext, das Formular jedes
-        Schritts, an dem der Vorgang steht (0.30.0: auch mehrere zugleich)."""
+    @staticmethod
+    def _done_steps(c):
+        """Erledigte Schritte in Reihenfolge: abgeschlossene Aufgaben und Entscheidungen
+        der Leitung (die einer Regel laufen von selbst und stehen nur im Zeitverlauf)."""
+        out = []
+        for e in c["entries"]:
+            d = e["data"] or {}
+            if (e["type"] == "step" and d.get("event") == "completed") or (
+                    e["type"] == "decision" and d.get("by") == "lead"):
+                out.append(d.get("step"))
+        return out
+
+    def _waits_for(self, c, m, sid, a):
+        """Wer an einem Schritt dran ist, in Worten (für „Wartet auf …“)."""
+        s = m["steps"].get(sid) or {}
+        if s.get("kind") == "decision":
+            return "die Leitung des Vorgangs"
+        if s.get("kind") in ("wait", "service"):
+            return "die Plattform (läuft von selbst)"
+        if s.get("kind") == "call":
+            return "einen Kind-Vorgang"
+        asg = a.get("assign") or {}
+        if asg.get("via") == "unit" and asg.get("holders"):
+            return ", ".join(h["name"] for h in asg["holders"])
+        if c.get("assignee"):
+            return next((p["name"] for p in self.store.people() if p["uid"] == c["assignee"]), c["assignee"])
+        return (f"Rolle {s['role']}" if s.get("role") else "die Bearbeitenden des Bereichs")
+
+    def task_card(self, who, c, base, msg=""):
+        """0.33.0 (V23): oben auf der Seite eines Vorgangs mit Prozess -- die Schrittleiste
+        und, je aktivem Schritt, „Ihre Aufgabe jetzt“ mit dem Formular oder „Wartet auf …“.
+        Die meldende Person, die nicht bearbeitet, sieht den Prozess nicht (RFC-0152):
+        für sie nur, ob sie etwas tun muss."""
         st = c["tech"].get("process") or {}
-        pv = self.store.process(st.get("key", ""), st.get("version") or 0, xml=True)
+        if not handles(who, c):
+            if st.get("done") or c["status"] in ("closed", "rejected"):
+                return ""
+            return ("<div class='card waitcard'><div class=who>Stand</div><p style='margin:.2rem 0 0'>Ihr Vorgang ist "
+                    "in Bearbeitung. Sie müssen nichts tun. Sie bekommen Bescheid, wenn es weitergeht.</p></div>")
+        pv = self.store.process(st.get("key", ""), st.get("version") or 0)
         if not pv:
             return f"<div class=card>{af.msg('Die Version des Prozesses fehlt in der Ablage.', error=True)}</div>"
         m, ctx = pv["model"], c["tech"].get("context") or {}
-        done = [e["data"].get("step") for e in c["entries"]
-                if e["type"] == "step" and e["data"].get("event") == "completed"]
-        trail = " → ".join(esc(prozess.step_label(m, x)) for x in done)
         act = prozess.active_of(dict(st))
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        late = [sid for sid, a in act.items() if a.get("due") and a["due"] <= now_iso]
-        out = (f"<div class=card id=prozess><h2 style='margin-top:0'>Prozess: "
-               f"<a href='/prozess/{quote(st['key'])}?v={st['version']}'>{esc(st.get('name') or pv['name'])}</a> "
-               f"<span class=muted>Version {st['version']}</span></h2>")
-        if trail:
-            out += f"<div class=muted>Erledigt: {trail}</div>"
-        pic = prozess.svg(m, prozess.diagram(pv["xml"]), now=list(act) or ([st["at"]] if st.get("done") else []),
-                          done=done, late=late)
-        if pic:
-            out += f"<details open><summary class=muted>Ablauf</summary><div class=bpmn-wrap>{pic}</div></details>"
-        lead = can_lead(who, c)
+        out = (f"<div id=prozess>" + (af.msg(msg, error=True) if msg else "")
+               + self._bar(prozess.bar(m, self._done_steps(c), list(act), bool(st.get("done")))))
         if st.get("done"):
-            out += (f"<p><b>Beendet</b> {esc(st['done'][:16].replace('T', ' '))}: "
-                    f"{esc(prozess.step_label(m, st.get('at')))}</p>")
+            last = next((e for e in reversed(c["entries"]) if e["type"] == "decision" and e["data"].get("by") == "lead"), None)
+            res = (f"<p style='margin:0'>{esc(last['data'].get('option', ''))} – von {esc(last['actor_name'])} am "
+                   f"{esc(last['at'][:16].replace('T', ' '))}{(': „' + esc(last['text']) + '“') if last['text'] else ''}</p>"
+                   if last else "")
+            return out + (f"<div class='card donecard'><h2 style='margin-top:0'>Erledigt: "
+                          f"{esc(prozess.step_label(m, st.get('at')))}</h2>"
+                          f"<p class=muted style='margin:0 0 .3rem'>am {esc(st['done'][:16].replace('T', ' '))}</p>{res}</div></div>")
+        lead = can_lead(who, c)
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         if len(act) > 1:
             out += f"<p class=muted>Der Vorgang steht an {len(act)} Schritten zugleich (parallele Wege).</p>"
         for sid, a in act.items():
-            out += self._step_html(who, c, m, ctx, sid, a, base, lead, now_iso)
+            sd = m["steps"].get(sid) or {}
+            k = sd.get("kind")
+            mine = ((k == "task" and can_do_step(who, c, sid)) or (k == "decision" and lead)
+                    or (k == "service" and lead and (a.get("service") or {}).get("failed")))
+            if mine:
+                out += (f"<div class='card taskcard'><div class=who>Ihre Aufgabe jetzt</div>"
+                        f"<h2 style='margin:.2rem 0 .4rem'>{esc(sd.get('question') if k == 'decision' else sd.get('name') or sid)}</h2>"
+                        + self._step_html(who, c, m, ctx, sid, a, base, lead, now_iso) + "</div>")
+            else:
+                out += (f"<div class='card waitcard'><div class=who>Wartet auf: {esc(self._waits_for(c, m, sid, a))}</div>"
+                        f"<p style='margin:.2rem 0 0'><b>{esc(prozess.step_label(m, sid))}</b> · seit "
+                        f"{esc((a.get('since') or '')[:16].replace('T', ' '))}. Sie müssen hier nichts tun.</p>"
+                        + self._step_html(who, c, m, ctx, sid, a, base, lead, now_iso, form=(k == "service" and lead)) + "</div>")
         held = st.get("joins") or {}
-        if held and not st.get("done"):
+        if held:
             out += ("<div class=muted>Zusammenführung wartet: "
                     + esc(", ".join(prozess.step_label(m, j) for j in held)) + "</div>")
+        return out + "</div>"
+
+    def timeline(self, c, m):
+        """0.33.0 (V23): der Zeitverlauf des Prozesses -- Anlegen, jeder Schritt, jede
+        Entscheidung, jede Änderung der Felder, mit Zeit und Person."""
+        rows = []
+        for e in c["entries"]:
+            d = e["data"] or {}
+            if e["type"] == "created":
+                txt = "angelegt"
+            elif e["type"] == "step":
+                if d.get("event") in ("held", "joins_open"):
+                    continue
+                txt = e["text"]
+            elif e["type"] == "decision":
+                txt = (f"Entscheidung „{d.get('option', '')}“"
+                       + (" (Regel)" if d.get("by") == "rule" else f": {e['text']}" if e["text"] else ""))
+            elif e["type"] == "context":
+                ch = d.get("changes") or {}
+                txt = ("Angaben: " + ", ".join((prozess.field(m, k) or {}).get("label", k) for k in ch)
+                       + (f" (Grund: {e['text']})" if e["text"] else ""))
+            else:
+                continue
+            rows.append(f"<li><span class=muted>{esc(e['at'][:16].replace('T', ' '))} · {esc(e['actor_name'])}</span>"
+                        f"<br>{esc(txt)}</li>")
+        return rows
+
+    def process_card(self, who, c, base):
+        """Der Prozess als Ganzes (0.33.0, V23: zugeklappt unter der Aufgabe): der Ablauf als
+        Bild (BPMN), der Zeitverlauf, die Angaben; für die Leitung Feld berichtigen und die
+        Statusnotiz. Die Formulare der aktiven Schritte stehen oben in der Aufgabe."""
+        st = c["tech"].get("process") or {}
+        pv = self.store.process(st.get("key", ""), st.get("version") or 0, xml=True)
+        if not pv:
+            return ""
+        m, ctx = pv["model"], c["tech"].get("context") or {}
+        done = [e["data"].get("step") for e in c["entries"]
+                if e["type"] == "step" and e["data"].get("event") == "completed"]
+        act = prozess.active_of(dict(st))
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        late = [sid for sid, a in act.items() if a.get("due") and a["due"] <= now_iso]
+        out = (f"<div class=card id=ablauf><h2 style='margin-top:0'>Prozess: "
+               f"<a href='/prozess/{quote(st['key'])}?v={st['version']}'>{esc(st.get('name') or pv['name'])}</a> "
+               f"<span class=muted>Version {st['version']}</span></h2>")
+        pic = prozess.svg(m, prozess.diagram(pv["xml"]), now=list(act) or ([st["at"]] if st.get("done") else []),
+                          done=done, late=late)
+        if pic:
+            out += f"<details><summary>Gesamtablauf (BPMN)</summary><div class=bpmn-wrap>{pic}</div></details>"
+        tl = self.timeline(c, m)
+        out += (f"<details><summary>Zeitverlauf ({len(tl)})</summary><ol class=timeline>{''.join(tl)}</ol></details>")
+        lead = can_lead(who, c)
         if m["fields"]:
             def show(fd):
                 v = ctx.get(fd["name"])
                 if fd["type"] == "yesno" and fd["name"] in ctx:
                     return "ja" if v == "X" else "nein"
                 return esc(v) if v not in (None, "") else "<span class=muted>–</span>"
-            out += ("<details" + (" open" if ctx else "") + "><summary class=muted>Kontext ("
+            out += ("<details><summary>Angaben ("
                     + str(sum(1 for v in ctx.values() if v not in (None, ""))) + " von " + str(len(m["fields"]))
                     + " Feldern)</summary><table class=oaap-table><tbody>"
                     + "".join(f"<tr><th style='text-align:left;padding-right:.8rem'>{esc(fd['label'])}</th>"
@@ -2510,8 +2698,9 @@ Betreff und Text.</p>
                     f"<p><button>Speichern</button></p></form></details>")
         return out + "</div>"
 
-    def _step_html(self, who, c, m, ctx, sid, a, base, lead, now_iso):
-        """Ein aktiver Schritt: Stand, Frist, Zuordnung und sein Formular."""
+    def _step_html(self, who, c, m, ctx, sid, a, base, lead, now_iso, form=True):
+        """Ein aktiver Schritt: Stand, Frist, Zuordnung und sein Formular.
+        0.33.0: `form=False` -- nur der Stand (für „Wartet auf …“)."""
         s = m["steps"].get(sid) or {}
         since = esc((a.get("since") or "")[:16].replace("T", " "))
         due = ""
@@ -2529,6 +2718,8 @@ Betreff und Text.</p>
                     f"{esc((a.get('until') or '')[:16].replace('T', ' '))}</p>")
         if s.get("kind") == "decision":
             out = f"<p>Jetzt: <b>Entscheidung</b> · {esc(s.get('question') or s['name'])} · seit {since}</p>"
+            if not form:
+                return ""
             if lead:
                 opts = "".join(f"<label style='display:inline;color:inherit;margin-right:1rem'>"
                                f"<input type=radio name=option value='{esc(o)}' required> {esc(o)}</label>"
@@ -2559,7 +2750,7 @@ Betreff und Text.</p>
                    f"{esc(s.get('path', ''))}</code> · seit {since} · {state}</p>")
             if sv.get("error"):
                 out += f"<div class=muted>Zuletzt: {esc(sv['error'])}</div>"
-            if lead:
+            if lead and form:
                 out += (f"<form method=post action='{base}/dienst' class=inline><input type=hidden name=_step "
                         f"value='{esc(sid)}'><button name=_do value=retry>Erneut versuchen</button></form>"
                         f"<details><summary class=muted>Ohne den Dienst weiter (Leitung, mit Grund)</summary>"
@@ -2582,6 +2773,8 @@ Betreff und Text.</p>
                     f"einer Änderung auf der Seite <a href=/rollen>Rollen</a></span>")
         if s.get("prompt"):
             out += f"<div class=muted>Hinweis: {esc(s['prompt'])}</div>"
+        if not form:
+            return (f"<div class=muted>Frist bis {esc(a['due'][:16].replace('T', ' '))}</div>" if a.get("due") else "")
         if mine and s["writes"]:
             rows = ""
             for n in s["writes"]:
@@ -2947,15 +3140,19 @@ Betreff und Text.</p>
         toggle = ('<div style="float:right" class=seg role=group aria-label="Darstellung">'
                   '<button type=button data-md-mode=formatted aria-pressed=true>Formatiert</button>'
                   '<button type=button data-md-mode=raw aria-pressed=false>Roh</button></div>')
-        overview = (f"<div class=card>{toggle}<div><b>{esc(KIND_LABEL.get(c['kind'], c['kind']))}</b> · "
+        # 0.33.0 (V23): with a process the task comes first, the rest is folded
+        proc_case = bool(tech.get("process"))
+        overview = ((self.task_card(who, c, base, msg) if proc_case else (af.msg(msg, error=True) if msg else ""))
+                    + f"<div class=card>{toggle}<div><b>{esc(KIND_LABEL.get(c['kind'], c['kind']))}</b> · "
                     f"{pill(c['status'], c.get('mark', ''), c['reporter'] == who.id)}"
                     + (" " + af.badge("zur Prüfung", "warn") if c["review_reasons"] and handles(who, c) else "")
                     + f" · Bereich "
                     f"{esc(qt.get(c['queue'], c['queue']))} · "
                     f"gemeldet von {esc(c['reporter_name'])}</div>{obj}{src}{observers}"
                     f"<div class=body data-md style='margin-top:.6rem'>{esc(c['body'])}</div></div>"
-                    + (self.process_card(who, c, base) if tech.get("process") and handles(who, c) else "")
-                    + rights + forms)
+                    + (self.process_card(who, c, base) if proc_case and handles(who, c) else "")
+                    + ((f"<details class=card><summary>Weitere Möglichkeiten</summary>{rights}{forms}</details>"
+                        if rights or forms else "") if proc_case else rights + forms))
         # 0.11.0 (RFC-0103 D6): Reiter als Anker mit CSS -- ohne Skript, die Adresse behält
         # den Reiter. „Intern“ nur für seine Leser, „Übergabe“ nur fürs Clearing.
         panels = [("verlauf", f"Verlauf ({len(ent)})", "".join(ent) or "<p class=muted>Noch keine Einträge.</p>")]
