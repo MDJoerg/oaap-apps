@@ -1917,7 +1917,23 @@ class Store:
                 r["open"] = self.db.execute(
                     "SELECT COUNT(*) FROM cases WHERE json_extract(tech, '$.process.key')=? "
                     "AND status NOT IN ('closed', 'rejected')", (r["key"],)).fetchone()[0]
+        # 0.32.0 (V23): the name comes from the BPMN model and is not unique -- two
+        # keys with the same name looked like one process listed twice. `label` is
+        # what a selection shows; the key is added only where names collide.
+        names = {}
+        for r in rows:
+            names[r["name"].strip().casefold()] = names.get(r["name"].strip().casefold(), 0) + 1
+        for r in rows:
+            r["same_name"] = names[r["name"].strip().casefold()] > 1
+            r["label"] = (f"{r['name']} ({r['key']}, Version {r['version']})" if r["same_name"]
+                          else f"{r['name']} (Version {r['version']})")
         return rows
+
+    def same_name_keys(self, key, name):
+        """0.32.0 (V23): other process keys whose newest version carries this name."""
+        n = (name or "").strip().casefold()
+        return [r["key"] for r in self.processes()
+                if r["key"] != key and r["name"].strip().casefold() == n]
 
     START_GRACE_DAYS = 30
 

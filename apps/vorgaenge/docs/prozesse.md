@@ -11,7 +11,8 @@ Vorgangs und schreibt die Begründung dazu.
 
 ## Einen Vorgang mit Prozess anlegen
 
-Unter **Neuer Vorgang** einen Prozess wählen. Der Vorgang steht dann an der ersten
+Unter **Neuer Vorgang** oben einen Prozess wählen; eine Art („Fehler“, „Idee“ …) braucht
+es dann nicht. Heißen zwei Prozesse gleich, steht ihre Kennung dahinter. Der Vorgang steht dann an der ersten
 Aufgabe. Im Überblick sehen die Bearbeitenden:
 
 - den **Schritt**, an dem der Vorgang steht, und seine Rolle;

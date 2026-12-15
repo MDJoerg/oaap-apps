@@ -12,7 +12,8 @@ Unter dem Knopf sehen Sie auch Ihre bisherigen Meldungen und ob es eine Antwort 
 ## In Vorgänge: „Neuer Vorgang“
 
 1. Reiter **Neuer Vorgang** öffnen.
-2. Art und Bereich wählen. Wissen Sie den Bereich nicht, lassen Sie den **Eingang** – von
+2. Art und Bereich wählen (gibt es Prozesse, steht oben „Prozess“; mit einem Prozess entfällt
+   die Art). Wissen Sie den Bereich nicht, lassen Sie den **Eingang** – von
    dort wird der Vorgang verteilt.
 3. Betreff und Beschreibung eintragen, **Anlegen**.
 

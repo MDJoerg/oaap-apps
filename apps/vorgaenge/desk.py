@@ -12,8 +12,11 @@ import time
 from calendar import timegm
 
 STALE_DAYS = 5                 # D5: „ohne Bewegung“ nach 5 Tagen (Einstellung je Mandant)
-TILES = ("decide", "assigned", "new_today", "new_week", "stale", "reported")
+# 0.32.0 (V31): „unassigned“ -- offen in den eigenen Bereichen, weder verantwortlich
+# noch zugewiesen ist jemand; sonst zeigte der Schreibtisch 0, obwohl Arbeit liegt
+TILES = ("decide", "assigned", "unassigned", "new_today", "new_week", "stale", "reported")
 TILE_LABEL = {"decide": "Bei mir zur Entscheidung", "assigned": "Mir zugeordnet",
+              "unassigned": "Offen im Bereich, niemandem zugeordnet",
               "new_today": "Neu heute", "new_week": "Neu diese Woche",
               "stale": "Ohne Bewegung", "reported": "Gemeldet, wartet auf mich"}
 LIST_MAX = 100
@@ -68,6 +71,8 @@ def tile_of(who, c, now, queues, rules, stale_days=STALE_DAYS):
         if _epoch(now) - _epoch(c.get("updated")) >= stale_days * 86400:
             out.add("stale")
     if is_open and c["queue"] in queues:
+        if not c.get("responsible") and not c.get("assignee"):
+            out.add("unassigned")
         age = _epoch(now) - _epoch(c.get("created"))
         if str(c.get("created") or "")[:10] == str(now)[:10]:
             out.add("new_today")

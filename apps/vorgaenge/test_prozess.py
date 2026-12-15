@@ -464,6 +464,38 @@ ok("Chat: entschieden -> Ende, Vorgang geschlossen, Begründung im Verlauf",
 err, f = tool(HANDLER, "step_form", {"number": num4})
 ok("Chat: ein Vorgang ohne Prozess hat kein Formular", err and "keinem Prozess" in f, f)
 
+# --- 0.32.0 (V23): two keys, one BPMN name -- the selection told them apart only by
+# name and version, so the same process seemed to be listed twice
+st, b, _ = call("GET", "/neu", OTHER)
+ok("V23: ein Name nur einmal -> Auswahl ohne Kennung",
+   "Angebotsprüfung (Version 2)" in text(b) and "angebot-pruefung," not in text(b), st)
+ok("V23: Prozess steht vor der Art; Art nur ohne Prozess",
+   text(b).index("name=process") < text(b).index("name=kind") and "Art (nur ohne Prozess)" in text(b), st)
+st, b, h = upload(MODEL, key="angebot-zwei")
+ok("V23: dasselbe Modell unter zweiter Kennung veröffentlicht", st == 303, (st, h.get("Location")))
+st, b, _ = call("GET", "/neu", OTHER)
+opts = re.findall(r"<option value='(angebot-[a-z]+)'>([^<]*)</option>", text(b))
+ok("V23: gleicher Name -> beide Einträge mit Kennung, keine zwei gleichen Texte",
+   len(opts) == 2 and len({t for _, t in opts}) == 2
+   and ("angebot-zwei", "Angebotsprüfung (angebot-zwei, Version 1)") in opts
+   and ("angebot-pruefung", "Angebotsprüfung (angebot-pruefung, Version 2)") in opts, opts)
+ok("V23: processes() liefert je Kennung genau eine Zeile",
+   sorted(x["key"] for x in S.processes()) == sorted(set(x["key"] for x in S.processes())), S.processes())
+st, b, _ = call("GET", "/prozess/angebot-zwei", ADMIN)
+ok("V23: Seite des Prozesses warnt vor dem gleichen Namen", "angebot-pruefung" in text(b)
+   and "heißt genauso" in text(b), st)
+st, b, h = call("POST", "/neu", {**OTHER, **ORIGIN},
+                {"kind": "bug", "queue": "vertrieb", "title": "Mit Prozess", "body": "",
+                 "process": "angebot-zwei"})
+nm = h.get("Location", "").rsplit("/", 1)[-1]
+ok("V23: mit Prozess ist die Art egal -> intern", st == 303 and S.get(nm)["kind"] == "internal",
+   (st, text(b)[:300]))
+st, b, h = call("POST", "/neu", {**OTHER, **ORIGIN},
+                {"queue": "vertrieb", "title": "Ohne Art", "body": "", "process": "angebot-zwei"})
+ok("V23: mit Prozess darf die Art fehlen", st == 303, (st, text(b)[:300]))
+st, b, h = call("POST", "/neu", {**OTHER, **ORIGIN}, {"queue": "vertrieb", "title": "Ohne alles", "body": ""})
+ok("V23: ohne Prozess und ohne Art weiter abgelehnt", st == 400, st)
+
 srv.shutdown()
 print(f"\n{'OK' if not fails else 'FEHLER'}: {fails} fehlgeschlagen")
 sys.exit(1 if fails else 0)

@@ -995,8 +995,8 @@
       "id": "vorgaenge",
       "name": "Vorgänge",
       "type": "native",
-      "version": "0.31.0",
-      "released": "2026-12-14",
+      "version": "0.32.0",
+      "released": "2026-12-15",
       "package": {
         "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/vorgaenge"

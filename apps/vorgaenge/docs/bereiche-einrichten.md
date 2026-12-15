@@ -13,7 +13,10 @@ Team. Vorgänge kommen im **Eingang** an und werden von dort verteilt.
 
 1. In der Liste auf den Namen des Bereichs klicken.
 2. Unter *Zuständige pflegen* eine Person wählen und als **Bearbeiter/in** oder **Clearing**
-   eintragen. Das Clearing darf zusätzlich an Partner übergeben.
+   eintragen. Bearbeiter/innen lesen, kommentieren (auch intern), ändern den Status, weisen
+   zu, verschieben und schließen. Das **Clearing** darf dasselbe und zusätzlich einen Vorgang
+   an einen Partner-Mandanten übergeben. Dabei verlassen Daten den Mandanten; deshalb darf
+   das sonst niemand, auch der Mandanten-Administrator nicht.
 
 Fehlt jemand in der Auswahl? Die Person öffnet die App Vorgänge einmal, danach steht sie
 dort.

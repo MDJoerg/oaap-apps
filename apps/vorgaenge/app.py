@@ -73,7 +73,7 @@ from store import (ACCEPT_DAYS, BUTTON_KINDS, DEFAULT_QUEUE, ENDED, KIND_LABEL, 
                    MARK_LABEL, NEXT, OPEN, QUEUE_ID, RETENTION_MONTHS, REVIEW_REASON, REVIEW_RESULT,
                    STATUS_LABEL, SUBSTATUS, TASKS_MAX, Refused, Store, canonical)
 
-VERSION = "0.31.0"
+VERSION = "0.32.0"
 APP_ID = "vorgaenge"
 PORT = 8000
 DATA_DIR = os.environ.get("VORGAENGE_DATA_DIR", "/data")
@@ -1873,28 +1873,48 @@ Betreff und Text.</p>
         kinds = "".join(f"<option value={k}>{esc(KIND_LABEL[k])}</option>" for k in KINDS)
         qs = "".join(f"<option value='{esc(q['id'])}'>{esc(q['title'])}</option>" for q in queues)
         # 0.26.0 (RFC-0152): ein Vorgang kann einen Prozess in seiner neuesten Version fahren
+        # 0.32.0 (V23): the process comes first; with a process the kind is not asked
+        # (the case is `internal`), and a script hides the field. Without the script the
+        # kind stays visible and is simply ignored when a process is chosen.
         procs = self.store.processes()
-        pr = ("<label for=pr>Prozess (optional; der Vorgang folgt dann seinen Schritten)</label>"
-              "<select id=pr name=process><option value=''>— ohne Prozess —</option>"
-              + "".join(f"<option value='{esc(x['key'])}'>{esc(x['name'])} (Version {x['version']})</option>"
-                        for x in procs) + "</select>") if procs else ""
+        if procs:
+            pr = ("<label for=pr>Prozess (optional; der Vorgang folgt dann seinen Schritten)</label>"
+                  "<select id=pr name=process><option value=''>— ohne Prozess —</option>"
+                  + "".join(f"<option value='{esc(x['key'])}'>{esc(x['label'])}</option>"
+                            for x in procs) + "</select>")
+            kind = (f"<div id=kindbox><label for=k>Art (nur ohne Prozess)</label>"
+                    f"<select id=k name=kind>{kinds}</select></div>")
+            js = """<script>
+(function () {
+  var p = document.getElementById("pr"), k = document.getElementById("kindbox");
+  if (!p || !k) return;
+  function sync() { k.hidden = !!p.value; }
+  p.addEventListener("change", sync); sync();
+})();
+</script>"""
+        else:
+            pr, js = "", ""
+            kind = f"<label for=k>Art</label><select id=k name=kind>{kinds}</select>"
         body = af.msg(err, error=True) + f"""
 <form method=post action=/neu class=oaap-card>
- <label for=k>Art</label><select id=k name=kind>{kinds}</select>
- <label for=q>Bereich</label><select id=q name=queue>{qs}</select>
  {pr}
+ {kind}
+ <label for=q>Bereich</label><select id=q name=queue>{qs}</select>
  <label for=t>Betreff</label><input type=text id=t name=title maxlength=200 required>
  <label for=b>Beschreibung</label><textarea id=b name=body maxlength=10000></textarea>
- <p><button class=primary>Anlegen</button></p></form>"""
+ <p><button class=primary>Anlegen</button></p></form>{js}"""
         return self.send(200, page("Neuer Vorgang", body, "new"))
 
     def new_post(self, who, f):
-        made = self.store.create(kind=f.get("kind"), title=f.get("title"), body=f.get("body", ""),
+        process = (f.get("process") or "").strip() or None
+        # 0.32.0 (V23): a process case is internal work, whatever the (hidden) kind says
+        kind = "internal" if process else f.get("kind")
+        made = self.store.create(kind=kind, title=f.get("title"), body=f.get("body", ""),
                             reporter=who.id, reporter_name=who.name,
                             queue=f.get("queue") or DEFAULT_QUEUE,
                             attested={"app": APP_ID, "version": VERSION,
                                       "user_id": who.id, "via": "app"},
-                            process=(f.get("process") or "").strip() or None)
+                            process=process)
         return self.redirect(f"/v/{quote(made['number'])}")
 
     KIND_WORD = {"handler": "Bearbeiter/in", "clearing": "Clearing"}
@@ -1975,6 +1995,14 @@ Betreff und Text.</p>
                         f"<div><label>als</label><select name=kind><option value=handler>Bearbeiter/in</option>"
                         f"<option value=clearing>Clearing (darf auch übergeben)</option></select></div>"
                         f"<button class=primary>Eintragen</button></form>"
+                        # 0.32.0 (V32): what the two roles mean -- MEMBER_ACTIVITIES, Who.may
+                        f"<p class=muted><b>Bearbeiter/in</b> liest die Vorgänge des Bereichs, kommentiert "
+                        f"(auch intern), ändert den Status, weist Vorgänge zu, verschiebt in einen anderen Bereich "
+                        f"und schließt. "
+                        f"<b>Clearing</b> darf dasselbe und zusätzlich einen Vorgang an einen "
+                        f"Partner-Mandanten <b>übergeben</b> – dabei verlassen Daten den Mandanten, deshalb "
+                        f"darf das sonst niemand, auch der Mandanten-Administrator nicht. Wer nichts "
+                        f"übergeben soll, ist Bearbeiter/in.</p>"
                         f"<p class=muted>Fehlt jemand? Die Person öffnet die App Vorgänge einmal, danach steht "
                         f"sie hier. Ein Verzeichnis aller Benutzer bekommt diese App nicht.</p>")
                 + af.card("Erstbearbeitung durch einen Spezialisten",
@@ -2246,6 +2274,11 @@ Betreff und Text.</p>
         note = {"neu": af.msg(f"Version {pv['version']} ist veröffentlicht."),
                 "gleich": af.msg(f"Unverändert: das Modell ist schon Version {pv['version']}.")
                 }.get((q.get("m") or [""])[0], "")
+        twins = self.store.same_name_keys(key, pv["name"])
+        if twins:
+            note += af.msg("Ein anderer Prozess heißt genauso (Kennung " + ", ".join(twins)
+                           + "). In der Auswahl beim neuen Vorgang steht deshalb die Kennung dabei. "
+                           "Besser: im Modell einen eindeutigen Namen vergeben und neu hochladen.")
         m = pv["model"]
         view = self.store.process_view(key, pv["version"])
         counts = {sid: len(v["cases"]) for sid, v in view["steps"].items()}

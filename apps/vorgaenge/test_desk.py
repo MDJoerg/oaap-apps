@@ -319,6 +319,43 @@ err, r = tool("chef", "my_desk", {"all_areas": True}, roles="user,tenant_admin")
 ok("my_desk all_areas für den tenant_admin: alle Bereiche",
    not err and r["alle_bereiche"] is True and {"Service", "Lager"} <= set(r["nach_bereich"]), r)
 
+# --- 7. 0.32.0 (V31): open in my area, nobody assigned -- old cases nobody took
+# showed 0 in every tile (vuebung: 9 such cases in „analyse“, all older than a week)
+S.add_queue("halle", "Halle")
+S.set_member("halle", "ute", "handler", "chef")
+h1 = S.create(kind="bug", title="Alt, niemand", body="", reporter="otto", reporter_name="Otto",
+              queue="halle")["number"]
+h2 = S.create(kind="idea", title="Alt, niemand 2", body="", reporter="otto", reporter_name="Otto",
+              queue="halle")["number"]
+h3 = S.create(kind="bug", title="Alt, zugewiesen", body="", reporter="otto", reporter_name="Otto",
+              queue="halle")["number"]
+S.set_role(S.get(h3), "assignee", "bea", "chef", "Chef")
+h4 = S.create(kind="bug", title="Alt, verantwortlich", body="", reporter="otto", reporter_name="Otto",
+              queue="halle")["number"]
+S.set_role(S.get(h4), "responsible", "ute", "chef", "Chef")
+h5 = S.create(kind="bug", title="Erledigt", body="", reporter="otto", reporter_name="Otto",
+              queue="halle")["number"]
+S.set_status(S.get(h5), "chef", "Chef", "rejected", "doppelt")
+for n in (h1, h2, h3, h4, h5):
+    age(n, 20)
+st, d, t = desk(UTE)
+ok("V31: Ute (halle): zwei offene ohne Zuordnung; neu heute/diese Woche 0 wie bisher",
+   t["unassigned"] == 2 and t["new_week"] == 0 and t["new_today"] == 0, t)
+ok("V31: die bisherigen Kacheln bleiben, die neue steht hinter „Mir zugeordnet“",
+   [x["tile"] for x in d["tiles"]][:3] == ["decide", "assigned", "unassigned"]
+   and {"new_today", "new_week", "stale", "reported"} <= {x["tile"] for x in d["tiles"]}
+   and app.desk.TILE_LABEL["unassigned"] == "Offen im Bereich, niemandem zugeordnet", d["tiles"])
+st, n = listed(UTE, "?tile=unassigned")
+ok("V31: Liste der Kachel = h1, h2", sorted(n) == sorted([h1, h2]), n)
+st, n = listed(BEA, "?tile=unassigned")
+ok("KÖDER V31: Bea (nicht in halle) zählt halle nicht mit", st == 200 and h1 not in n and h2 not in n, n)
+
+# --- 8. 0.32.0 (V32): the member roles are explained on the page of an area
+st, b = call("GET", "/bereich/halle", CHEF)
+ok("V32: Seite des Bereichs erklärt Bearbeiter/in und Clearing (übergeben an Partner)",
+   st == 200 and "<b>Clearing</b> darf dasselbe und zusätzlich" in b and "Partner-Mandanten" in b,
+   (st, str(b)[:200]))
+
 srv.shutdown()
 print("")
 print(f"{checks} Prüfungen")
