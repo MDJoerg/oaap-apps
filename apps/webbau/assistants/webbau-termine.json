@@ -1,7 +1,7 @@
 {
   "recipe": "oaap.tenant-recipe/1",
   "id": "webbau-termine",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "offers": "assistant",
   "card": {
     "title": "Termine der Webseite",
@@ -10,7 +10,7 @@
     "icon": "calendar"
   },
   "title": "Webseiten-Termine im Chat",
-  "description": "RFC-0119, Vorlage der App Webbaukasten. Der Chat bekommt einen Assistenten für die Termine der Webseite des Mandanten. Er liest die Termine im Entwurf, die wartenden Stimmen von Besuchern und den Stand der Seite. Schreiben kann er nur, was du unten unter „Darf …“ einzeln anhakst (eintragen, ändern, entfernen, Stimmen freigeben oder ablehnen, veröffentlichen); im Chat bestätigt die Person jeden solchen Aufruf, und er geschieht mit ihren Rechten – die Webseite pflegt nur die Administration des Mandanten. Legt im MCP-Gateway die Sicht 'webseite', ein eigenes Zugangsprofil des Chats für diese Sicht und den Assistenten an. Steht die Quelle Webbaukasten im MCP-Gateway noch auf Rot, entscheidest du hier ihre Ampel. Überschreibt nichts, was ein Mensch angelegt hat. Voraussetzung: webbau ab 0.2.0 (Stimmen ab 0.8.0), mcp-gateway ab 0.43.0, ein Modellname im KI-Gateway, der für den Chat freigegeben ist.",
+  "description": "RFC-0119, Vorlage der App Webbaukasten. Der Chat bekommt einen Assistenten für die Termine der Webseite des Mandanten. Er liest die Termine im Entwurf, die wartenden Stimmen von Besuchern und den Stand der Seite. Schreiben kann er nur, was du unten unter „Darf …“ einzeln anhakst (eintragen, ändern, entfernen, Stimmen freigeben oder ablehnen, veröffentlichen); im Chat bestätigt die Person jeden solchen Aufruf, und er geschieht mit ihren Rechten – die Webseite pflegt nur die Administration des Mandanten. Legt im MCP-Gateway die Sicht 'webseite', ein eigenes Zugangsprofil des Chats für diese Sicht und den Assistenten an. Steht die Quelle Webbaukasten im MCP-Gateway noch auf Rot, entscheidest du hier ihre Ampel. Überschreibt nichts, was ein Mensch angelegt hat. Voraussetzung: webbau ab 0.2.0 (Stimmen ab 0.8.0), mcp-gateway ab 0.43.0, ein Modellname im KI-Gateway, der für den Chat freigegeben ist – oder, ohne KI-Gateway im Mandanten, ein Chat mit zugeordneter Destination ki (ab Plattform 0.1.515); dann wird der Modellname genommen, wie er eingegeben ist.",
   "needs": {
     "source": {
       "app": "webbau",
@@ -23,7 +23,11 @@
     },
     "models": {
       "app": "ai-gateway",
-      "label": "Modelle (KI-Gateway)"
+      "label": "Modelle (KI-Gateway)",
+      "or_destination": {
+        "need": "chat",
+        "name": "ki"
+      }
     },
     "chat": {
       "app": "chat",
