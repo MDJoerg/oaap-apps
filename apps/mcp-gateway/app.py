@@ -67,7 +67,7 @@ from gwcore import report as greport
 from gwcore.vault import Vault, VaultError
 from authz_client import Authz
 
-VERSION = "0.55.0"
+VERSION = "0.55.1"
 PORT = 8000
 
 DATA_DIR = os.environ.get("MCPGW_DATA_DIR", "/data")
@@ -246,6 +246,7 @@ def auto_approve_help(name):
         return []
     views = [v["name"] for v in books.views(DB) if "platform" in books.view_ways(v)]
     done = []
+    before = {v: books.view_light(DB, v) for v in views}
     rows = [r for r in books.catalog(DB, name, "prompt") if r["present"]] + reading_tools(name)
     for row in rows:
         for view in views:
@@ -261,6 +262,10 @@ def auto_approve_help(name):
     books.log(DB, HELP_ACTOR, "help.auto", name,
               (f"Hilfe freigegeben: {', '.join(done)}" if done else
                "Hilfe erkannt, keine Sicht mit Zugang „Plattform“ -- nichts freigegeben"))
+    for view in views:                  # 0.55.1 (V25): never pull a view down silently
+        note = light_drop_note(view, before[view])
+        if note:
+            books.log(DB, HELP_ACTOR, "view.light", view, note)
     DB.commit()
     return done
 
@@ -1140,6 +1145,40 @@ def entitled(key, vrow, way):
 WAY_NAMES = {"platform": "„Plattform“ (Personen aus einem Chat)", "signin": "„Anmeldung“",
              "key": "„Schlüssel“"}
 LIGHT_DE = {"green": "grün", "yellow": "gelb", "red": "rot"}
+LIGHT_ALIAS = {"grün": "green", "gruen": "green", "gelb": "yellow", "rot": "red"}
+
+
+def light_setters(view):
+    """0.55.1 (V25): the servers whose light is the view's light -- they decide it.
+    Empty for a multi-system view (its light comes from its systems) or a green view."""
+    vrow = books.view_row(DB, view)
+    if vrow is not None and "reference" in vrow.keys() and vrow["reference"]:
+        return []
+    light = books.view_light(DB, view)
+    if light == "green":
+        return []
+    out = []
+    for name in books.view_servers(DB, view):
+        srow = books.server_row(DB, name)
+        if (srow["light"] if srow else "red") == light:
+            out.append(name)
+    return out
+
+
+def light_drop_note(view, before):
+    """0.55.1 (V25): a sentence when adding to a view made its light worse, else ""."""
+    after = books.view_light(DB, view)
+    if books.LIGHT_RANK[after] <= books.LIGHT_RANK[before]:
+        return ""
+    who = light_setters(view)
+    names = ", ".join(f"„{n}“" for n in who) or "ein Server"
+    raise_to = "yellow" if after == "red" else "green"
+    return (f"Achtung: Die Sicht „{view}“ steht jetzt auf {LIGHT_DE[after]} (vorher "
+            f"{LIGHT_DE[before]}), weil Server {names} {LIGHT_DE[after]} eingestuft "
+            f"{'ist' if len(who) <= 1 else 'sind'}. Ein Chat-Gespräch mit besserer Ampel kann die Sicht "
+            f"dann nicht mehr nutzen. Wenn der Server es verträgt, Ampel anheben: "
+            f"server set {who[0] if who else '<name>'} --light {raise_to} "
+            f"(oder auf der Seite des Servers).")
 
 
 def worst_server(view):
@@ -1212,12 +1251,15 @@ def light_refusal(asked, vrow):
     light = books.view_light(DB, vrow["name"])
     if books.LIGHT_RANK[light] <= books.LIGHT_RANK[asked]:
         return None
-    srv = worst_server(vrow["name"])
+    srv = ", ".join(light_setters(vrow["name"])) or worst_server(vrow["name"])
     lw, aw = LIGHT_DE.get(light, light), LIGHT_DE.get(asked, asked)
+    # 0.55.1 (V24): say what to do, not only that it is refused
+    sure = {"red": "nur Öffentliches", "yellow": "nichts Sensibles"}.get(light, lw)
     return (f"das Gespräch steht auf {aw}, die Sicht {vrow['name']} ist {lw}"
-            + (f" (Server {srv})" if srv else "")
-            + ". Im Chat die Ampel des Gesprächs bewusst ändern -- oder die Verwaltung um eine "
-            f"Sicht bitten, die {aw} ist.")
+            + (f", weil die Quelle {srv} {lw} eingestuft ist" if srv else "")
+            + f". Zwei Wege: Die Verwaltung stellt die Ampel der Quelle im MCP-Gateway besser, "
+            f"wenn sie das verträgt -- oder du bestätigst im Chat für dieses Gespräch "
+            f"„{sure}“ (Ampel des Gesprächs auf {lw}).")
 
 
 def forbidden(sentence):
@@ -1454,6 +1496,12 @@ def start_tab(host):
             todo.append(("Sicht", f'<b>{esc(v["name"])}</b>: {esc(bits)}', f'view?name={quote(v["name"])}'))
         elif not st:
             todo.append(("Sicht", f'<b>{esc(v["name"])}</b> ist leer — noch nichts freigegeben', f'view?name={quote(v["name"])}'))
+        if "platform" in books.view_ways(v) and books.view_light(DB, v["name"]) == "red":
+            # 0.55.1 (V25): a red chat view only works after "nur Öffentliches" -- say why here
+            who = ", ".join(light_setters(v["name"])) or "?"
+            todo.append(("Sicht", f'<b>{esc(v["name"])}</b> steht auf Rot wegen {esc(who)} — im Chat '
+                         'nur nach „nur Öffentliches“ nutzbar; Ampel des Servers anheben, wenn er es verträgt',
+                         f'view?name={quote(v["name"])}'))
     for k in live:
         for p in key_problems(k):
             todo.append(("Zugang", f'<b>{esc(k["label"])}</b> — {esc(p)}', "./?tab=zugaenge"))
@@ -1530,7 +1578,8 @@ def views_tab(host, params=None):
     for v in books.views(DB):
         rows.append({"name": v["name"], "ways": v["ways"], "max_effect": v["max_effect"],
                      "servers": ", ".join(books.view_servers(DB, v["name"])),
-                     "light": books.view_light(DB, v["name"]), "states": view_states(v["name"])})
+                     "light": books.view_light(DB, v["name"]), "states": view_states(v["name"]),
+                     "setters": light_setters(v["name"])})
     if q.filters["ways"]:
         rows = [r for r in rows if r["ways"] == q.filters["ways"]]
     if q.filters["light"]:
@@ -1539,7 +1588,9 @@ def views_tab(host, params=None):
     def row_html(r):
         summary = ", ".join(f"{n} {STATE_WORDS[s][1]}" for s, n in sorted(r["states"].items())) or "leer"
         return (f'<tr><td><a href="view?name={quote(r["name"])}"><b>{esc(r["name"])}</b></a></td>'
-                f'<td>{esc(r["servers"] or "—")}<br>{badge(r["light"], r["light"])}</td>'
+                f'<td>{esc(r["servers"] or "—")}<br>{badge(r["light"], r["light"])}'
+                + (f' <span class="muted">wegen {esc(", ".join(r["setters"]))}</span>' if r["setters"] else "")
+                + '</td>'
                 f'<td>bis {esc(books.EFFECT_WORDS[r["max_effect"]])}<br>'
                 f'<span class="muted">{esc(books.WAY_WORDS.get(r["ways"], r["ways"]))}</span></td>'
                 f'<td>{esc(summary)}</td><td class="oaap-minor"><code>{esc(endpoint(host, r["name"]))}</code></td></tr>')
@@ -3033,9 +3084,17 @@ geht, kann Anweisungen enthalten — darum wird er nicht still übernommen.</p>
         f'{options(("pass", "refuse"), reqs[r], {"pass": "durchreichen", "refuse": "ablehnen"})}'
         f'</select></div>' for r in books.REQUESTS)
     light = books.view_light(DB, name)
+    setters = light_setters(name)
+    server_bits = []
+    for s_ in books.view_servers(DB, name):
+        srow_ = books.server_row(DB, s_)
+        sl = srow_["light"] if srow_ else "red"
+        server_bits.append(f'<a href="server?name={quote(s_)}">{esc(s_)}</a> {badge(sl, sl)}'
+                           + (" <b>bestimmt die Ampel</b>" if s_ in setters else ""))
+    server_list = ", ".join(server_bits) or "noch keiner"
     parts.append(untrusted_hint(name))
     parts.append(f'''<div class="card"><h1>Sicht {esc(name)}</h1>
-<p>Endpunkt <code>{esc(endpoint(host, name))}</code> · Server: {esc(", ".join(books.view_servers(DB, name)) or "noch keiner")}
+<p>Endpunkt <code>{esc(endpoint(host, name))}</code> · Server: {server_list}
 · {badge(light, "Ampel " + light)} · Schlüssel: {esc(", ".join(users) or "keiner")}</p>
 <p class="hint">Die Ampel einer Sicht ist die ihres schlechtesten Servers. Rückfragen eines Servers an den
 Client gehen nur durch, wenn sie hier durchgereicht werden UND der Client sie kann; Sampling lässt einen
@@ -3728,6 +3787,8 @@ class Handler(BaseHTTPRequestHandler):
         see_all = bool(roles & {"tenant_admin", "server_admin", "admin"})
         rows = books.views_for_person(DB, carried["groups"], "@*",
                                       lambda prof, v: why_not(prof, v, "platform"), see_all)
+        for r in rows:                  # 0.55.1 (V24): which servers decide the light
+            r["light_by"] = light_setters(r["name"])
         self.send_json(200, {"v": 1, "client": carried["client"], "all": see_all, "views": rows})
 
     # ---- Ablagetür und Arbeitsräume (0.45, RFC-0121 Stufe 1)
@@ -4936,12 +4997,16 @@ class Handler(BaseHTTPRequestHandler):
                 notice = f"Sicht „{form.get('name', '')}“ gelöscht."
             elif path == "/item-add":
                 # die Klasse hat eine Person gewählt (Vorgabe: was das Tool selbst meldet)
+                before = books.view_light(DB, form.get("view", ""))
                 name = books.approve(DB, user, form.get("view", ""), form.get("kind", "tool"),
                                      form.get("server", ""), form.get("source", ""),
                                      form.get("as", "").strip() or None, form.get("effect") or None,
                                      read_confirmed=bool(form.get("effect")))
                 notice = (f"„{name}“ freigegeben in Sicht „{form.get('view', '')}“; "
                           "der Text ist festgehalten.")
+                drop = light_drop_note(form.get("view", ""), before)
+                if drop:
+                    notice += " " + drop
                 back = ("view", form.get("view", ""))
             elif path == "/view-copy":
                 src, new = form.get("view", ""), form.get("new", "").strip()
@@ -6096,6 +6161,7 @@ def cli(argv):
     """Für kopflose Knoten: `docker exec <container> python3 /srv/app.py …`."""
     usage = ("Aufruf: app.py server set <name> --address A|destination:D[/pfad] [--auth none|bearer|basic|header:N|propagate] "
              "[--light green|yellow|red] [--credential-stdin ja] | server read <name> | server list\n"
+             "        (bestehender Server: nur die genannten Felder ändern sich, etwa nur --light green)\n"
              "        app.py view set <name> [--max-effect read|write|execute] "
              "[--elicitation pass|refuse] [--roots pass|refuse] [--sampling pass|refuse] [--ways key,signin,platform] [--approval required|signed|none] [--approval-key-stdin ja] | view list\n"
              "        app.py view add <sicht> <server> <name> [--kind tool|resource|template|prompt] "
@@ -6255,15 +6321,34 @@ def cli(argv):
                       + f'{s["last_error"] or ""}')
             return 0
         if area == "server" and action == "set" and pos:
-            form = {"name": pos[0], "address": opts.get("address", ""),
-                    "auth": opts.get("auth", "none"), "light": opts.get("light", "red")}
+            # 0.55.1 (V26): on an existing server only the given fields change; address,
+            # auth, light, personal access and the untrusted mark stay as they are.
+            old = books.server_row(DB, pos[0])
+            if not old and not opts.get("address"):
+                raise ValueError(f"Einen Server „{pos[0]}“ gibt es noch nicht; zum Anlegen braucht "
+                                 "er --address.")
+            form = {"name": pos[0],
+                    "address": opts.get("address", old["address"] if old else ""),
+                    "auth": opts.get("auth", old["auth_kind"] if old else "none"),
+                    "light": LIGHT_ALIAS.get(opts.get("light", ""), opts.get("light"))
+                    or (old["light"] if old else "red")}
+            if old and old["untrusted"]:
+                form["untrusted"] = "1"
             if form["auth"].startswith("header:"):
                 form["auth"], form["header"] = "header", form["auth"][7:]
+            if old and form["auth"] == "personal" and old["auth_kind"] == "personal":
+                spec = json.loads(old["personal"] or "{}")
+                send = spec.get("send", "bearer")
+                if send.startswith("header:"):
+                    form["personal_send"], form["header"] = "header", send[7:]
+                else:
+                    form["personal_send"] = send
+                for k in ("prefix", "hint", "link"):
+                    form["personal_" + k] = spec.get(k, "")
             for opt, field in (("token-url", "token_url"), ("client-id", "client_id"),
                                ("audience", "audience")):
                 if opt in opts:
                     form[field] = opts[opt]
-            old = books.server_row(DB, pos[0])
             for n in guard.DEFAULTS:
                 form["lim_" + n] = opts.get(n.replace("_", "-"),
                                             limits_of(old)[n] if old else guard.DEFAULTS[n])
@@ -6320,11 +6405,15 @@ def cli(argv):
             print("gespeichert")
             return 0
         if area == "view" and action == "add" and len(pos) >= 3:
+            before = books.view_light(DB, pos[0])
             name = books.approve(DB, "cli", pos[0], opts.get("kind", "tool"), pos[1], pos[2],
                                  opts.get("as"), opts.get("effect"),
                                  read_confirmed=opts.get("lesend-bestaetigt") == "ja")
             item = books.item_row(DB, pos[0], opts.get("kind", "tool"), name)
             print(f"freigegeben als „{name}“ ({item['effect'] if item else '?'}), Text festgehalten")
+            note = light_drop_note(pos[0], before)
+            if note:
+                print(note, file=sys.stderr)
             return 0
         if area == "view" and action == "confirm" and len(pos) >= 2:
             books.confirm(DB, "cli", pos[0], opts.get("kind", "tool"), pos[1], opts.get("effect"))

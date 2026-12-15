@@ -1606,8 +1606,9 @@ st, _, msgs = rpc_a("a-sicht", {"jsonrpc": "2.0", "id": 1, "method": "initialize
                     light="green")
 said = (msgs[-1].get("error") or {}).get("message", "") if msgs else ""
 check("grünes Gespräch, gelbe Sicht: 403, obwohl das Profil bis gelb darf", st == 403, st)
-check("der Satz nennt beide Farben und den Server",
-      "Gespräch steht auf grün" in said and "a-sicht ist gelb" in said and "Server kp" in said, said)
+check("der Satz nennt beide Farben, die Quelle und (0.55.1, V24) die zwei Wege",
+      "Gespräch steht auf grün" in said and "a-sicht ist gelb" in said and "Quelle kp" in said
+      and "Zwei Wege" in said and "Verwaltung" in said and "„nichts Sensibles“" in said, said)
 st, sid_l = session_a("a-sicht", light="yellow")
 check("gelbes Gespräch, gelbe Sicht: Sitzung eröffnet", st == 200 and bool(sid_l), st)
 st, _, msgs = rpc_a("a-sicht", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, sid_l,

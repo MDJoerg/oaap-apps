@@ -1,5 +1,14 @@
 # MCP-Gateway
 
+**0.55.1:** `server set <name>` ändert bei einem bestehenden Server nur die genannten Felder
+(etwa nur `--light green`); Adresse, Anmeldeart, persönlicher Zugang und „fremder Inhalt“ bleiben.
+Anlegen braucht weiter `--address`. `--light` versteht auch grün, gelb, rot (V26). Macht ein neuer
+Eintrag eine Sicht schlechter (etwa rot), sagt `view add` und die Seite es sofort mit dem Server und
+dem Befehl zum Anheben; auch die automatische Freigabe einer Hilfe protokolliert das. Die Seite
+einer Sicht zeigt die Ampel je Server und markiert, wer die Ampel bestimmt; „Zu tun“ nennt rote
+Chat-Sichten (V25). Die Ablehnung wegen der Ampel des Gesprächs nennt die Quelle und die zwei
+Wege; `/mcp/_views` liefert je Sicht `light_by` (V24).
+
 **0.55.0:** Die Liste der Sichten an der Einrichtungstür (`GET ?kind=view`) nennt je Sicht
 die gültigen Schlüssel, die sie öffnen: Kennung, Besitzer und Aufrufe der letzten 30 Tage, nie
 das Geheimnis oder seinen Hash. Die Seite „Schnittstellen“ der Plattform zeigt sie (RFC-0147 §7).
