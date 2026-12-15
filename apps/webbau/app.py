@@ -45,7 +45,7 @@ from webbau import feeds, forms, indexnow, model, office, outlet, render, templa
 
 APP_NAME = "Webbaukasten"
 APP_ID = "webbau"
-VERSION = "0.11.2"
+VERSION = "0.11.3"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("WEBBAU_DATA_DIR", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -695,6 +695,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.send(404, "Nicht gefunden.", "text/plain; charset=utf-8", head_only=head_only)
         if not os.path.isdir(root):
+            # Vorprüfung 15.12.: nur die Startseite ist der Platzhalter; jeder
+            # andere Pfad antwortete 200 und sah für Suchmaschinen wie eine Seite aus
+            if path != "/":
+                return self.not_found(head_only)
             return self.send(200, render.render_placeholder(), extra={"Cache-Control": "no-store"},
                              head_only=head_only)
         if path.startswith("/img/"):

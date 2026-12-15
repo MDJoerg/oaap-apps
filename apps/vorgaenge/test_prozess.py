@@ -448,6 +448,10 @@ ok("Chat: abgeschlossen; Regel 7000 > 5000 -> prüfen; in Arbeit; Nein gespeiche
    and c["tech"]["context"]["dringend"] == "", (f, c["status"]))
 err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "erfassen", "values": {"kunde": "spät"}})
 ok("Chat: alter Schritt -> „inzwischen weiter“", err and "inzwischen weiter" in f, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "values": {"kunde": "x"}})
+ok("Chat: ohne step -> sagt, dass step fehlt", err and "step fehlt" in f and "inzwischen" not in f, f)
+err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "gibtsnicht"})
+ok("Chat: unbekannter Schritt -> „gibt es nicht“", err and "gibt es in diesem Prozess nicht" in f, f)
 err, f = tool(HANDLER, "step_complete", {"number": num3, "step": "pruefen",
                                          "values": {"freigabe": "ja", "begruendung": "passt"}})
 ok("Chat: Entscheidung der Leitung zeigt Frage und Optionen",

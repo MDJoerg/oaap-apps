@@ -137,6 +137,9 @@ def req(method, path, body=None, headers=None):
 
 st, _, b = req("GET", "/")
 check("Platzhalter vor dem ersten Veröffentlichen", st == 200 and b"Hier entsteht" in b)
+st, _, b = req("GET", "/gibt-es-nicht/")
+check("vor dem ersten Veröffentlichen: andere Pfade 404, nicht der Platzhalter",
+      st == 404 and b"Hier entsteht" not in b)
 st, _, _ = req("GET", "/edit/")
 check("Editor ohne Admin 403", st == 403)
 st, _, _ = req("GET", "/edit/", headers={"X-OAAP-User": "bob", "X-OAAP-Roles": "user"})

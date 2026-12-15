@@ -253,7 +253,15 @@ def _step_complete(store, who, rules, c, args):
     s_id = str(args.get("step") or "")
     st = (c.get("tech") or {}).get("process") or {}
     pv = store.process(st.get("key", ""), st.get("version") or 0) if st else None
-    kind = ((pv or {}).get("model", {}).get("steps", {}).get(s_id) or {}).get("kind")
+    steps = (pv or {}).get("model", {}).get("steps", {}) or {}
+    # Vorprüfung 15.12.: ohne step hieß es „Der Vorgang ist inzwischen weiter“
+    if not s_id:
+        raise rules.refused("step fehlt: die Kennung des Schritts nennt step_form "
+                            "(bei parallelen Wegen open_steps).")
+    if pv and s_id not in steps:
+        raise rules.refused(f"Einen Schritt „{s_id}“ gibt es in diesem Prozess nicht; "
+                            "die Kennung nennt step_form.")
+    kind = (steps.get(s_id) or {}).get("kind")
     if kind == "decision":
         if not rules.can_lead(who, c):
             raise rules.refused("Hier entscheidet die Leitung des Vorgangs.")
