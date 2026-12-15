@@ -922,6 +922,18 @@ function lightWarn(){
   box.appendChild(el("b", "", l === "green" ? "Für sensible Daten gibt es mit diesem Assistenten keinen sicheren Weg."
                                             : "Für " + LSAYS[l].toLowerCase() + " gibt es mit diesem Assistenten keinen Weg."));
   box.appendChild(el("p", "", "Zu rot für diese Ampel: " + tooRed(l) + ". Senden ist gesperrt, bis du etwas änderst."));
+  // 0.32.1 (V24): say what to do -- which source makes the view red, and the two ways out
+  const v = LIGHT.view || {}, by = (v.light_by || []).join(", ");
+  if (v.light && LRANK[v.light] > LRANK[l]) {
+    box.appendChild(el("p", "", by ? "Die Sicht " + v.name + " ist " + LWORD[v.light] + ", weil die Quelle „" + by + "“ "
+                                     + LWORD[v.light] + " eingestuft ist. Was du tun kannst:"
+                                   : "Was du tun kannst:"));
+    const ways = el("ul");
+    ways.appendChild(el("li", "", "Eine Person mit Verwaltungsrecht stellt im MCP-Gateway die Ampel "
+      + (by ? "der Quelle „" + by + "“" : "der Quellen dieser Sicht") + " besser (gelb oder grün), wenn sie das verträgt."));
+    ways.appendChild(el("li", "", "Oder du bestätigst für dieses Gespräch: „" + LSURE[v.light] + "“ – Knopf unten."));
+    box.appendChild(ways);
+  }
   const row = el("div", "row");
   const go = el("button", "", (LIGHT.needs === "red" ? "Nur mit Öffentlichem weiter" : "Ohne Sensibles weiter")
                 + " (" + LWORD[LIGHT.needs] + ")"); go.type = "button";

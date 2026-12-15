@@ -929,7 +929,7 @@ req("POST", "/api/assistants", asst("ampel", "private", view="vg"))
 st, r = req("GET", "/api/light?assistant=ampel")
 check("0.8.0: /api/light: Modell gelb (KI-Gateway), Sicht grün (MCP-Gateway), braucht gelb, Decke gelb",
       st == 200 and r["model"] == {"id": "standard", "light": "yellow"}
-      and r["view"] == {"name": "vg", "light": "green"} and r["needs"] == "yellow"
+      and r["view"] == {"name": "vg", "light": "green", "light_by": []} and r["needs"] == "yellow"
       and r["ceiling"] == "yellow" and r["light"] == "green" and r["ok"] is False, (st, r))
 _, ca = req("POST", "/api/conv", {"assistant": "ampel", "light": "yellow", "sure": True})
 st, r = req("GET", f"/api/light?conv={ca['id']}")
@@ -943,6 +943,9 @@ html = html.decode("utf-8")
 check("0.8.0: die Seite hat die Ampel, den Hinweis ohne grünen Weg und die beiden Anfragen",
       'id="lightbtn"' in html and "keinen sicheren Weg" in html and "Grüne Option erbitten" in html
       and "Vorab fragen, ob das erlaubt ist" in html, st)
+check("0.32.1 (V24): der Hinweis nennt die Quelle (light_by) und beide Wege: Verwaltung oder Bestätigung",
+      "v.light_by" in html and "Was du tun kannst" in html and "Verwaltungsrecht" in html
+      and "LSURE[v.light]" in html, st)
 check("0.8.0: die Anfragen gehen über die bezeugte Route, nicht über ein Backend",
       'fetch("/platform/feedback"' in html and "cases/submit" not in html)
 check("0.8.0: Senden ist gesperrt, solange kein Weg passt", "if (!lightOk()) { render(); return; }" in html)

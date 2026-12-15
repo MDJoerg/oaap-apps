@@ -546,3 +546,8 @@ Assistenten** oder **in diesem Arbeitsraum** erlauben – bis zum Widerruf. Lös
 widerrufen“; unten führt „Freigabe“ zur Liste (pausieren, aktivieren, löschen). Gesprächs-
 Freigaben stehen im Gespräch, die anderen in `people/<p>/grants.json`. `GET /api/grants?conv=`,
 `POST /api/grants/<id>/delete|pause|resume`. Ans Gateway geht `X-OAAP-Consent: click | grant:<…>`.
+
+**0.32.1:** Ist die Sicht eines Assistenten röter als die Ampel des Gesprächs, sagt der Hinweis
+über dem Eingabefeld, welche Quelle die Sicht rot macht (`light_by` vom MCP-Gateway ab 0.55.1),
+und die zwei Wege: Die Verwaltung stellt die Ampel der Quelle besser, oder die Person bestätigt
+für dieses Gespräch „nur Öffentliches“ (V24).

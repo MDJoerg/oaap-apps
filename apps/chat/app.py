@@ -49,7 +49,7 @@ import qr
 import store
 import workspace
 
-VERSION = "0.32.0"
+VERSION = "0.32.1"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("CHAT_DATA_DIR", "/data")
 CLIENT_KEY = (os.environ.get("OAAP_MCP_CLIENT_KEY") or "").strip()
@@ -1207,7 +1207,9 @@ def light_report(a, assertion):
                             f"Die Sicht {a.get('view')} kennt das Gateway für dich nicht."
                             if a.get("view") else "")
     return {"model": {"id": a.get("model"), "light": mlight},
-            "view": {"name": a.get("view"), "light": vlight},
+            # 0.32.1 (V24): the gateway (from 0.55.1) names the sources that decide the light
+            "view": {"name": a.get("view"), "light": vlight,
+                     "light_by": [str(x) for x in (v.get("light_by") or [])][:5] if v else []},
             "needs": needs, "ceiling": ceiling, "default": DEFAULT_LIGHT, "said": said}
 
 
