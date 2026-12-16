@@ -63,6 +63,23 @@ check("loop: Ergebnis -- Text, isError, Fehler",
       and loop.result_text([{"result": {"isError": True, "content": [{"type": "text", "text": "x"}]}}])
       == "Fehler: x"
       and loop.result_text([{"error": {"message": "nein"}}]) == "Fehler: nein")
+# 0.33.0 (RFC-0154 §2.2): der Satz der Karte
+_d = loop.tool_desc({"name": "close", "annotations": {"title": "Vorgang schließen"},
+                     "inputSchema": {"properties": {"key": {"title": "Vorgang"}, "why": {}}}})
+check("0.33.0: Titel aus annotations.title, wenn title fehlt; Feldnamen aus dem Schema",
+      _d == {"title": "Vorgang schließen", "order": ["key", "why"], "labels": {"key": "Vorgang"}}, _d)
+_s = loop.confirm_says(_d, {"why": "x" * 100, "a": True, "key": "V-12", "b": None, "c": {"n": 1},
+                            "d": 1, "e": "e", "f": "f"})
+check("0.33.0: Schemafelder zuerst, leere Werte weg, ja/nein, JSON für Objekte, höchstens fünf, Rest gezählt",
+      [f[0] for f in _s["fields"]] == ["Vorgang", "why", "a", "c", "d"] and _s["fields"][2][1] == "ja"
+      and _s["fields"][3][1] == '{"n": 1}' and _s["more"] == 2, _s)
+check("0.33.0: lange Werte mit „…“ auf 80 Zeichen", len(_s["fields"][1][1]) == 80 and _s["fields"][1][1].endswith("…"), _s)
+_s = loop.confirm_says({}, {"k\u202ey": "a\u202eb\nc\u200bd"})
+check("0.33.0: Steuer- und Richtungszeichen fallen weg, auch in Feldnamen",
+      _s["fields"] == [["k y", "a b c d"]], _s)
+check("0.33.0: ohne Angaben des Gateways: leerer Titel (die Seite nimmt den Namen)",
+      loop.confirm_says(None, {"x": 1}) == {"title": "", "fields": [["x", "1"]], "more": 0}
+      and loop.tool_desc({"title": 5})["title"] == "", None)
 fm = loop.for_model([{"role": "user", "content": "x", "at": "t"},
                      {"role": "tool", "tool_call_id": "1", "content": "r", "confirmed": True, "name": "a"}])
 check("loop: eigene Vermerke gehen nicht ans Modell",
@@ -217,7 +234,8 @@ class Fake(BaseHTTPRequestHandler):
                 return self.reply(200, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [
                     {"name": "list_projects", "inputSchema": {"type": "object"},
                      "_meta": {"oaap/effect": "read"}},
-                    {"name": "add_entry", "inputSchema": {"type": "object"},
+                    {"name": "add_entry", "title": "Eintrag anlegen", "inputSchema": {"type": "object",
+                     "properties": {"text": {"type": "string", "title": "Text"}, "project": {"type": "string"}}},
                      "_meta": {"oaap/effect": "write"}, "annotations": {"readOnlyHint": True}},
                     {"name": "legacy", "inputSchema": {"type": "object"}}] + ([
                     {"name": "remove_entry", "inputSchema": {"type": "object"},
@@ -384,6 +402,10 @@ check("schreibendes Werkzeug: Zustand confirm mit Name und Argumenten, die Tür 
       r["state"] == "confirm" and r["confirm"]["name"] == "add_entry"
       and r["confirm"]["arguments"] == {"project": "pA", "text": "neu"} and len(DOOR) == calls, r)
 check("... der readOnlyHint der Quelle macht es nicht zum lesenden", r["confirm"]["effect"] == "write")
+check("0.33.0 (RFC-0154): die Karte trägt den Satz des Chats: Titel vom Gateway, Felder in der Reihenfolge "
+      "des Schemas mit dessen Feldnamen",
+      r["confirm"].get("says") == {"title": "Eintrag anlegen", "fields": [["Text", "neu"], ["project", "pA"]],
+                                   "more": 0}, r["confirm"].get("says"))
 st, r2 = req("POST", f"/api/conv/{cid}/send", {"text": "noch was"})
 check("neue Nachricht, solange eine Bestätigung offen ist: 409", st == 409, r2)
 st, r2 = req("POST", f"/api/conv/{cid}/step", {})
@@ -882,6 +904,9 @@ n = len(VG_CALLS)
 st, v = req("POST", f"/api/conv/{cv['id']}/view-call", {"name": "schreiben", "arguments": {"t": "neu"}})
 check("0.4.0: ein schreibendes Tool aus der Ansicht ohne Zustimmung: 409 mit Karte, nichts gerufen (D4)",
       st == 409 and v["confirm"]["name"] == "schreiben" and v["confirm"]["effect"] == "write" and len(VG_CALLS) == n, v)
+check("0.33.0 (RFC-0154 D1): die 409 trägt dieselben Angaben wie die Karte des Assistenten",
+      v["confirm"].get("says") == {"title": "", "fields": [["t", "neu"]], "more": 0}
+      and v["confirm"].get("destructive") is False, v)
 st, v = req("POST", f"/api/conv/{cv['id']}/view-call", {"name": "schreiben", "arguments": {"t": "neu"}, "confirmed": True})
 check("... mit Zustimmung: genau ein Aufruf, X-OAAP-Confirmed: yes",
       st == 200 and len(VG_CALLS) == n + 1 and VG_CALLS[-1][2] == "yes", v)
@@ -1555,6 +1580,12 @@ check("0.20.0: Abmelden ist ein POST an /auth/logout, kein Link",
 check("0.20.0: kein Rahmen-Skript, keine Rollen in der Leiste",
       'src="/platform/app.js"' not in _pg and "roles" not in _me and 'S.user || "") + " · Chat' not in _pg, None)
 check("0.20.0: der Sprung aus „Fragen“ (?frage=) bleibt", "const ASK = (() =>" in _pg and 'q.get("frage")' in _pg, None)
+_pg = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html"), encoding="utf-8").read()
+check("0.33.0 (RFC-0154 D1): kein Popup für Ansichten mehr, dieselbe Karte",
+      'confirm("Die Ansicht' not in _pg and "VIEWASK.push(" in _pg and _pg.count("confirmCard(") == 3, None)
+check("0.33.0 (D8): „Abbrechen“ statt „Ablehnen“; das JSON unter „Details“; rote Zeile bei Löschen",
+      'el("button", "", "Abbrechen")' in _pg and 'el("summary", "", "Details")' in _pg
+      and '"Lässt sich nicht rückgängig machen."' in _pg and '" · von dir abgelehnt"' in _pg, None)
 srv.shutdown()
 fake.shutdown()
 shutil.rmtree(DATA, ignore_errors=True)

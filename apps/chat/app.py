@@ -49,7 +49,7 @@ import qr
 import store
 import workspace
 
-VERSION = "0.32.1"
+VERSION = "0.33.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("CHAT_DATA_DIR", "/data")
 CLIENT_KEY = (os.environ.get("OAAP_MCP_CLIENT_KEY") or "").strip()
@@ -818,6 +818,9 @@ def step(person, person_name, assertion, assistant, conv, decision):
                                "scopes": [] if c.get("by") == "chat" else
                                ["conversation"] if destructive else
                                ["conversation", "assistant"] + (["workspace"] if ws_of(conv) else [])}
+            if c.get("by") != "chat":
+                # 0.33.0 (RFC-0154 §2.2): der Satz der Karte aus Titel, Feldnamen und Argumenten
+                conv["confirm"]["says"] = loop.confirm_says((conv.get("says") or {}).get(name), args)
             if c.get("by") == "chat":
                 shown, note = workspace.confirm_view(c, c.get("note", ""))
                 conv["confirm"].update(arguments=shown, note=note, by="chat")
@@ -871,6 +874,9 @@ def step(person, person_name, assertion, assistant, conv, decision):
     effects.update(effects_now)
     conv["destructive"] = sorted(t["name"] for t in listed if isinstance(t, dict) and isinstance(t.get("name"), str)
                                  and (t.get("annotations") or {}).get("destructiveHint") is True)
+    # 0.33.0 (RFC-0154): was die Karte über die nicht lesenden Werkzeuge braucht -- vom Gateway
+    conv["says"] = {t["name"]: loop.tool_desc(t) for t in listed if isinstance(t, dict)
+                    and isinstance(t.get("name"), str) and effects_now.get(t["name"]) != "read"}
     conv["ui"] = loop.ui_map(listed) if assistant.get("views") else {}
     reply = ask_model(assistant, person_name, msgs, tools, conv_light(conv), assertion,
                       conv.get("ws_context", ""))
@@ -1896,8 +1902,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(403, {"error": f"{name} ist nicht für Ansichten freigegeben."})
             eff = loop.effect_of(listed[name])
             if eff != "read" and body.get("confirmed") is not True:
+                # 0.33.0 (RFC-0154 D1): dieselbe Karte wie für den Assistenten, kein Popup
                 return self.json(409, {"error": "Zustimmung fehlt.", "confirm": {
-                    "name": name, "effect": eff, "arguments": args}})
+                    "name": name, "effect": eff, "arguments": args,
+                    "destructive": (listed[name].get("annotations") or {}).get("destructiveHint") is True,
+                    "says": loop.confirm_says(loop.tool_desc(listed[name]), args)}})
             _text, raw = way.call_raw(name, args, confirmed=eff != "read")
             return self.json(200, {"result": raw})
         except Stop as exc:

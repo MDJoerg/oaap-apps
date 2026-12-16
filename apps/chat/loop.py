@@ -12,6 +12,7 @@ lange dauern). Ein Werkzeugaufruf geschieht also nie mit einer Zusicherung,
 die ein langsames Modell schon gealtert hat.
 """
 import json
+import re
 
 EFFECTS = ("read", "write", "execute")
 META_EFFECT = "oaap/effect"
@@ -68,6 +69,59 @@ def tools_for_model(mcp_tools):
             "name": t["name"], "description": (t.get("description") or "")[:1024],
             "parameters": schema}})
     return out, effects
+
+
+# 0.33.0 (RFC-0154 §2.2, V27): der Satz der Bestätigungskarte -- gebaut aus dem, was das Gateway
+# über das Werkzeug sagt (Titel, Feldnamen), und den Argumenten des Aufrufs. Nie Text des Modells.
+SAYS_FIELDS = 5
+SAYS_VALUE = 80
+_HIDDEN = re.compile("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+
+
+def _plain(text, cut):
+    """Eine Zeile ohne Steuer- und Richtungszeichen, gekürzt mit „…“."""
+    text = " ".join(_HIDDEN.sub(" ", str(text)).split())
+    return text if len(text) <= cut else text[:cut - 1] + "…"
+
+
+def tool_desc(tool):
+    """Titel und Feldnamen eines Werkzeugs, wie die Sicht sie nennt: {title, order, labels}."""
+    tool = tool if isinstance(tool, dict) else {}
+    ann = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
+    title = tool.get("title") if isinstance(tool.get("title"), str) else ann.get("title")
+    schema = tool.get("inputSchema") if isinstance(tool.get("inputSchema"), dict) else {}
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    return {"title": _plain(title, 120) if isinstance(title, str) else "",
+            "order": [k for k in props if isinstance(k, str)][:40],
+            "labels": {k: _plain(v["title"], 60) for k, v in props.items()
+                       if isinstance(k, str) and isinstance(v, dict)
+                       and isinstance(v.get("title"), str) and v["title"].strip()}}
+
+
+def _value(v):
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "ja" if v else "nein"
+    if isinstance(v, (int, float, str)):
+        return _plain(v, SAYS_VALUE)
+    return _plain(json.dumps(v, ensure_ascii=False), SAYS_VALUE)
+
+
+def confirm_says(desc, args):
+    """{title, fields: [[Feld, Wert]], more}: höchstens fünf Felder in der Reihenfolge des Schemas."""
+    desc = desc if isinstance(desc, dict) else {}
+    args = args if isinstance(args, dict) else {}
+    order = [k for k in desc.get("order") or [] if k in args]
+    order += [k for k in args if k not in order]
+    labels = desc.get("labels") or {}
+    fields = []
+    for k in order:
+        val = _value(args[k])
+        if val:
+            fields.append([labels.get(k) or _plain(k, 60), val])
+    return {"title": desc.get("title") or "", "fields": fields[:SAYS_FIELDS],
+            "more": max(0, len(fields) - SAYS_FIELDS)}
 
 
 def ui_map(mcp_tools):

@@ -380,6 +380,10 @@ border-radius:.7rem;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:.6rem .7rem;di
 #instbody li{margin:.35rem 0}
 
 /* ---- 0.30.0: Freigaben */
+.confirm .says{font-weight:600;color:var(--ink);margin:.3rem 0 .2rem}
+.confirm .fields{color:var(--ink);margin:0 0 .3rem;font-size:.92rem;overflow-wrap:anywhere}
+.confirm .undo{color:var(--red);font-weight:600;margin:.2rem 0}
+.confirm details{margin:.3rem 0;font-size:.85rem} .confirm summary{cursor:pointer}
 .confirm .grantsel{margin:.4rem 0 .2rem;display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;font-size:.85rem}
 .confirm .grantsel select{width:auto;font-size:.85rem;padding:.2rem .3rem}
 .grantmark{align-self:flex-start;border:0;background:none;padding:0 .2rem;cursor:pointer;color:var(--accent);font-size:.78rem;margin-top:calc(var(--gap) * -.5)}
@@ -1711,26 +1715,11 @@ function render(status){
   for (let i = SHOWN.n; i < C.messages.length; i++) for (const node of msgNodes(C.messages[i], i)) msgs.appendChild(node);
   SHOWN.n = C.messages.length;
   tail.textContent = "";
-  if (C.confirm && !busy) {
-    const k = C.confirm, box = el("div", "confirm");
-    box.appendChild(el("div", "", k.by === "chat" ? "Der Chat möchte dieses Gespräch vollständig ablegen — als du:" :
-      "Der Assistent möchte etwas " + (k.effect === "execute" ? "ausführen" : "ändern") + " — als du:"));
-    if (k.note) box.appendChild(el("div", "", "⚠ " + k.note));
-    box.appendChild(el("pre", "", k.name + " " + JSON.stringify(k.arguments, null, 2)));
-    // 0.30.0: nur dieses Mal -- oder als Freigabe für dieses Werkzeug in einer Reichweite
-    let sel = null;
-    if ((k.scopes || []).length) {
-      const row = el("div", "grantsel"); sel = el("select"); sel.setAttribute("aria-label", "Wie oft erlauben");
-      const o0 = el("option", "", "nur dieses Mal"); o0.value = ""; sel.appendChild(o0);
-      for (const s of k.scopes) { const o = el("option", "", GRANTWORD[s] + " erlauben"); o.value = s; sel.appendChild(o); }
-      row.append(el("span", "muted", k.name + ":"), sel);
-      if (k.destructive) row.appendChild(el("span", "muted", "Löschen fragt sonst immer."));
-      box.appendChild(row);
-    }
-    const ok = el("button", "primary", "Ausführen"), no = el("button", "", "Ablehnen");
-    ok.onclick = () => decide(k.call, true, sel ? sel.value : ""); no.onclick = () => decide(k.call, false);
-    box.append(ok, " ", no); tail.appendChild(box);
-  }
+  if (C.confirm && !busy) { const k = C.confirm; tail.appendChild(confirmCard(k, "", (ok, grant) => decide(k.call, ok, grant))); }
+  // 0.33.0 (RFC-0154 D1): was eine Ansicht schreiben will, fragt dieselbe Karte -- kein Popup mehr
+  for (const v of VIEWASK) if (v.conv === C.id) tail.appendChild(confirmCard(v.k, v.from, ok => {
+    VIEWASK.splice(VIEWASK.indexOf(v), 1); v.done(ok); if (!busy) render();
+  }));
   if (PENDING) tail.appendChild(el("div", "msg user pending", PENDING));
   if (LIGHT && !lightOk() && !busy) tail.appendChild(lightWarn());
   if (status) tail.appendChild(status);
@@ -1738,6 +1727,47 @@ function render(status){
   if (window.OAAPView) window.OAAPView.drawSvg(msgs);      // 0.13.0: ```svg als Bild
   drawMermaid(msgs).then(() => { log.scrollTop = log.scrollHeight; });
 }
+
+// 0.33.0 (RFC-0154 §2, V27): die Bestätigungskarte. Der Satz ist der des Chats -- Titel und
+// Feldnamen vom Gateway, Werte aus den Argumenten (says); was das Modell sagt, steht darüber
+// in seiner Nachricht, nie hier (D3). Das JSON liegt zugeklappt unter „Details“.
+function confirmCard(k, from, onDecide){
+  const box = el("div", "confirm"), says = k.says || {}, chat = k.by === "chat";
+  box.appendChild(el("div", "", chat ? "Der Chat möchte dieses Gespräch vollständig ablegen — als du:" :
+    (from ? "Die Ansicht " + from : "Der Assistent") + " möchte etwas " + (k.effect === "execute" ? "ausführen" : "ändern") + ":"));
+  if (!chat) {
+    box.appendChild(el("div", "says", (says.title || k.name) + " — als du."));
+    const f = says.fields || [];
+    if (f.length) {
+      const list = el("div", "fields");
+      for (const [name, value] of f) { const r = el("div"); r.append(el("span", "muted", name + ": "), el("span", "", value)); list.appendChild(r); }
+      if (says.more) list.appendChild(el("div", "muted", "und " + says.more + (says.more === 1 ? " weitere Angabe" : " weitere Angaben")));
+      box.appendChild(list);
+    }
+    if (k.destructive) box.appendChild(el("div", "undo", "Lässt sich nicht rückgängig machen."));
+  }
+  if (k.note) box.appendChild(el("div", "", "⚠ " + k.note));
+  const pre = el("pre", "", k.name + " " + JSON.stringify(k.arguments, null, 2));
+  if (chat) box.appendChild(pre);
+  else { const d = el("details"); d.append(el("summary", "", "Details"), pre); box.appendChild(d); }
+  // 0.30.0: nur dieses Mal -- oder als Freigabe für dieses Werkzeug in einer Reichweite
+  let sel = null;
+  if ((k.scopes || []).length) {
+    const row = el("div", "grantsel"); sel = el("select"); sel.setAttribute("aria-label", "Wie oft erlauben");
+    const o0 = el("option", "", "nur dieses Mal"); o0.value = ""; sel.appendChild(o0);
+    for (const s of k.scopes) { const o = el("option", "", GRANTWORD[s] + " erlauben"); o.value = s; sel.appendChild(o); }
+    row.append(el("span", "muted", (says.title || k.name) + ":"), sel);
+    if (k.destructive) row.appendChild(el("span", "muted", "Löschen fragt sonst immer."));
+    box.appendChild(row);
+  }
+  // D8: „Abbrechen“ -- der Vermerk im Verlauf bleibt „von dir abgelehnt“
+  const ok = el("button", "primary", "Ausführen"), no = el("button", "", "Abbrechen");
+  ok.onclick = () => { ok.disabled = no.disabled = true; onDecide(true, sel ? sel.value : ""); };
+  no.onclick = () => { ok.disabled = no.disabled = true; onDecide(false); };
+  box.append(ok, " ", no);
+  return box;
+}
+const VIEWASK = [];
 
 // ---- Ansichten von MCP Apps (RFC-0075): der Chat ist der Host. Die Ansicht läuft im
 // Sandbox-Proxy auf der zweiten Herkunft dieser Instanz; jede Nachricht wird hier
@@ -1769,10 +1799,8 @@ function fail(st, id, code, message){ toView(st, {jsonrpc: "2.0", id, error: {co
 async function viewCall(st, body){
   let r = await api("POST", "api/conv/" + st.conv + "/view-call", body);
   if (r.confirm) {
-    const k = r.confirm;
-    // D4: die Zustimmung fragt der Chat selbst -- nicht die Ansicht.
-    const yes = confirm("Die Ansicht von " + st.name + " möchte etwas " + (k.effect === "execute" ? "ausführen" : "ändern") +
-                        " — als du:\n\n" + k.name + " " + JSON.stringify(k.arguments, null, 2) + "\n\nAusführen?");
+    // D4: die Zustimmung fragt der Chat selbst -- nicht die Ansicht; die Ansicht wartet auf die Karte.
+    const yes = await new Promise(done => { VIEWASK.push({conv: st.conv, from: st.name, k: r.confirm, done}); if (!busy && C && C.id === st.conv) render(); });
     if (!yes) return {error: "Von dir abgelehnt."};
     r = await api("POST", "api/conv/" + st.conv + "/view-call", Object.assign({}, body, {confirmed: true}));
   }

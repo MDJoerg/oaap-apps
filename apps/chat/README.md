@@ -551,3 +551,11 @@ Freigaben stehen im Gespräch, die anderen in `people/<p>/grants.json`. `GET /ap
 über dem Eingabefeld, welche Quelle die Sicht rot macht (`light_by` vom MCP-Gateway ab 0.55.1),
 und die zwei Wege: Die Verwaltung stellt die Ampel der Quelle besser, oder die Person bestätigt
 für dieses Gespräch „nur Öffentliches“ (V24).
+
+**0.33.0 (RFC-0154 Stufe 1, V27):** Die Bestätigung ist eine Karte im Gespräch mit einem Satz statt
+JSON: „<Werkzeugtitel> — als du.“, darunter bis zu fünf Angaben als „Feld: Wert“ (Feldnamen aus dem
+Schema, Werte aus dem Aufruf, lange Werte gekürzt). Bei löschenden Werkzeugen steht rot „Lässt sich
+nicht rückgängig machen.“ Das JSON liegt zugeklappt unter „Details“. Die Knöpfe heißen „Ausführen“
+und „Abbrechen“; der Verlauf sagt weiter „von dir abgelehnt“. Der Satz kommt nie vom Modell: Titel
+und Feldnamen nennt das MCP-Gateway, die Werte stehen im Aufruf. Will eine Ansicht (MCP App)
+schreiben, fragt dieselbe Karte („Die Ansicht … möchte etwas ändern“) – das Browser-Popup ist weg.
