@@ -800,6 +800,13 @@ diese Angabe nichts schreibt, und hält sie fest.
 anlegen (`oaap.ai.assistants` 0.7); die Einrichtung gibt ihm dann einen
 Systemprompt ohne Werkzeuge. `gateway` ohne `view` lehnt sie mit einem Satz ab.
 
+## Name der Quelle (0.56.0, RFC-0154 Stufe 2)
+
+Beim Lesen des Katalogs einer Quelle der Plattform merkt sich das Gateway den Anzeigenamen aus
+`serverInfo.title` (Spalte `servers.title`) und gibt ihn in `tools/list` an jedem Werkzeug als
+`_meta["oaap/source"]` mit. Die Bestätigungskarte des Chats sagt damit „in „Vorgänge““. Bei
+fremden Servern bleibt der Name hinter der Sicht, wie `serverInfo.name`.
+
 ## Was noch fehlt
 
 - **MCP `2026-07-28`:** zustandslos, ohne `initialize` und Sitzungen.

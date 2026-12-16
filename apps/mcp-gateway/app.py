@@ -67,7 +67,7 @@ from gwcore import report as greport
 from gwcore.vault import Vault, VaultError
 from authz_client import Authz
 
-VERSION = "0.55.1"
+VERSION = "0.56.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("MCPGW_DATA_DIR", "/data")
@@ -976,7 +976,11 @@ def read_catalog(name, person=None):
         books.note_server(DB, name, error=str(exc))
         return False, f"Katalog von „{name}“ nicht gelesen: {exc}"
     changed = books.store_catalog(DB, name, offers)
-    books.note_server(DB, name, version=session.version, error="", read=True)
+    # 0.56.0 (RFC-0154 Stufe 2): den Namen, den der Server selbst nennt, nur bei einer Quelle der
+    # Plattform (einer App des Mandanten) -- wie ein fremder Server heißt, sieht kein Client.
+    info = session.server_info if isinstance(session.server_info, dict) else {}
+    title = info.get("title") if isinstance(info.get("title"), str) and srow["source"] else ""
+    books.note_server(DB, name, version=session.version, error="", read=True, title=title)
     counts = ", ".join(f"{len(offers.get(k, []))} {KIND_PLURAL[k]}" for k in compose.KINDS
                        if offers.get(k) or k == "tool")
     text = f"Katalog von „{name}“ gelesen: {counts}, Protokoll {session.version}."
@@ -4088,7 +4092,8 @@ class Handler(BaseHTTPRequestHandler):
             elif landscape.is_multi(DB, vrow["name"]):
                 entries = multi_entries(vrow, key, kind, sess.version, self.asked)
             else:
-                entries = [compose.shaped(kind, i, sess.version)
+                titles = books.server_titles(DB) if kind == "tool" else {}
+                entries = [compose.shaped(kind, i, sess.version, titles.get(i["server"], ""))
                            for _, i in sorted(visible_items(vrow, key, kind).items())]
             if kind == "tool":
                 ws, _why = self.store_workspace(key)

@@ -3,7 +3,7 @@ oaap_manifest: "0.21"
 app:
   id: vorgaenge
   name: Vorgänge
-  version: 0.33.2
+  version: 0.34.0
   type: native
   class: frontend
   description: "Melden und Klären im Mandanten: nimmt die Meldungen des Feedback-Knopfs der Plattform an (in jeder App, Herkunft vom Gateway beglaubigt) und interne Vorgänge; geklärt wird in Bereichen, die der Mandant hier oder in „Rollen & Rechte“ vergibt. Eine Instanz je Mandant. Der Knoten kündigt seinen Neustart hier als Vorgang an und schreibt die Anfragen der Mandanten an den Betreiber hierher. KI-Spezialisten (App Spezialisten) bearbeiten Vorgänge im Hintergrund: je Bereich eine Erstbearbeitung, interne Schritte, Stopp-Knopf; schreibende Aufrufe und Antworten an die Meldende nur nach Freigabe eines Menschen. Prozesse als BPMN-Modell: ein Vorgang folgt ihren Schritten mit Formularen, Regeln und Entscheidungen der Leitung (RFC-0152), dasselbe Formular auch im Chat; Rollen lösen sich nach Organisationseinheit auf (Einheiten im Zwilling, Halter auf der Seite Rollen); ein Prozess kann mit einem Startformular auf einer Webseite des Webbaukastens beginnen. Ein Prozess kann sich teilen und zusammenführen, Fristen und Wartezeiten wirken über einen Takt, die Leitung setzt Wiedervorlagen, die meldende Person bekommt regelmäßige Statusnotizen; die Prozessansicht zeigt den Ablauf als Bild mit offenen und überfälligen Vorgängen je Schritt, und jeder Schritt meldet sich als Ereignis an den Mandanten. Ein Aufruf startet einen Kind-Vorgang in einem anderen Bereich und wartet auf sein Ergebnis; eine Service-Aufgabe ruft über eine Destination einen Dienst (etwa einen Node-RED-Flow); ein Prozess kann per Zeitgeber oder durch eine Lieferung an einem Tor starten. Übersicht als Listenbericht mit Suche, Filtern, Sortieren und Blättern; MCP-Tür mit Suchen, Lesen, Melden und Kommentieren. Plattform ab 0.1.199"
@@ -17,6 +17,9 @@ services:
     build: .
     port: 8000
 
+# 0.34.0 (RFC-0154 Stufe 2): Satzvorlagen (annotations oaap/confirm) für create_case,
+# comment_case, step_complete, Wörter der Arten (oaap/values) und serverInfo.title „Vorgänge“.
+# Eine Sicht im MCP-Gateway muss die geänderten Werkzeuge neu freigeben.
 # 0.33.2: gates.py wieder die Kopie aus der Referenz 0.1.517 (Umlaute in Hinweistexten).
 # 0.33.1 (RFC-0154 §2.2, V27): Werkzeuge und ihre Felder tragen Titel, damit die
 # Bestätigungskarte des Chats „Vorgang melden — als du.“ und „Betreff: …“ sagt. Eine Sicht im

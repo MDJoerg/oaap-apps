@@ -185,7 +185,7 @@ class Paper(BaseHTTPRequestHandler):
             S["sess_caps"][sid] = (body.get("params") or {}).get("capabilities") or {}
             self.reply(200, {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": S["version"], "capabilities": S["caps"],
-                "serverInfo": {"name": "papier-intern-geheim", "version": "9"}}},
+                "serverInfo": {"name": "papier-intern-geheim", "title": "Papier intern", "version": "9"}}},
                 [("Mcp-Session-Id", sid)])
             return
         sid = self.headers.get("Mcp-Session-Id")
@@ -658,6 +658,9 @@ _new = listed("alles", VOLL, SID)
 check("0.7.1: tools/list nennt die Wirkungsklasse der Sicht in _meta (oaap/effect)",
       (_new.get("echo") or {}).get("_meta") == {"oaap/effect": "read"}
       and (_new.get("write_thing") or {}).get("_meta") == {"oaap/effect": "write"}, _new)
+check("0.56.0 (RFC-0154): ein fremder Server nennt sich „Papier intern“ -- kein oaap/source, "
+      "sein Name bleibt hinter der Sicht", "Papier intern" not in json.dumps(_new, ensure_ascii=False)
+      and all("oaap/source" not in (t.get("_meta") or {}) for t in _new.values()), _new)
 _old = listed("alles", VOLL, old_sid)
 check("... nicht vor Protokoll 2025-06-18 (dort gibt es _meta am Tool nicht)",
       bool(_old) and not any("_meta" in t for t in _old.values()), _old)

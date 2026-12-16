@@ -43,6 +43,7 @@ FIELDS = {
     "prompt": ("name", "title", "description", "arguments"),
 }
 # Das Feld, das einen Eintrag beim Server bezeichnet.
+SOURCE_META = "oaap/source"   # 0.56.0 (RFC-0154 Stufe 2)
 EFFECT_META = "oaap/effect"   # §3.10, in tools/list ab Protokoll 2025-06-18
 SOURCE_FIELD = {"tool": "name", "resource": "uri", "template": "uriTemplate", "prompt": "name"}
 
@@ -352,8 +353,11 @@ def check_prompt_arguments(doc, arguments):
 
 # ------------------------------------------------------------------ was der Client sieht
 
-def shaped(kind, item, version):
-    """Der freigegebene Eintrag in der Form der Protokollversion des Clients (A3)."""
+def shaped(kind, item, version, source=""):
+    """Der freigegebene Eintrag in der Form der Protokollversion des Clients (A3).
+
+    0.56.0 (RFC-0154 Stufe 2): `source` ist der Anzeigename des Servers; ein Tool trägt ihn
+    als `_meta["oaap/source"]`, damit die Bestätigungskarte eines Chats „in Vorgänge“ sagt."""
     doc = json.loads(item["approved_doc"])
     new = version >= "2025-06-18"
     desc = item["description"] or doc.get("description")
@@ -375,6 +379,8 @@ def shaped(kind, item, version):
             # 0.8.0 (RFC-0075): die freigegebene Ansicht, wie festgehalten.
             if isinstance((doc.get("_meta") or {}).get("ui"), dict):
                 out["_meta"]["ui"] = doc["_meta"]["ui"]
+            if source:
+                out["_meta"][SOURCE_META] = source
         return out
     if kind == "prompt":
         out = {"name": item["name"]}

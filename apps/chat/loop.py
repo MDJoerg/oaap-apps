@@ -84,21 +84,39 @@ def _plain(text, cut):
     return text if len(text) <= cut else text[:cut - 1] + "…"
 
 
+TEMPLATE_MAX = 200
+_SLOT = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
+
+
 def tool_desc(tool):
-    """Titel und Feldnamen eines Werkzeugs, wie die Sicht sie nennt: {title, order, labels}."""
+    """Was die Karte über ein Werkzeug weiß: {title, order, labels, template, words, source}.
+
+    Alles kommt vom Gateway (Stufe 2): `annotations["oaap/confirm"]` ist eine Satzvorlage
+    wie „Vorgang {number} kommentieren“, `annotations["oaap/values"]` nennt Wörter für
+    Kennwerte ({Feld: {Wert: Wort}}), `_meta["oaap/source"]` den Namen der Quelle."""
     tool = tool if isinstance(tool, dict) else {}
     ann = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
+    meta = tool.get("_meta") if isinstance(tool.get("_meta"), dict) else {}
     title = tool.get("title") if isinstance(tool.get("title"), str) else ann.get("title")
     schema = tool.get("inputSchema") if isinstance(tool.get("inputSchema"), dict) else {}
     props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    tmpl = ann.get("oaap/confirm")
+    words = ann.get("oaap/values") if isinstance(ann.get("oaap/values"), dict) else {}
+    source = meta.get("oaap/source")
     return {"title": _plain(title, 120) if isinstance(title, str) else "",
             "order": [k for k in props if isinstance(k, str)][:40],
             "labels": {k: _plain(v["title"], 60) for k, v in props.items()
                        if isinstance(k, str) and isinstance(v, dict)
-                       and isinstance(v.get("title"), str) and v["title"].strip()}}
+                       and isinstance(v.get("title"), str) and v["title"].strip()},
+            "template": _plain(tmpl, TEMPLATE_MAX) if isinstance(tmpl, str) and len(tmpl) <= TEMPLATE_MAX else "",
+            "words": {f: {str(k): _plain(w, 60) for k, w in list(m.items())[:50] if isinstance(w, str)}
+                      for f, m in list(words.items())[:40] if isinstance(f, str) and isinstance(m, dict)},
+            "source": _plain(source, 60) if isinstance(source, str) else ""}
 
 
-def _value(v):
+def _value(v, words=None):
+    if words and isinstance(v, (str, int, bool)) and not isinstance(v, bool) and str(v) in words:
+        return words[str(v)]
     if v is None:
         return ""
     if isinstance(v, bool):
@@ -108,20 +126,41 @@ def _value(v):
     return _plain(json.dumps(v, ensure_ascii=False), SAYS_VALUE)
 
 
+def fill(template, args, words):
+    """Die Vorlage, gefüllt nur aus den Argumenten -- oder "" und die benutzten Felder, wenn ein
+    Feld fehlt oder leer ist (dann gilt der Titel)."""
+    used = []
+
+    def slot(m):
+        val = _value(args.get(m.group(1)), words.get(m.group(1))) if m.group(1) in args else ""
+        if not val:
+            raise KeyError(m.group(1))
+        used.append(m.group(1))
+        return val
+    try:
+        return _SLOT.sub(slot, template), used
+    except KeyError:
+        return "", []
+
+
 def confirm_says(desc, args):
-    """{title, fields: [[Feld, Wert]], more}: höchstens fünf Felder in der Reihenfolge des Schemas."""
+    """{title, source, fields: [[Feld, Wert]], more}: der Satz -- aus der Vorlage der Quelle oder
+    dem Titel -- und höchstens fünf Felder in der Reihenfolge des Schemas; was die Vorlage schon
+    sagt, steht nicht noch einmal als Feld da."""
     desc = desc if isinstance(desc, dict) else {}
     args = args if isinstance(args, dict) else {}
+    words = desc.get("words") or {}
+    title, used = fill(desc.get("template") or "", args, words) if desc.get("template") else ("", [])
     order = [k for k in desc.get("order") or [] if k in args]
     order += [k for k in args if k not in order]
     labels = desc.get("labels") or {}
     fields = []
     for k in order:
-        val = _value(args[k])
+        val = _value(args[k], words.get(k)) if k not in used else ""
         if val:
             fields.append([labels.get(k) or _plain(k, 60), val])
-    return {"title": desc.get("title") or "", "fields": fields[:SAYS_FIELDS],
-            "more": max(0, len(fields) - SAYS_FIELDS)}
+    return {"title": title or desc.get("title") or "", "source": desc.get("source") or "",
+            "fields": fields[:SAYS_FIELDS], "more": max(0, len(fields) - SAYS_FIELDS)}
 
 
 def ui_map(mcp_tools):

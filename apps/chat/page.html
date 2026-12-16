@@ -1734,7 +1734,8 @@ function render(status){
 function confirmCard(k, from, onDecide){
   const box = el("div", "confirm"), says = k.says || {}, chat = k.by === "chat";
   box.appendChild(el("div", "", chat ? "Der Chat möchte dieses Gespräch vollständig ablegen — als du:" :
-    (from ? "Die Ansicht " + from : "Der Assistent") + " möchte etwas " + (k.effect === "execute" ? "ausführen" : "ändern") + ":"));
+    (from ? "Die Ansicht " + from : "Der Assistent") + " möchte " + (says.source ? "in „" + says.source + "“ " : "") +
+    "etwas " + (k.effect === "execute" ? "ausführen" : "ändern") + ":"));
   if (!chat) {
     box.appendChild(el("div", "says", (says.title || k.name) + " — als du."));
     const f = says.fields || [];

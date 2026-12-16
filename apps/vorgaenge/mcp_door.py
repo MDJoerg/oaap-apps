@@ -14,6 +14,7 @@ import os
 import re
 
 import prozess
+import store as _store     # nur die Wörter der Arten (KIND_LABEL)
 
 MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_LIST = 50
@@ -137,11 +138,23 @@ TITLES = {
                                             "complete": "Abschließen", "option": "Entscheidung",
                                             "reason": "Begründung"}),
 }
+# 0.34.0 (RFC-0154 Stufe 2): der Satz der Karte für die schreibenden Werkzeuge; der Chat füllt
+# ihn nur aus den Argumenten. „Art“ zeigt Wörter statt Kennungen.
+CONFIRM = {
+    "create_case": "Vorgang „{title}“ melden",
+    "comment_case": "Vorgang {number} kommentieren",
+    "step_complete": "Einen Schritt in Vorgang {number} erledigen",
+}
+VALUES = {"create_case": {"kind": dict(_store.KIND_LABEL)}}
 for _t in TOOLS:
     _title, _fields = TITLES[_t["name"]]
     _t["title"] = _title
     for _k, _v in _t["inputSchema"].get("properties", {}).items():
         _v["title"] = _fields[_k]
+    if _t["name"] in CONFIRM:
+        _t["annotations"]["oaap/confirm"] = CONFIRM[_t["name"]]
+    if _t["name"] in VALUES:
+        _t["annotations"]["oaap/values"] = VALUES[_t["name"]]
 
 
 class Rules:
@@ -419,7 +432,7 @@ def answer(store, who, rules, msg):
         asked = params.get("protocolVersion")
         return ok({"protocolVersion": asked if asked in MCP_VERSIONS else MCP_VERSIONS[0],
                    "capabilities": {"tools": {}, "resources": {}},
-                   "serverInfo": {"name": "vorgaenge", "version": rules.attest(who)["version"]}})
+                   "serverInfo": {"name": "vorgaenge", "title": "Vorgänge", "version": rules.attest(who)["version"]}})
     if method == "ping":
         return ok({})
     if method == "tools/list":

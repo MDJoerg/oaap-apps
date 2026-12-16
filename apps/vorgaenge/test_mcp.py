@@ -220,6 +220,22 @@ ok("0.33.1 (RFC-0154): jedes Werkzeug und jedes Feld trägt einen Titel für die
    and all(p.get("title") for t in _tl for p in t["inputSchema"].get("properties", {}).values())
    and _create.get("title") == "Vorgang melden"
    and _create["inputSchema"]["properties"]["title"]["title"] == "Betreff", _tl)
+_ann = {t["name"]: t.get("annotations") or {} for t in _tl}
+ok("0.34.0 (RFC-0154 Stufe 2): Satzvorlagen für die drei schreibenden Werkzeuge, Wörter der Arten",
+   _ann["create_case"].get("oaap/confirm") == "Vorgang „{title}“ melden"
+   and _ann["comment_case"].get("oaap/confirm") == "Vorgang {number} kommentieren"
+   and "{number}" in _ann["step_complete"].get("oaap/confirm", "")
+   and _ann["create_case"].get("oaap/values") == {"kind": {"bug": "Fehler", "question": "Frage", "idea": "Idee",
+                                                            "change": "Änderungswunsch", "internal": "Intern"}}
+   and not any("oaap/confirm" in _ann[n] for n in ("list_cases", "get_case", "step_form")), _ann)
+import re as _re2
+_props = {t["name"]: set(t["inputSchema"].get("properties", {})) for t in _tl}
+ok("0.34.0: jeder Platz einer Vorlage ist ein Feld des Werkzeugs",
+   all(set(_re2.findall(r"\{(\w+)\}", a["oaap/confirm"])) <= _props[n]
+       for n, a in _ann.items() if "oaap/confirm" in a), _ann)
+st, d = rpc("anna", "initialize", {"protocolVersion": "2025-11-25"})
+ok("0.34.0: serverInfo nennt den Anzeigenamen „Vorgänge“",
+   ((d.get("result") or {}).get("serverInfo") or {}).get("title") == "Vorgänge", d)
 
 srv.shutdown()
 print("")

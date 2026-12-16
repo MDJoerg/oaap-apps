@@ -175,6 +175,19 @@ copied = set()
 for line in open(os.path.join(HERE, "Dockerfile"), encoding="utf-8"):
     if line.startswith("COPY "):
         copied.update(line.split()[1:-1])
+# 0.56.0 (RFC-0154 Stufe 2): der Name der Quelle an jedem Tool
+_item = {"name": "t", "description": "", "fixed": "{}", "bounds": "{}", "effect": "write",
+         "approved_doc": json.dumps({"name": "t", "inputSchema": {"type": "object"}})}
+check("0.56.0: ein Tool trägt den Namen der Quelle neben der Wirkungsklasse",
+      compose.shaped("tool", _item, "2025-11-25", "Vorgänge")["_meta"]
+      == {"oaap/effect": "write", "oaap/source": "Vorgänge"})
+check("0.56.0: ohne Namen kein Feld; ältere Protokolle bekommen gar kein _meta",
+      compose.shaped("tool", _item, "2025-11-25")["_meta"] == {"oaap/effect": "write"}
+      and "_meta" not in compose.shaped("tool", _item, "2025-03-26", "Vorgänge"))
+check("0.56.0: der Name ist eine Zeile ohne Steuer- und Richtungszeichen, höchstens 60 Zeichen",
+      books.server_title("Vor\u202egänge\n  intern") == "Vor gänge intern"
+      and len(books.server_title("x" * 99)) == 60 and books.server_title(None) == "")
+
 modules = {f for f in os.listdir(HERE) if f.endswith(".py") and not f.startswith("test_")}
 check("jedes Modul steht in einer COPY-Zeile", modules <= copied, sorted(modules - copied))
 

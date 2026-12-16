@@ -67,7 +67,8 @@ check("loop: Ergebnis -- Text, isError, Fehler",
 _d = loop.tool_desc({"name": "close", "annotations": {"title": "Vorgang schließen"},
                      "inputSchema": {"properties": {"key": {"title": "Vorgang"}, "why": {}}}})
 check("0.33.0: Titel aus annotations.title, wenn title fehlt; Feldnamen aus dem Schema",
-      _d == {"title": "Vorgang schließen", "order": ["key", "why"], "labels": {"key": "Vorgang"}}, _d)
+      _d == {"title": "Vorgang schließen", "order": ["key", "why"], "labels": {"key": "Vorgang"},
+            "template": "", "words": {}, "source": ""}, _d)
 _s = loop.confirm_says(_d, {"why": "x" * 100, "a": True, "key": "V-12", "b": None, "c": {"n": 1},
                             "d": 1, "e": "e", "f": "f"})
 check("0.33.0: Schemafelder zuerst, leere Werte weg, ja/nein, JSON für Objekte, höchstens fünf, Rest gezählt",
@@ -78,8 +79,27 @@ _s = loop.confirm_says({}, {"k\u202ey": "a\u202eb\nc\u200bd"})
 check("0.33.0: Steuer- und Richtungszeichen fallen weg, auch in Feldnamen",
       _s["fields"] == [["k y", "a b c d"]], _s)
 check("0.33.0: ohne Angaben des Gateways: leerer Titel (die Seite nimmt den Namen)",
-      loop.confirm_says(None, {"x": 1}) == {"title": "", "fields": [["x", "1"]], "more": 0}
+      loop.confirm_says(None, {"x": 1}) == {"title": "", "source": "", "fields": [["x", "1"]], "more": 0}
       and loop.tool_desc({"title": 5})["title"] == "", None)
+# 0.34.0 (RFC-0154 Stufe 2): Vorlage der Quelle, Wörter für Kennwerte, Name der Quelle
+_d2 = loop.tool_desc({"title": "Vorgang melden", "_meta": {"oaap/source": "Vor\u202egänge"},
+                      "annotations": {"oaap/confirm": "Vorgang „{title}“ melden",
+                                      "oaap/values": {"kind": {"bug": "Fehler"}}},
+                      "inputSchema": {"properties": {"title": {"title": "Betreff"}, "kind": {"title": "Art"}}}})
+_s = loop.confirm_says(_d2, {"title": "Drucker", "kind": "bug", "body": "leer"})
+check("0.34.0: die Vorlage wird aus den Argumenten gefüllt; was sie nennt, steht nicht noch einmal da; "
+      "Kennwerte als Wort; Quelle ohne Richtungszeichen",
+      _s == {"title": "Vorgang „Drucker“ melden", "source": "Vor gänge",
+             "fields": [["Art", "Fehler"], ["body", "leer"]], "more": 0}, _s)
+_s = loop.confirm_says(_d2, {"kind": "bug"})
+check("0.34.0: fehlt ein Feld der Vorlage, gilt der Titel, und alle Felder stehen da",
+      _s["title"] == "Vorgang melden" and _s["fields"] == [["Art", "Fehler"]], _s)
+_s = loop.confirm_says(_d2, {"title": "a\u202e{kind}\nb", "kind": "idea"})
+check("0.34.0: ein Wert füllt nur seinen Platz -- Klammern darin werden nicht noch einmal gefüllt, "
+      "Steuerzeichen fallen weg; ein Kennwert ohne Wort bleibt, wie er ist",
+      _s["title"] == "Vorgang „a {kind} b“ melden" and _s["fields"] == [["Art", "idea"]], _s)
+check("0.34.0: eine Vorlage über 200 Zeichen gilt nicht",
+      loop.tool_desc({"annotations": {"oaap/confirm": "x" * 201}})["template"] == "", None)
 fm = loop.for_model([{"role": "user", "content": "x", "at": "t"},
                      {"role": "tool", "tool_call_id": "1", "content": "r", "confirmed": True, "name": "a"}])
 check("loop: eigene Vermerke gehen nicht ans Modell",
@@ -404,8 +424,8 @@ check("schreibendes Werkzeug: Zustand confirm mit Name und Argumenten, die Tür 
 check("... der readOnlyHint der Quelle macht es nicht zum lesenden", r["confirm"]["effect"] == "write")
 check("0.33.0 (RFC-0154): die Karte trägt den Satz des Chats: Titel vom Gateway, Felder in der Reihenfolge "
       "des Schemas mit dessen Feldnamen",
-      r["confirm"].get("says") == {"title": "Eintrag anlegen", "fields": [["Text", "neu"], ["project", "pA"]],
-                                   "more": 0}, r["confirm"].get("says"))
+      r["confirm"].get("says") == {"title": "Eintrag anlegen", "source": "",
+                                   "fields": [["Text", "neu"], ["project", "pA"]], "more": 0}, r["confirm"].get("says"))
 st, r2 = req("POST", f"/api/conv/{cid}/send", {"text": "noch was"})
 check("neue Nachricht, solange eine Bestätigung offen ist: 409", st == 409, r2)
 st, r2 = req("POST", f"/api/conv/{cid}/step", {})
@@ -905,7 +925,7 @@ st, v = req("POST", f"/api/conv/{cv['id']}/view-call", {"name": "schreiben", "ar
 check("0.4.0: ein schreibendes Tool aus der Ansicht ohne Zustimmung: 409 mit Karte, nichts gerufen (D4)",
       st == 409 and v["confirm"]["name"] == "schreiben" and v["confirm"]["effect"] == "write" and len(VG_CALLS) == n, v)
 check("0.33.0 (RFC-0154 D1): die 409 trägt dieselben Angaben wie die Karte des Assistenten",
-      v["confirm"].get("says") == {"title": "", "fields": [["t", "neu"]], "more": 0}
+      v["confirm"].get("says") == {"title": "", "source": "", "fields": [["t", "neu"]], "more": 0}
       and v["confirm"].get("destructive") is False, v)
 st, v = req("POST", f"/api/conv/{cv['id']}/view-call", {"name": "schreiben", "arguments": {"t": "neu"}, "confirmed": True})
 check("... mit Zustimmung: genau ein Aufruf, X-OAAP-Confirmed: yes",
@@ -1583,6 +1603,8 @@ check("0.20.0: der Sprung aus „Fragen“ (?frage=) bleibt", "const ASK = (() =
 _pg = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page.html"), encoding="utf-8").read()
 check("0.33.0 (RFC-0154 D1): kein Popup für Ansichten mehr, dieselbe Karte",
       'confirm("Die Ansicht' not in _pg and "VIEWASK.push(" in _pg and _pg.count("confirmCard(") == 3, None)
+check("0.34.0: die Karte nennt die Quelle („in „Vorgänge““)",
+      '(says.source ? "in „" + says.source + "“ " : "")' in _pg, None)
 check("0.33.0 (D8): „Abbrechen“ statt „Ablehnen“; das JSON unter „Details“; rote Zeile bei Löschen",
       'el("button", "", "Abbrechen")' in _pg and 'el("summary", "", "Details")' in _pg
       and '"Lässt sich nicht rückgängig machen."' in _pg and '" · von dir abgelehnt"' in _pg, None)

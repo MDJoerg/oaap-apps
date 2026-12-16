@@ -559,3 +559,10 @@ nicht rückgängig machen.“ Das JSON liegt zugeklappt unter „Details“. Die
 und „Abbrechen“; der Verlauf sagt weiter „von dir abgelehnt“. Der Satz kommt nie vom Modell: Titel
 und Feldnamen nennt das MCP-Gateway, die Werte stehen im Aufruf. Will eine Ansicht (MCP App)
 schreiben, fragt dieselbe Karte („Die Ansicht … möchte etwas ändern“) – das Browser-Popup ist weg.
+
+**0.34.0 (RFC-0154 Stufe 2):** Eine Quelle kann den Satz der Karte vorgeben:
+`annotations["oaap/confirm"]` ist eine Vorlage wie „Vorgang {number} kommentieren“, die der Chat nur
+aus den Argumenten füllt; fehlt ein Feld, gilt der Titel. Felder, die der Satz schon nennt, stehen
+nicht noch einmal darunter. `annotations["oaap/values"]` nennt Wörter für Kennwerte
+(`{"kind": {"bug": "Fehler"}}`). Den Namen der Quelle gibt das MCP-Gateway ab 0.56.0 als
+`_meta["oaap/source"]` mit; die Karte sagt dann „Der Assistent möchte in „Vorgänge“ etwas ändern“.

@@ -355,6 +355,8 @@ ADDED_COLUMNS = tuple(("usage", col, decl) for col, decl in context.USAGE_COLUMN
     # 'plattform' = Vorschlag aus dem Manifest, sonst der Name des Betreibers).
     ("servers", "untrusted", "INTEGER NOT NULL DEFAULT 0"),
     ("servers", "untrusted_by", "TEXT NOT NULL DEFAULT ''"),
+    # 0.56.0 (RFC-0154 Stufe 2): der Anzeigename, den der Server selbst nennt (serverInfo.title)
+    ("servers", "title", "TEXT NOT NULL DEFAULT ''"),
     # 0.37 (RFC-0117 Stufe 2): aus welcher Vorlage die Einrichtung den Assistenten machte
     # ('<rezept>@<major>' aus X-OAAP-Setup-Recipe, '' = unbekannt); der Export nennt es `from`.
     ("assistants", "origin", "TEXT NOT NULL DEFAULT ''"),
@@ -621,6 +623,21 @@ def calls_used(db, key_id):
 
 
 # ------------------------------------------------------------------ Server
+
+def server_title(raw):
+    """Der Anzeigename eines Servers für Menschen (die Bestätigungskarte des Chats): eine Zeile,
+    ohne Steuer- und Richtungszeichen, höchstens 60 Zeichen. Er geht nie ins Modell."""
+    text = "".join(" " if (ord(c) < 32 or 0x7f <= ord(c) <= 0x9f or 0x200b <= ord(c) <= 0x200f
+                           or 0x2028 <= ord(c) <= 0x202e or 0x2060 <= ord(c) <= 0x2069
+                           or c == "\ufeff") else c for c in str(raw or ""))
+    text = " ".join(text.split())
+    return text[:60]
+
+
+def server_titles(db):
+    """{Server: Anzeigename} für alle Server, die einen nennen."""
+    return {r["name"]: r["title"] for r in db.execute("SELECT name,title FROM servers WHERE title<>''")}
+
 
 def server_row(db, name):
     return db.execute("SELECT * FROM servers WHERE name=?", (name,)).fetchone()
@@ -1044,8 +1061,11 @@ def personal_holders(db, server):
                                 "WHERE server=? ORDER BY stored", (server,))]
 
 
-def note_server(db, name, version=None, error=None, read=False):
+def note_server(db, name, version=None, error=None, read=False, title=None):
     sets, args = [], []
+    if title is not None:
+        sets.append("title=?")
+        args.append(server_title(title))
     if version is not None:
         sets.append("version=?")
         args.append(version)
