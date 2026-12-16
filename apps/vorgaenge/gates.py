@@ -41,7 +41,7 @@ DEFAULT_FIELDS = [
     {"name": "title", "type": "text", "max": 200, "required": True, "to": "title",
      "description": "Kurzbeschreibung", "sample": "ME21N: keine Berechtigung"},
     {"name": "text", "type": "text", "max": TEXT_MAX, "required": True, "to": "text",
-     "description": "was die Person fragte, was das System weiss",
+     "description": "was die Person fragte, was das System weiß",
      "sample": "Benutzer MMUSTER kann keine Bestellung anlegen."},
     {"name": "system", "type": "text", "max": 40, "required": False, "to": "tech",
      "description": "System und Mandant", "sample": "A4H/001"},
@@ -245,12 +245,12 @@ def ping_text(gate, tenant_label, access_label, expires, process_line, now, plat
     SM59 needs when it does not work."""
     req = sum(1 for f in gate["fields"] if f["required"])
     lines = [f"OAAP-Tor: {gate['name']} (Mandant {tenant_label})",
-             f"Zugang: {access_label or '-'} - Schluessel gueltig bis {(expires or '-')[:10]}",
+             f"Zugang: {access_label or '-'} - Schlüssel gültig bis {(expires or '-')[:10]}",
              f"Prozess: {process_line}",
              f"Felder: {len(gate['fields'])} ({req} Pflicht) - Vorlage: "
              f"/gate/{gate['name']}/template?form=placeholders",
              f"Annahme: JSON oder Formularfelder, UTF-8 (oder charset=iso-8859-1) - "
-             f"hoechstens {BODY_MAX_KB} KB",
+             f"höchstens {BODY_MAX_KB} KB",
              f"Serverzeit: {now}" + (f" - Plattform {platform}" if platform else "")]
     return "\n".join(lines) + "\n"
 
