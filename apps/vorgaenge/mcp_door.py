@@ -120,6 +120,29 @@ TOOLS = [
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
 ]
 
+# 0.33.1 (RFC-0154 §2.2, V27): Titel für Werkzeuge und Felder -- die Bestätigungskarte des Chats
+# liest daraus ihren Satz („Vorgang melden — als du.“, „Betreff: …“) statt create_case/title.
+TITLES = {
+    "list_cases": ("Vorgänge auflisten", {"include_closed": "Auch erledigte", "scope": "Auswahl"}),
+    "search_cases": ("Vorgänge suchen", {"query": "Suchwörter", "include_closed": "Auch erledigte"}),
+    "get_case": ("Vorgang anzeigen", {"number": "Vorgang"}),
+    "my_desk": ("Mein Schreibtisch", {"all_areas": "Alle Bereiche"}),
+    "list_queues": ("Bereiche auflisten", {}),
+    "create_case": ("Vorgang melden", {"title": "Betreff", "body": "Beschreibung", "kind": "Art",
+                                       "queue": "Bereich"}),
+    "comment_case": ("Vorgang kommentieren", {"number": "Vorgang", "text": "Kommentar",
+                                              "internal": "Intern"}),
+    "step_form": ("Schritt anzeigen", {"number": "Vorgang", "step": "Schritt"}),
+    "step_complete": ("Schritt erledigen", {"number": "Vorgang", "step": "Schritt", "values": "Werte",
+                                            "complete": "Abschließen", "option": "Entscheidung",
+                                            "reason": "Begründung"}),
+}
+for _t in TOOLS:
+    _title, _fields = TITLES[_t["name"]]
+    _t["title"] = _title
+    for _k, _v in _t["inputSchema"].get("properties", {}).items():
+        _v["title"] = _fields[_k]
+
 
 class Rules:
     """Was die Seite weiß, gebündelt: Prüfungen, Bezeichnungen, Konstanten."""

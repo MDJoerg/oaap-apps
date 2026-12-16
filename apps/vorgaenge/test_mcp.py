@@ -212,6 +212,14 @@ st, d = rpc("anna", "frobnicate")
 ok("unbekannte Methode: -32601", d.get("error", {}).get("code") == -32601, d)
 err, r = tool("anna", "list_queues")
 ok("list_queues nennt den Eingang", not err and {"id": "eingang", "title": "Eingang"} in r, r)
+st, d = rpc("anna", "tools/list")
+_tl = (d.get("result") or {}).get("tools") or []
+_create = next((t for t in _tl if t["name"] == "create_case"), {})
+ok("0.33.1 (RFC-0154): jedes Werkzeug und jedes Feld trägt einen Titel für die Bestätigungskarte",
+   len(_tl) == 9 and all(t.get("title") for t in _tl)
+   and all(p.get("title") for t in _tl for p in t["inputSchema"].get("properties", {}).values())
+   and _create.get("title") == "Vorgang melden"
+   and _create["inputSchema"]["properties"]["title"]["title"] == "Betreff", _tl)
 
 srv.shutdown()
 print("")
