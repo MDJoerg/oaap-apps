@@ -23,6 +23,7 @@ Seit 0.5.1 (RFC-0065 Stufe 0) steht der Teil, den auch das MCP-Gateway
 führt — Schlüssel, Kontext, Prüfspur, Rate —, in `gwcore/`. Hier bleibt,
 was nur dieses Gateway hat: seine Tabellen, Modellnamen, Ampel, Token.
 """
+import re
 import secrets
 
 from gwcore import context, ledger
@@ -157,6 +158,9 @@ ADDED_COLUMNS = (
     # Grenze). Für Schulungen: Eine lokale Quelle soll nicht ein Teilnehmer
     # allein füllen.
     ("keys", "parallel_max", "INTEGER NOT NULL DEFAULT 0"),
+    # 0.19.0 (Spec 0.10 §2.2): Herkünfte, aus denen ein Browser mit diesem
+    # Schlüssel rufen darf (CORS), durch Komma getrennt; leer = keine.
+    ("keys", "origins", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Sichtbares Präfix. Manche fertigen Clients und SDKs erwarten einen
@@ -373,5 +377,89 @@ def set_aliases(db, label, actor, aliases):
         return old, old
     db.execute("UPDATE keys SET aliases=? WHERE label=?", (new, label))
     log(db, actor, "key.aliases", label, f"{old or 'alle'} → {new or 'alle'}")
+    db.commit()
+    return old, new
+
+
+# 0.19.0 (Spec 0.10 §2.2): Herkünfte für Aufrufe aus dem Browser (CORS).
+# Erlaubt sind genau die Formen, die ein Browser als `Origin` schickt und
+# die man einer Person zuordnen kann: eine https-Seite, eine Seite auf dem
+# eigenen Rechner (http://localhost, http://127.0.0.1) und eine
+# Browser-Erweiterung. Kein `*`, kein http zu einem fremden Rechner.
+ORIGIN_RE = re.compile(
+    r"^(https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?"
+    r"|http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?"
+    r"|chrome-extension://[a-p]{32}"
+    r"|moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
+ORIGINS_MAX = 10
+
+
+def parse_origins(raw):
+    """Text (Komma, Leerzeichen, Zeilen) oder Liste -> geprüfte Liste.
+
+    Wirft ValueError mit allen Einträgen, die keine Herkunft sind; ein
+    Schrägstrich am Ende wird weggenommen, Groß wird klein -- so schickt
+    ein Browser `Origin`.
+    """
+    items = raw if isinstance(raw, (list, tuple)) else re.split(r"[\s,]+", str(raw or ""))
+    want, bad = [], []
+    for o in items:
+        o = str(o).strip().rstrip("/").lower()
+        if not o:
+            continue
+        if not ORIGIN_RE.match(o):
+            bad.append(o)
+        elif o not in want:
+            want.append(o)
+    if bad:
+        raise ValueError("Keine Herkunft, wie ein Browser sie schickt: " + ", ".join(bad)
+                         + ". Erlaubt: https://<rechner>[:port], http://localhost[:port], "
+                         "http://127.0.0.1[:port], chrome-extension://<id>, moz-extension://<uuid>.")
+    if len(want) > ORIGINS_MAX:
+        raise ValueError(f"Höchstens {ORIGINS_MAX} Herkünfte je Schlüssel.")
+    return want
+
+
+def origins_of(row):
+    """Die Herkünfte einer Schlüsselzeile als Liste (leer = keine)."""
+    try:
+        raw = row["origins"]
+    except (IndexError, KeyError):
+        return []
+    return [o for o in (raw or "").split(",") if o]
+
+
+def all_origins(db):
+    """Alle Herkünfte, die irgendein gültiger Schlüssel nennt.
+
+    Eine Vorab-Anfrage (OPTIONS) trägt keinen Schlüssel; der Browser
+    schickt ihn erst mit der eigentlichen Anfrage. Die Vorab-Anfrage kann
+    darum nur sagen, ob **irgendein** Schlüssel diese Herkunft nennt --
+    ob es **dieser** ist, entscheidet die Anfrage danach.
+    """
+    out = set()
+    for r in db.execute("SELECT origins FROM keys WHERE origins != '' AND revoked = ''"):
+        out.update(o for o in r["origins"].split(",") if o)
+    return out
+
+
+def set_origins(db, label, actor, raw):
+    """Ändert die Herkünfte eines gültigen Schlüssels; geprüft, auditiert.
+
+    Gibt (alt, neu) als Text zurück; gleich, wenn sich nichts änderte.
+    """
+    row = db.execute("SELECT * FROM keys WHERE label=?", (label,)).fetchone()
+    if not row:
+        raise ValueError(f"Einen Schlüssel „{label}“ gibt es nicht.")
+    if row["revoked"]:
+        raise ValueError(f"„{label}“ ist widerrufen; dafür ändert niemand mehr Herkünfte.")
+    if row["kind"] == "client":
+        raise ValueError(f"„{label}“ ist die Freigabe eines Chats; die ruft nie ein Browser.")
+    new = ",".join(parse_origins(raw))
+    old = row["origins"] or ""
+    if old == new:
+        return old, old
+    db.execute("UPDATE keys SET origins=? WHERE label=?", (new, label))
+    log(db, actor, "key.origins", label, f"{old or 'keine'} → {new or 'keine'}")
     db.commit()
     return old, new

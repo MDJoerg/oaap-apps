@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -165,8 +166,8 @@ gw = start(app.Handler)
 BASE = f"http://127.0.0.1:{gw.server_address[1]}"
 
 
-def call(path, method="GET", key=None, body=None, admin=False, form=None):
-    data, headers = None, {}
+def call(path, method="GET", key=None, body=None, admin=False, form=None, extra=None):
+    data, headers = None, dict(extra or {})
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
@@ -1566,6 +1567,62 @@ check("relay.error_body: error als Text bleibt",
       relay.error_body(b'{"error":"kaputt"}') == b'{"error":"kaputt"}')
 check("relay.error_body: type als Zahl wird Text",
       json.loads(relay.error_body(b'{"error":{"type":7,"code":null}}'))["error"] == {"type": "7", "code": None})
+
+print("\n-- 0.19.0 Aufrufe aus dem Browser: Herkünfte je Schlüssel (Spec 0.10 §2.2)")
+LH, EXT = "http://localhost:5173", "chrome-extension://" + "abcdefghijklmnopabcdefghijklmnop"
+check("parse_origins nimmt die Browser-Formen",
+      store.parse_origins(f"{LH}/ https://App.Example.de:8443, {EXT}\nhttp://127.0.0.1")
+      == [LH, "https://app.example.de:8443", EXT, "http://127.0.0.1"])
+for bad in ("*", "http://example.de", "https://x.de/pfad", "chrome-extension://kurz", "null"):
+    try:
+        store.parse_origins(bad)
+        check(f"Köder {bad!r} abgelehnt", False)
+    except ValueError:
+        check(f"Köder {bad!r} abgelehnt", True)
+PRE = {"Origin": LH, "Access-Control-Request-Method": "POST",
+       "Access-Control-Request-Headers": "authorization, content-type, x-stainless-os"}
+status, _, h = call("/v1/chat/completions", "OPTIONS", extra=PRE)
+check("ohne eingetragene Herkunft: Vorab-Anfrage wie bisher 405, ohne CORS",
+      status == 405 and "Access-Control-Allow-Origin" not in h, (status, h))
+key_br, _ = store.issue(app.DB, "browser", "test")
+status, body, _ = call("/key-origins", "POST", admin=True,
+                       form=urllib.parse.urlencode({"label": "browser", "origins": "*"}))
+check("„*“ wird abgelehnt, nichts gespeichert",
+      "nicht geändert" in body.decode() and store.origins_of(store.find(app.DB, key_br)) == [])
+status, body, _ = call("/key-origins", "POST", admin=True,
+                       form=urllib.parse.urlencode({"label": "browser", "origins": f"{LH}\n{EXT}"}))
+check("Herkünfte gespeichert und auf der Seite", status == 200 and "geändert" in body.decode()
+      and LH in body.decode(), body[-300:])
+check("Änderung steht in der Prüfspur", any(r["action"] == "key.origins" and r["subject"] == "browser"
+      for r in app.DB.execute("SELECT * FROM audit")))
+status, _, h = call("/v1/chat/completions", "OPTIONS", extra=PRE)
+check("Vorab-Anfrage: 204 mit Herkunft", status == 204 and h.get("Access-Control-Allow-Origin") == LH, h)
+check("Vorab-Anfrage erlaubt Authorization und die erfragte Kopfzeile",
+      "Authorization" in h.get("Access-Control-Allow-Headers", "")
+      and "x-stainless-os" in h.get("Access-Control-Allow-Headers", "")
+      and h.get("Access-Control-Allow-Headers", "").lower().count("authorization") == 1, h)
+status, _, h = call("/v1/models", key=key_br, extra={"Origin": LH})
+check("GET /v1/models mit Schlüssel: Herkunft freigegeben", status == 200
+      and h.get("Access-Control-Allow-Origin") == LH and "Origin" in h.get("Vary", ""), h)
+status, body, h = call("/v1/chat/completions", "POST", key=key_br, extra={"Origin": EXT},
+                       body={"model": "chat-default", "stream": True,
+                             "messages": [{"role": "user", "content": "hallo"}]})
+check("Strom aus der Erweiterung: Herkunft freigegeben",
+      status == 200 and h.get("Access-Control-Allow-Origin") == EXT, (status, h))
+status, _, h = call("/v1/models", key=KEY, extra={"Origin": LH})
+check("Köder: anderer Schlüssel ohne diese Herkunft -> keine Freigabe",
+      status == 200 and "Access-Control-Allow-Origin" not in h, h)
+status, _, h = call("/v1/models", key="sk-oaap-erfunden", extra={"Origin": LH})
+check("unbekannter Schlüssel: 403, lesbar für eine eingetragene Herkunft",
+      status == 403 and h.get("Access-Control-Allow-Origin") == LH, h)
+status, _, h = call("/v1/models", key=key_br, extra={"Origin": "http://localhost:9999"})
+check("Köder: andere Herkunft -> keine Freigabe", "Access-Control-Allow-Origin" not in h, h)
+status, _, h = call("/", admin=True, extra={"Origin": LH})
+check("Köder: Betreiberseite nie mit CORS", "Access-Control-Allow-Origin" not in h, h)
+store.revoke(app.DB, "browser", "test")
+status, _, h = call("/v1/chat/completions", "OPTIONS", extra=PRE)
+check("widerrufen: Herkunft fällt aus der Vorab-Anfrage", status == 405
+      and "Access-Control-Allow-Origin" not in h, (status, h))
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{ok} passed, {fail} failed")

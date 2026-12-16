@@ -67,7 +67,7 @@ import ollamadoor
 import ollamaprobe
 import parallel
 
-VERSION = "0.18.1"
+VERSION = "0.19.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -1263,6 +1263,33 @@ def change_key_aliases(label, names, user):
             "-- gilt ab der nächsten Anfrage, das Geheimnis bleibt." + (" " + warn if warn else ""))
 
 
+def change_key_origins(label, raw, user):
+    try:
+        old, new = store.set_origins(DB, label, user, raw)
+    except ValueError as exc:
+        return str(exc) + f" Herkünfte von „{label}“ nicht geändert."
+    if old == new:
+        return f"Herkünfte von „{label}“ unverändert."
+    return (f"Herkünfte von „{label}“ geändert: {old or 'keine'} → {new or 'keine'} "
+            "-- gilt ab der nächsten Anfrage, das Geheimnis bleibt.")
+
+
+def origins_form(row):
+    """Erlaubte Herkünfte eines Schlüssels (0.19.0, Spec 0.10 §2.2)."""
+    have = "\n".join(store.origins_of(row))
+    return (f'<div class="card"><h2>Aufrufe aus dem Browser</h2>'
+            f'<form method="post" action="key-origins">'
+            f'<input type="hidden" name="label" value="{esc(row["label"])}">'
+            f'<p class="hint">Webseiten und Browser-Erweiterungen, die diesen Schlüssel direkt '
+            f'aus dem Browser benutzen dürfen (CORS). Eine je Zeile, z. B. '
+            f'<code>http://localhost:5173</code>, <code>https://app.example.de</code> oder '
+            f'<code>chrome-extension://&lt;id&gt;</code>. Leer: keine -- dann bricht der Browser '
+            f'jeden Aufruf ab. Wer die Seite öffnet, kann den Schlüssel lesen: nur Schlüssel mit '
+            f'kleinem Budget und Ende hier eintragen.</p>'
+            f'<textarea name="origins" rows="4" style="width:100%">{esc(have)}</textarea>'
+            '<div><button type="submit">Speichern</button></div></form></div>')
+
+
 def renew_link(row):
     return (f'<a class="oaap-btn" href="schluessel?{urlencode({"neu_wie": row["label"]})}#ausstellen">'
             f'Neu ausstellen</a> <span class="muted">mit denselben Angaben</span>')
@@ -1470,6 +1497,7 @@ def key_page(user, roles, label, notice="", error=False):
         ("Kontext", esc(context_line(row))),
         ("Modellnamen", f'<code>{v["aliases"]}</code>{v["warn"]}'),
         ("Ampel", v["light"]),
+        ("Aus dem Browser", esc(", ".join(store.origins_of(row))) or "keine Herkunft"),
         ("Token", v["budget"]),
         ("Anfragen je Minute", esc(str(row["rate_per_min"] or f"Standard {DEFAULT_RATE}"))),
         ("Gleichzeitig", esc(f'{GATE.running(row["id"])} laufend · höchstens '
@@ -1490,6 +1518,8 @@ def key_page(user, roles, label, notice="", error=False):
     <div><button type="submit">Speichern</button></div>
   </form></div>""")
         parts.append(aliases_form(row))
+        if not v["is_grant"]:
+            parts.append(origins_form(row))
         parts.append(f"""<div class="card danger"><h2>Widerrufen</h2>
   <p class="hint">Ab sofort abgelehnt. Gezählte Anfragen bleiben in der Auswertung.</p>
   <form method="post" action="revoke" onsubmit="return confirm('{esc(row["label"])} wirklich widerrufen?')">
@@ -2679,6 +2709,63 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "oaap-ai-gateway/" + VERSION
     asked = ""          # die Ampel des Gesprächs dieser Anfrage (RFC-0101), sonst ''
 
+    cors_row = None     # die Schlüsselzeile dieser Anfrage, sobald authorize() sie kennt
+
+    # ---- Aufrufe aus dem Browser (CORS, Spec 0.10 §2.2, ai-gateway 0.19.0)
+
+    def parse_request(self):
+        # Eine Verbindung trägt mit Keep-Alive mehrere Anfragen auf demselben
+        # Handler: die Zeile der vorigen darf nie für die nächste gelten.
+        self.cors_row = None
+        return super().parse_request()
+
+    def cors_origin(self):
+        """Die Herkunft, der diese Antwort sich zeigen darf, oder ''.
+
+        Nur unter /v1. Ist der Schlüssel schon bekannt, entscheidet er
+        allein; sonst (Vorab-Anfrage, abgelehnter Schlüssel) zählt, ob
+        irgendein gültiger Schlüssel die Herkunft nennt -- eine 403 ohne
+        Einzelheit verrät dann nichts, und der Entwickler sieht „403“
+        statt eines rätselhaften CORS-Fehlers."""
+        if not self.path.split("?")[0].startswith("/v1"):
+            return ""
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/").lower()
+        if not origin or not store.ORIGIN_RE.match(origin):
+            return ""
+        if self.cors_row is not None:
+            return origin if origin in store.origins_of(self.cors_row) else ""
+        return origin if origin in store.all_origins(DB) else ""
+
+    def end_headers(self):
+        origin = self.cors_origin()
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Expose-Headers", "Retry-After")
+        if self.path.split("?")[0].startswith("/v1"):
+            # Die Antwort hängt von Origin ab: kein Zwischenspeicher darf sie
+            # einer anderen Herkunft geben.
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def answer_preflight(self):
+        """Vorab-Anfrage des Browsers (OPTIONS) unter /v1: 204, wenn
+        irgendein gültiger Schlüssel die Herkunft nennt; sonst wie bisher."""
+        if not self.cors_origin():
+            return False
+        asked = self.headers.get("Access-Control-Request-Headers", "")
+        # nur Namen aus Token-Zeichen zurückgeben, nie etwas anderes
+        names = [h.strip() for h in asked.split(",") if re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", h.strip())]
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        allow = {}
+        for name in ["Authorization", "Content-Type"] + names:
+            allow.setdefault(name.lower(), name)   # Kopfzeilennamen sind ohne Groß/klein
+        self.send_header("Access-Control-Allow-Headers", ", ".join(allow.values()))
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def record(self, row, *args):
         """Eine Messzeile mit der Ampel, die diese Anfrage verlangte (ein Wort, kein Inhalt)."""
         store.record(DB, row, *args, light=self.asked)
@@ -2810,6 +2897,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Adresse sitzen alle Chats des Knotens.
                 self.send_json(403, DENIED)
                 return None
+            self.cors_row = row
             return row
         if value is None:
             header = self.headers.get("Authorization", "")
@@ -2826,6 +2914,7 @@ class Handler(BaseHTTPRequestHandler):
             # hinter einer Adresse sitzt, nach Kursende sich selbst aus.
             self.send_json(403, DENIED)
             return None
+        self.cors_row = row
         return row
 
     # ---- GET
@@ -2948,6 +3037,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         if self.is_probe():
             self.handle_probe("OPTIONS")
+            return
+        if self.answer_preflight():
             return
         self.send_error_doc(405, "OPTIONS nur am Messzugang.", "method_not_allowed")
 
@@ -3196,7 +3287,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/v1/chat/completions", "/v1/embeddings"):
             self.handle_inference(path)
             return
-        if path in ("/issue", "/revoke", "/context", "/key-aliases", "/supplier", "/supplier-delete",
+        if path in ("/issue", "/revoke", "/context", "/key-aliases", "/key-origins", "/supplier", "/supplier-delete",
                     "/alias", "/alias-delete", "/supplier-test", "/alias-test",
                     "/cohort-issue", "/cohort-extend", "/cohort-revoke", "/alias-import",
                     "/alias-tooltest", "/model-props", "/model-props-take", "/messzugang"):
@@ -3298,6 +3389,8 @@ class Handler(BaseHTTPRequestHandler):
             notice = self.change_supply(path, form, user)
         elif path == "/key-aliases":
             notice = change_key_aliases(form.get("label", ""), multi.get("alias", []), user)
+        elif path == "/key-origins":
+            notice = change_key_origins(form.get("label", ""), form.get("origins", ""), user)
         elif path == "/context":
             label = form.get("label", "")
             try:
@@ -3324,7 +3417,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_html(200, cohort_page(user, roles, row["cohort"], notice=notice))
             else:
                 self.send_html(200, cohorts_page(user, roles, notice=notice))
-        elif path in ("/context", "/key-aliases"):
+        elif path in ("/context", "/key-aliases", "/key-origins"):
             self.send_html(200, key_page(user, roles, form.get("label", ""), notice=notice))
         elif path == "/issue" and not secret:
             # abgelehnt: das Formular kommt mit allem zurück, was eingetippt war

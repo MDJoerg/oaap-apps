@@ -211,7 +211,7 @@
       "id": "ai-gateway",
       "name": "KI-Gateway",
       "type": "native",
-      "version": "0.18.1",
+      "version": "0.19.0",
       "released": "2026-12-11",
       "package": {
         "git": "https://github.com/oaap-platform/oaap-apps",

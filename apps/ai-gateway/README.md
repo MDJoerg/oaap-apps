@@ -230,6 +230,12 @@ samt Schlüssel geht dabei einmal im Klartext los. Die Tür bildet genau das ab:
   weiter, schreibt aber `error.code` und `error.type` als Text. OpenRouter
   schickt dort Zahlen (`429`); Copilot in Eclipse zeigte dann nur
   „o?.startsWith is not a function“ statt der Meldung der Quelle.
+- Seit 0.19.0 (Spec 0.10 §2.2): **Aufrufe aus dem Browser.** Auf der Seite
+  eines Schlüssels unter „Aufrufe aus dem Browser“ bis zu zehn Herkünfte
+  eintragen (`http://localhost:5173`, `https://app.example.de`,
+  `chrome-extension://<id>`). Die Vorab-Anfrage (OPTIONS) unter `/v1` wird
+  dann mit 204 beantwortet, die Antwort selbst sieht die Seite nur mit einem
+  Schlüssel, der ihre Herkunft nennt. Leer = keine, `*` gibt es nicht.
 
 
 Zum **Messen**, bevor es eine echte Ollama-Tür gibt: Welche Pfade ruft ein
