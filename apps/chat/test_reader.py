@@ -263,7 +263,8 @@ _pg = open(os.path.join(HERE, "page.html"), encoding="utf-8").read()
 check("page: Knopf „Hilfe & Wiki“, Sicht #lesen, „Dazu fragen“",
       'id="readbtn"' in _pg and 'read: "#lesen"' in _pg and 'id="rask"' in _pg, None)
 check("page: Wiki-HTML nur vom Server, sonst Markdown über ChatMarkdown",
-      'R.doc.format === "html" ? R.doc.text : window.ChatMarkdown.render(R.doc.text)' in _pg, None)
+      'R.doc.format === "html" ? R.doc.text : window.ChatMarkdown.render(md)' in _pg
+      and 'querySelectorAll("p > br, li > br")' in _pg and 'R.notice' in _pg, None)
 check("Dockerfile nennt reader.py", "reader.py" in open(os.path.join(HERE, "Dockerfile"), encoding="utf-8").read())
 
 srv.shutdown()
