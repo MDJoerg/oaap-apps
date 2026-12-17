@@ -733,6 +733,61 @@ st, doc = call("POST", body={"v": 1, "items": [
      "tools": [{"server": "gibts-nicht", "effect": "read"}]}]})
 ok("KÖDER ein Server, den es nicht gibt: refused", results(doc) == ["refused"], doc)
 
+# 0.57.0 (I-97 Teil 2): „Für den Chat freigeben“ gibt die LESENDEN Tools der Ablage in die
+# Plattform-Sichten der Türprofile -- die Lesesicht des Chats (chat 0.35) braucht sie
+print("--- 0.57.0: store gibt lesende Tools in die Sichten der Türprofile")
+setl = lambda n, l: (app.DB.execute("UPDATE servers SET light=? WHERE name=?", (l, n)), app.DB.commit())
+setl("ws-hilfe", "yellow")
+setl("ws-vorgaenge", "yellow")
+LB = [{"kind": "view", "id": "lese-sicht", "accesses": ["platform"],
+       "tools": {"server": "ws-hilfe", "effect": "read"}},
+      {"kind": "view", "id": "lese-key", "accesses": ["signin"],
+       "tools": {"server": "ws-hilfe", "effect": "read"}},
+      {"kind": "profile", "id": "lese-chat", "group": "@lese-chat", "views": ["lese-sicht", "lese-key"]}]
+st, doc = call("POST", body={"v": 1, "items": LB})
+ok("Grundlage: zwei Sichten + Profil angelegt", results(doc) == ["made", "made", "made"], doc)
+src = lambda v: sorted(i["source"] for i in books.items(app.DB, v) if i["server"] == "ws-vorgaenge")
+W2 = {"kind": "store", "id": "wiki2", "title": "Wiki 2", "type": "bookstack", "server": "ws-vorgaenge",
+      "light": "yellow", "doors": ["lese-chat"]}
+st, doc = call("POST", body={"v": 1, "dry": True, "items": [W2]})
+ok("dry: would_make nennt die Sicht, nichts freigegeben",
+   results(doc) == ["would_make"] and "lese-sicht" in doc["results"][0]["note"]
+   and src("lese-sicht") == [], doc)
+st, doc = call("POST", body={"v": 1, "items": [W2]})
+ok("store: made, die lesenden Tools stehen in der Plattform-Sicht (nie das schreibende)",
+   results(doc) == ["made"] and src("lese-sicht") == ["help_products", "help_search"]
+   and "lesend freigegeben" in doc["results"][0]["note"], (doc, src("lese-sicht")))
+ok("… die Sicht nur mit Zugang Anmeldung bekommt nichts", src("lese-key") == [], src("lese-key"))
+ok("… lesend eingetragen", all(i["effect"] == "read" for i in books.items(app.DB, "lese-sicht")
+                               if i["server"] == "ws-vorgaenge"))
+st, doc = call("POST", body={"v": 1, "items": [W2]})
+ok("dasselbe noch einmal: present, nichts doppelt", results(doc) == ["present"]
+   and src("lese-sicht") == ["help_products", "help_search"], doc)
+st, doc = call("POST", body={"v": 1, "items": [LB[0]]})
+ok("das Rezept der Sicht noch einmal: present (das Dazu gilt als Werk der Einrichtung)",
+   results(doc) == ["present"], doc)
+it = [i for i in books.items(app.DB, "lese-sicht") if i["source"] == "help_search"
+      and i["server"] == "ws-vorgaenge"][0]
+books.remove_item(app.DB, "mensch", "lese-sicht", "tool", it["name"])
+st, doc = call("POST", body={"v": 1, "items": [W2]})
+ok("„Erneut freigeben“ nach einer Entfernung: made, das Tool ist wieder da",
+   results(doc) == ["made"] and src("lese-sicht") == ["help_products", "help_search"], doc)
+# eine grüne Sicht fiele durch die gelbe Ablage ab: sie bleibt unberührt
+setl("ws-hilfe", "green")
+call("POST", body={"v": 1, "items": [
+    {"kind": "view", "id": "gruen-sicht", "accesses": ["platform"],
+     "tools": {"server": "ws-hilfe", "effect": "read"}},
+    {"kind": "profile", "id": "lese-zwei", "group": "@lese-zwei", "views": ["gruen-sicht"]}]})
+st, doc = call("POST", body={"v": 1, "items": [dict(W2, doors=["lese-chat", "lese-zwei"])]})
+ok("KÖDER grüne Sicht: Tür an, aber keine Tools; die Sicht bleibt grün, die Notiz sagt warum",
+   results(doc) == ["made"] and src("gruen-sicht") == []
+   and books.view_light(app.DB, "gruen-sicht") == "green"
+   and "gruen-sicht" in doc["results"][0]["note"] and "Unberührt" in doc["results"][0]["note"],
+   (doc, src("gruen-sicht")))
+st, doc = call("POST", body={"v": 1, "items": [dict(W2, doors=["lese-chat", "lese-zwei"])]})
+ok("… noch einmal: present, mit derselben Notiz", results(doc) == ["present"]
+   and "Unberührt" in doc["results"][0]["note"], doc)
+
 gw.shutdown()
 plat.shutdown()
 print("")

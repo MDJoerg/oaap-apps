@@ -807,6 +807,19 @@ Beim Lesen des Katalogs einer Quelle der Plattform merkt sich das Gateway den An
 `_meta["oaap/source"]` mit. Die Bestätigungskarte des Chats sagt damit „in „Vorgänge““. Bei
 fremden Servern bleibt der Name hinter der Sicht, wie `serverInfo.name`.
 
+## Ablage lesbar im Chat (0.57.0, I-97 Teil 2)
+
+Ein `store`-Eintrag der Einrichtungstür („Für den Chat freigeben“ im Portal, Aufbau
+`ki-arbeitsplatz` mit Wiki) gibt jetzt auch die **lesenden** Tools des Ablage-Servers
+(`readOnlyHint: true`) in die Sichten der Zugangsprofile aus `doors` frei -- damit die
+Lesesicht „Hilfe & Wiki“ des Chats (chat 0.35) das Wiki ohne Handarbeit zeigt. Dieselbe
+Regel wie bei der Hilfe: nur Sichten mit dem Zugang „Plattform“, nie ein schreibendes Tool,
+nie über einen Schlüssel. Eine Sicht mit besserer Ampel als die Ablage bleibt unberührt
+(sonst fiele sie still ab); die Notiz nennt sie. Ein zweiter Lauf ergänzt, was fehlt, sonst
+`present`. Hat die Einrichtung die Sicht selbst angelegt, gilt das Dazu als ihres: ihr
+Rezept bleibt `present`, Rückgängig bleibt möglich. Das Entfernen des Ablagesystems lässt
+die Freigaben stehen, wie die Ablagetüren.
+
 ## Was noch fehlt
 
 - **MCP `2026-07-28`:** zustandslos, ohne `initialize` und Sitzungen.

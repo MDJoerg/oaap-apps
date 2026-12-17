@@ -27,7 +27,12 @@ Abschnitt „Für den Chat“, den Knopf **„Für den Chat freigeben“** drüc
 Die Plattform liest die Quelle in dieses Gateway ein, gibt ihr die Ampel
 gelb (nur, wenn sie noch rot ist), trägt sie als Ablagesystem ein und
 schaltet die Ablagetür für alle Zugangsprofile dieses Gateways ein, nie
-für einen Schlüssel. Ein Aufbau aus dem Profil `ki-arbeitsplatz` mit dem
+für einen Schlüssel.
+Ab Gateway 0.57 gibt er auch die **lesenden** Wiki-Werkzeuge in die Sichten
+dieser Zugangsprofile frei. Dann zeigt der Chat das Wiki unter „Hilfe & Wiki“,
+ohne KI. Eine Sicht mit Ampel grün bleibt unberührt, wenn das Wiki gelb ist:
+Sie würde sonst gelb, und Assistenten für grün könnten sie nicht mehr nutzen.
+Die Meldung nach dem Knopf nennt solche Sichten. Ein Aufbau aus dem Profil `ki-arbeitsplatz` mit dem
 Haken „mit Wiki“ tut dasselbe von selbst.
 
 Von Hand geht es so:

@@ -67,7 +67,7 @@ from gwcore import report as greport
 from gwcore.vault import Vault, VaultError
 from authz_client import Authz
 
-VERSION = "0.56.0"
+VERSION = "0.57.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("MCPGW_DATA_DIR", "/data")
@@ -5764,14 +5764,17 @@ def store_item(sid, wish, dry, actor, planned):
             return "conflict", ("Das Ablagesystem gibt es schon, anders in: " + ", ".join(diff)
                                 + ". Die Einrichtung lässt es, wie es ist.")
     missing = [d for d in wish["doors"] if d not in store_doors_on()]
-    if row is not None and not missing:
-        return "present", ""
+    reads, kept = store_read_plan(wish)
+    kept_note = store_kept_note(kept)
+    if row is not None and not missing and not reads:
+        return "present", kept_note
     if dry:
         planned.add(("store", sid))
         bits = ([] if row is not None else [f"Ablagesystem {wish['type']} über {wish['server']}, "
                                             f"Ampel {wish['light']}"]) \
-            + ([f"Ablagetür an für {', '.join(missing)}"] if missing else [])
-        return "would_make", "; ".join(bits) + "."
+            + ([f"Ablagetür an für {', '.join(missing)}"] if missing else []) \
+            + ([f"lesende Tools in Sicht {', '.join(reads)}"] if reads else [])
+        return "would_make", "; ".join(bits) + "." + (" " + kept_note if kept_note else "")
     said = []
     if row is None:
         try:
@@ -5787,10 +5790,82 @@ def store_item(sid, wish, dry, actor, planned):
     DB.commit()
     if missing:
         said.append("Ablagetür an für " + ", ".join(missing))
+    for view, rows in reads.items():
+        names = store_read_approve(view, wish["server"], rows, by, actor)
+        if names:
+            said.append(f"in Sicht „{view}“ lesend freigegeben: {', '.join(names)}")
     if row is None:
         books.setup_remember(DB, "store", sid, actor, books.setup_digest(wish),
                              books.setup_digest(store_digest_part(sid)))
-    return "made", "; ".join(said) + "."
+    return "made", "; ".join(said) + "." + (" " + kept_note if kept_note else "")
+
+
+def store_read_plan(wish):
+    """0.57.0 (I-97 Teil 2): welche LESENDEN Tools des Ablage-Servers in welche Sicht
+    kommen, damit der Chat die Ablage auch ohne Modell lesen kann (Lesesicht chat 0.35).
+
+    Dieselbe Regel wie bei der Hilfe (RFC-0094 D6): nur Tools mit `readOnlyHint: true`,
+    nur in Sichten mit dem Zugang „Plattform“, und nur in Sichten der Zugangsprofile aus
+    `doors` -- nie über einen Schlüssel. Eine Sicht, deren Ampel besser ist als die des
+    Servers, bleibt unberührt (sie fiele sonst still ab, V25); sie steht in `kept`.
+    Gibt ({sicht: [katalogzeilen]}, [(sicht, ampel)]) zurück."""
+    srow = setup_server(wish["server"])
+    if not srow:
+        return {}, []
+    rows = reading_tools(srow["name"])
+    views = []
+    for d in wish["doors"]:
+        krow = DB.execute("SELECT views FROM keys WHERE label=? AND kind='profile' AND revoked=''",
+                          (d,)).fetchone()
+        for v in books.key_views(krow) if krow else []:
+            if v not in views:
+                views.append(v)
+    plan, kept = {}, []
+    for v in sorted(views):
+        vrow = books.view_row(DB, v)
+        if vrow is None or "platform" not in books.view_ways(vrow):
+            continue
+        if "reference" in vrow.keys() and vrow["reference"]:
+            continue                    # Multi-System-Sicht: Einträge nur vom Referenzsystem
+        light = books.view_light(DB, v)
+        if books.LIGHT_RANK[light] < books.LIGHT_RANK[srow["light"]]:
+            kept.append((v, light))
+            continue
+        have = {i["source"] for i in books.items(DB, v, "tool") if i["server"] == srow["name"]}
+        todo = [r for r in rows if r["name"] not in have]
+        if todo:
+            plan[v] = todo
+    return plan, kept
+
+
+def store_kept_note(kept):
+    if not kept:
+        return ""
+    return ("Unberührt (Ampel besser als die der Ablage, sie fiele sonst ab): "
+            + ", ".join(f"Sicht „{v}“ {LIGHT_DE[l]}" for v, l in kept) + ".")
+
+
+def store_read_approve(view, server, rows, by, actor):
+    """Gibt die Zeilen lesend in die Sicht frei. Hat die Einrichtung die Sicht selbst
+    angelegt und stand sie unverändert, gilt das Dazu als ihres: ein späterer Lauf
+    desselben Rezepts bleibt present, Rückgängig bleibt möglich."""
+    srow = setup_server(server)
+    rec = books.setup_record(DB, "view", view)
+    ours = bool(rec and not rec["removed"]
+                and rec["made"] == books.setup_digest(setup_observed("view", view)))
+    done = []
+    for r in rows:
+        try:
+            done.append(books.approve(DB, by, view, "tool", srow["name"], r["name"], effect="read"))
+        except ValueError as exc:
+            books.log(DB, by, "item.store", f"{view}/{r['name']}", str(exc))
+    if done:
+        books.log(DB, by, "store.read", view, f"{srow['name']}: {', '.join(done)}")
+    DB.commit()
+    if ours:
+        books.setup_remember(DB, "view", view, rec["actor"], rec["wish"],
+                             books.setup_digest(setup_observed("view", view)))
+    return done
 
 
 def store_digest_part(sid):
