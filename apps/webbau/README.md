@@ -158,6 +158,15 @@ nicht im Store-Katalog.
   die Ausgabe schickt an die ihres Mandanten: dort muss es denselben Prozess geben, sonst
   greift der Rückfall.
 
+- **Hauptadresse des Mandanten (0.12.0, RFC-0115 §18):** Manifest 0.33 `front` mit
+  `when: {WEBBAU_MODE: [single, outlet]}` – eine Seite (Normalfall oder Ausgabe) darf auf der
+  Adresse des Mandanten stehen (`oaap tenant front <kennung> <instanz>`, ab Referenz 0.1.522),
+  die Redaktion nie. Ohne `session` nimmt das Gateway dort das Anmelde-Cookie weg; der Editor
+  hinter `admin` funktioniert trotzdem, weil die Plattform vorher prüft. Nach dem Umschalten
+  einmal `oaap app restart <instanz>`: Dann steht die Mandantenadresse vorn in
+  `OAAP_INSTANCE_NAMES`, und Canonical und Sitemap nennen sie (wenn `WEBBAU_SITE_URL` leer ist).
+  Am Code der App ändert sich nichts.
+
 ## Ablage
 
 `/data/site.json` (Entwurf), `/data/media/` (Bilder), `/data/public/` (veröffentlicht, in

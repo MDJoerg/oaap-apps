@@ -1,9 +1,9 @@
-oaap_manifest: "0.32"
+oaap_manifest: "0.33"
 
 app:
   id: webbau
   name: Webbaukasten
-  version: 0.11.3
+  version: 0.12.0
   type: native
   class: frontend
   description: "Vereins- und Betriebsseiten aus fertigen Bausteinen (I-84, Prototyp nach dem Vorbild des Odoo-Website-Builders): Schnellstart mit Thema (Verein, Handwerk, Praxis, Gastronomie, Veranstaltung) und Stil – eine fertige Seite mit Beispieltexten in zwei Minuten –, Texte direkt auf der Seite bearbeiten, Bausteine hineinziehen, ein Design für alles, Ampel je Seite für Suchmaschinen, Termine und Stimmen auch aus dem Chat, ein Kontaktformular, dessen Nachrichten Vorgänge im Mandanten werden, ein Prozessformular, das einen Prozess der Vorgänge startet, Rückgängig und frühere Fassungen, Sichtbarkeit für Suchmaschinen und KI-Assistenten (robots.txt, llms.txt, Bild für geteilte Links, IndexNow), Stimmen mit Sternen, die Besucher selbst abgeben und die erst nach Freigabe erscheinen, Neuigkeiten als RSS-Feed und Termine zum Abonnieren im eigenen Kalender. Wahlweise als Redaktion, die Test- und Produktiv-Ausgaben bedient, oder als Ausgabe einer Redaktion (RFC-0151). Veröffentlicht wird fertiges HTML ohne Skript – mit Canonical, Sitemap, strukturierten Daten, verkleinerten Bildern, Impressum und Datenschutz."
@@ -41,6 +41,13 @@ open:
 
 mcp:
   path: /mcp
+
+# RFC-0115 §18 (manifest 0.33): Die Seite darf auf der Adresse des Mandanten stehen
+# (`oaap tenant front <kennung> <instanz>`), das Portal zieht dann nach portal.<…>.
+# Nur eine Seite (Normalfall oder Ausgabe), nie die Redaktion. Das Anmelde-Cookie
+# braucht die Seite nicht; der Editor fragt die Plattform über forward_auth.
+front:
+  when: {WEBBAU_MODE: [single, outlet]}
 
 # RFC-0151 §5/§6: Die Ausgabe bietet ihre Schnittstelle als API an; ihr Mandant stellt dafür
 # ein Abo aus und gibt es als Kopplung (app-client) an den Mandanten der Redaktion.
