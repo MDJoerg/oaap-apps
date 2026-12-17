@@ -320,8 +320,8 @@
       "id": "chat",
       "name": "Chat",
       "type": "native",
-      "version": "0.34.0",
-      "released": "2026-12-16",
+      "version": "0.35.0",
+      "released": "2026-12-17",
       "package": {
         "git": "https://github.com/oaap-platform/oaap-apps",
         "path": "apps/chat"

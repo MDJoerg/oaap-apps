@@ -46,10 +46,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import authz_client
 import loop
 import qr
+import reader
 import store
 import workspace
 
-VERSION = "0.34.0"
+VERSION = "0.35.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("CHAT_DATA_DIR", "/data")
 CLIENT_KEY = (os.environ.get("OAAP_MCP_CLIENT_KEY") or "").strip()
@@ -373,6 +374,16 @@ _MCP, _MCP_GUARD = {}, threading.Lock()     # (Person, Gateway, Sicht) -> Sitzun
 
 
 def gateway_for(name):
+    gws = gateway_list()
+    hit = [g for g in gws if g.get("name") == name] if name else (gws if len(gws) == 1 else [])
+    if not hit:
+        raise Stop(f"Gateway {name or '(keins genannt)'} ist nicht in der Liste des Mandanten: "
+                   + (", ".join(g.get("name", "?") for g in gws) or "die Liste ist leer") + ".")
+    return hit[0]
+
+
+def gateway_list():
+    """Die MCP-Gateways des Mandanten, wie die Plattform sie dieser Instanz nennt."""
     if not (CLIENT_KEY and CLIENT_URL):
         raise Stop("Diese Instanz ist kein MCP-Client (Manifest ohne mcp_client, oder eine "
                    "Generalprobe).")
@@ -386,12 +397,7 @@ def gateway_for(name):
         raise Stop(f"Gateway-Liste nicht gelesen: {type(exc).__name__}") from None
     if not isinstance(doc, dict) or doc.get("v") != 1 or not isinstance(doc.get("gateways"), list):
         raise Stop("Die Gateway-Liste hat eine unbekannte Form.")
-    gws = doc["gateways"]
-    hit = [g for g in gws if g.get("name") == name] if name else (gws if len(gws) == 1 else [])
-    if not hit:
-        raise Stop(f"Gateway {name or '(keins genannt)'} ist nicht in der Liste des Mandanten: "
-                   + (", ".join(g.get("name", "?") for g in gws) or "die Liste ist leer") + ".")
-    return hit[0]
+    return [g for g in doc["gateways"] if isinstance(g, dict) and g.get("name")]
 
 
 def mcp_post(url, msg, session, assertion, assistant_id, confirmed=False, light="", ws=""):
@@ -1141,6 +1147,69 @@ def gateway_views(gateway, assertion):
     return gw["name"], rows, bool(doc.get("all")), ""
 
 
+# ------------------------------------------------- Lesen ohne Modell (I-97 Teil 2)
+
+READ_TTL = 120                          # so lange gelten die gefundenen Quellen einer Person
+READ_AID = "chat-lesen"                 # so steht die Lesesicht in der Messzeile des Gateways
+_READ = {}
+_READ_GUARD = threading.Lock()
+
+
+def read_sources(person, assertion, fresh=False):
+    """(Quellen, Fehlersatz): Hilfe und Wikis, die die Person über ihre Sichten erreicht.
+
+    Fragt jedes Gateway nach den Sichten der Person (/_views) und jede davon nach ihren
+    Werkzeugen (tools/list, als die Person). Gemerkt je Person für READ_TTL Sekunden --
+    die Lesesicht blättert, und jedes Blättern soll nicht alle Sichten neu fragen."""
+    with _READ_GUARD:
+        hit = _READ.get(person)
+    if hit and not fresh and time.time() - hit[0] < READ_TTL:
+        return hit[1], hit[2]
+    if not assertion:
+        return {"help": None, "wiki": []}, NO_ASSERTION
+    try:
+        gws = gateway_list()
+    except Stop as exc:
+        return {"help": None, "wiki": []}, exc.text
+    pairs, errs = [], []
+    for gw in gws[:4]:
+        _g, rows, _all, err = gateway_views(gw["name"], assertion)
+        if err:
+            errs.append(err)
+            continue
+        for v in [r for r in rows if r.get("ok") and r.get("tools")][:reader.MAX_VIEWS]:
+            try:
+                tools = McpWay(person, assertion, {"id": READ_AID, "view": v["name"],
+                                                   "gateway": gw["name"]}).tools()
+            except Stop as exc:
+                errs.append(f"Sicht {v['name']}: {exc.text}")
+                continue
+            pairs.append((gw["name"], v["name"], [t.get("name") for t in tools if isinstance(t, dict)]))
+    srcs = reader.sources(pairs)
+    err = "" if (srcs["help"] or srcs["wiki"]) else (" ".join(errs[:2]) or
+          "Über deine Sichten erreichst du weder die Hilfe noch ein Wiki. Die Verwaltung des "
+          "Mandanten gibt sie frei: die Hilfe kommt von selbst in jede Sicht mit dem Zugang "
+          "„Plattform“, ein Wiki mit seinen lesenden Werkzeugen (stores_*).")
+    with _READ_GUARD:
+        _READ[person] = (time.time(), srcs, err)
+    return srcs, err
+
+
+def read_call(person, assertion, sid, op, args):
+    """Ein lesender Aufruf der Lesesicht, als die Person. Gibt die Daten oder Stop."""
+    srcs, err = read_sources(person, assertion)
+    try:
+        kind, src = reader.find(srcs, sid)
+        name, clean = reader.call_of(kind, src, op, args)
+    except reader.Refused as exc:
+        raise Stop(str(exc), 404) from None
+    way = McpWay(person, assertion, {"id": READ_AID, "view": src["view"], "gateway": src["gateway"]})
+    data, why = reader.result_doc(way.rpc("tools/call", {"name": name, "arguments": clean}))
+    if data is None:
+        raise Stop(why, 422)
+    return reader.tidy(kind, op, data)
+
+
 def gateway_readiness(gateway, assertion, view):
     """Ist die Sicht dieses Assistenten für die Person eingerichtet? (0.7.0, RFC-0095 §5)
 
@@ -1716,6 +1785,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/models":
             models, err = ki_models(self.headers.get(ASSERTION, "").strip())
             return self.json(200, {"models": models, "error": err})
+        if path == "/api/read/sources":
+            # 0.35.0 (I-97 Teil 2): was die Lesesicht anbietet -- ohne Sicht und Werkzeugnamen
+            fresh = "fresh=1" in (self.path.split("?", 1) + [""])[1]
+            srcs, err = read_sources(person, self.headers.get(ASSERTION, "").strip(), fresh)
+            return self.json(200, {"sources": reader.public(srcs), "error": err})
         if path == "/api/views":
             from urllib.parse import parse_qs, urlparse
             gname = (parse_qs(urlparse(self.path).query).get("gateway") or [""])[0]
@@ -1984,6 +2058,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(400, {"error": "Kein JSON-Objekt."})
         who = self.who()
         assertion = self.headers.get(ASSERTION, "").strip()
+        if path == "/api/read/call":
+            # 0.35.0 (I-97 Teil 2): Hilfe oder Wiki lesen -- nur lesende Werkzeuge, als du
+            args = body.get("args") if isinstance(body.get("args"), dict) else {}
+            try:
+                data = read_call(person, assertion, str(body.get("source") or ""),
+                                 str(body.get("op") or ""), args)
+            except Stop as exc:
+                return self.json(exc.status if exc.status in (401, 403, 404, 422) else 502,
+                                 {"error": exc.text})
+            return self.json(200, {"data": data})
         mg = re.match(r"^/api/grants/(g[0-9a-f]{12})/(delete|pause|resume)$", path)
         if mg:
             # 0.30.0: eine Freigabe löschen, pausieren oder wieder aktivieren

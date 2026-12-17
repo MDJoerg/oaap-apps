@@ -22,7 +22,7 @@ ebenfalls hier.
 | Bereich | Wozu |
 |---|---|
 | **Leiste links** | Deine Gespräche, nach Kalender und Assistent geordnet, mit Suche |
-| **Unten in der Leiste** | Assistenten, Vorgänge, Einstellungen; Hilfe und Dein Benutzermenü (Portal, Passwort ändern, Abmelden) |
+| **Unten in der Leiste** | Assistenten, Vorgänge, Hilfe & Wiki (lesen ohne KI), Einstellungen; Hilfe und Dein Benutzermenü (Portal, Passwort ändern, Abmelden) |
 | **Mitte** | das offene Gespräch mit der Eingabezeile |
 | **Kopfzeile** | Titel des Gesprächs, Ampel, Menü ⋯ (Umbenennen, Löschen, Einrichtung prüfen, Vollbild, Gespräch bewerten) |
 
@@ -46,4 +46,5 @@ Auf dem Telefon ist die Leiste eine Schublade (☰).
 - [Ampel, Sterne und „Nicht zufrieden“](ampel-und-rueckmeldung.md)
 - [Deine Vorgänge im Chat](vorgaenge.md)
 - [Im Arbeitsraum arbeiten](arbeitsraeume.md)
+- [Hilfe und Wiki lesen](hilfe-und-wiki.md)
 - [Häufige Fragen](faq.md)

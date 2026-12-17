@@ -286,6 +286,23 @@ dialog .rate{margin:.6rem 0 0}
 /* 0.31.0 (RFC-0138): der Schreibtisch -- Kacheln, Aufteilung, Liste, Karte */
 .dbox{flex:1;min-height:0;overflow:auto;padding:1rem}
 .dbox h3{font-size:.95rem;margin:1.1rem 0 .5rem}
+/* 0.35.0: Hilfe und Wiki lesen */
+.rsf{flex:1;display:flex;min-width:8rem}.rsf input{flex:1}
+.rwrap{flex:1;display:flex;min-height:0}
+.rnav{width:19rem;flex:none;overflow-y:auto;border-right:1px solid var(--line);padding:.6rem;background:var(--panel)}
+.rdoc{flex:1;min-width:0;overflow-y:auto;padding:1rem 1.5rem}
+.rdoc>.rbody{max-width:52rem;line-height:1.55}
+.rdoc table{border-collapse:collapse}.rdoc td,.rdoc th{border:1px solid var(--line);padding:.25rem .5rem}
+.rdoc pre{overflow-x:auto;background:var(--tool);padding:.6rem;border-radius:.4rem}
+.rmeta{font-size:.8rem;color:var(--muted);margin:.2rem 0 1rem}
+.rcrumb{display:flex;flex-wrap:wrap;gap:.2rem;font-size:.8rem;margin:0 0 .5rem}
+.rcrumb button{padding:.1rem .4rem;border:none;background:none;color:var(--accent)}
+.rh{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:.8rem .3rem .3rem}
+.ritem{display:block;width:100%;text-align:left;border:none;background:none;padding:.35rem .5rem;border-radius:.35rem}
+.ritem:hover,.ritem.on{background:var(--me)}
+.ritem small{display:block;color:var(--muted);font-size:.75rem;margin-top:.1rem;white-space:normal}
+.rimg{color:var(--muted);font-style:italic}
+@media (max-width:800px){.rwrap{flex-direction:column}.rnav{width:auto;max-height:40vh;border-right:none;border-bottom:1px solid var(--line)}}
 .dtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr));gap:.6rem}
 .dtile{display:flex;flex-direction:column;align-items:flex-start;gap:.15rem;padding:.7rem .8rem;border:1px solid var(--line);border-radius:.5rem;background:var(--panel);color:var(--ink);cursor:pointer;text-align:left;font:inherit}
 .dtile b{font-size:1.5rem;line-height:1} .dtile span{font-size:.82rem;color:var(--muted)}
@@ -440,6 +457,7 @@ dialog input,dialog textarea,dialog select{width:100%}
     <button id="kanbtn" type="button">Kanban</button>
     <button id="calbtn" type="button">Kalender</button>
     <button id="wsbtn" type="button">Arbeitsräume</button>
+    <button id="readbtn" type="button" title="Hilfe und Wiki lesen – ohne KI">Hilfe &amp; Wiki</button>
     <button id="manage" type="button">Assistenten</button>
     <button id="deskbtn" type="button" hidden>Vorgänge <span class="n" id="deskn"></span></button>
     <button id="casesbtn" type="button" hidden>Feedback <span class="n" id="casesn"></span></button>
@@ -541,6 +559,16 @@ dialog input,dialog textarea,dialog select{width:100%}
     <div class="ctable" id="clist"></div>
   </section>
   <!-- 0.31.0 (RFC-0138): der Schreibtisch -->
+  <!-- 0.35.0 (I-97 Teil 2): Hilfe und Wiki lesen, ohne Modell -->
+  <section class="view" id="readview" hidden>
+    <div class="atool">
+      <select id="rsrc" aria-label="Quelle" hidden></select>
+      <form id="rsf" class="rsf"><input type="search" id="rq" placeholder="Suchen" aria-label="Suchen"></form>
+      <button type="button" id="rask" hidden title="Ein Gespräch mit einem Assistenten, der diese Seite lesen kann">Dazu fragen</button>
+      <a id="rorig" target="_blank" rel="noopener" hidden>Original öffnen</a>
+    </div>
+    <div class="rwrap"><nav class="rnav" id="rnav" aria-label="Inhalt"></nav><article class="rdoc" id="rdoc"></article></div>
+  </section>
   <section class="view" id="deskview" hidden>
     <div class="atool">
       <label id="deskall" hidden class="inl"><input type="checkbox" id="deskallc" style="width:auto"> alle Bereiche</label>
@@ -2045,9 +2073,9 @@ function startDraft(aid, wsid){
 // ---- Ansichten der Seite: Gespräch oder Assistenten (#assistenten; die Zurück-Taste geht)
 let VIEW = "chat";
 // 0.31.0 (RFC-0138 D3): #vorgaenge ist der Schreibtisch, die eigenen Meldungen heißen „Feedback“
-const VIEWHASH = {asst: "#assistenten", cases: "#feedback", desk: "#vorgaenge", ws: "#arbeitsraeume", start: "#start", kan: "#kanban", cal: "#kalender"};
-const VIEWSEC = {chat: "chatview", asst: "asstview", cases: "caseview", desk: "deskview", ws: "wsview", start: "startview", kan: "kanview", cal: "calview"};
-const VIEWBTN = {asst: "manage", cases: "casesbtn", desk: "deskbtn", ws: "wsbtn", start: "startbtn", kan: "kanbtn", cal: "calbtn"};
+const VIEWHASH = {asst: "#assistenten", cases: "#feedback", desk: "#vorgaenge", ws: "#arbeitsraeume", start: "#start", kan: "#kanban", cal: "#kalender", read: "#lesen"};
+const VIEWSEC = {chat: "chatview", asst: "asstview", cases: "caseview", desk: "deskview", ws: "wsview", start: "startview", kan: "kanview", cal: "calview", read: "readview"};
+const VIEWBTN = {asst: "manage", cases: "casesbtn", desk: "deskbtn", ws: "wsbtn", start: "startbtn", kan: "kanbtn", cal: "calbtn", read: "readbtn"};
 function showView(v){
   VIEW = v;
   for (const [k, id] of Object.entries(VIEWSEC)) $(id).hidden = v !== k;
@@ -2060,6 +2088,7 @@ function showView(v){
   else if (v === "start") { $("ctitle").textContent = "Start"; $("cassist").textContent = ""; renderStart(); }
   else if (v === "kan") { $("ctitle").textContent = "Kanban"; $("cassist").textContent = " · Status setzt nur du"; renderKanban(); }
   else if (v === "cal") { $("ctitle").textContent = "Kalender"; $("cassist").textContent = " · an jedem Tag, an dem du geschrieben hast"; renderCalendar(); }
+  else if (v === "read") { $("ctitle").textContent = "Hilfe & Wiki"; $("cassist").textContent = " · lesen ohne KI, als du"; if (!R.sources) loadRead(false); else renderRead(); }
   else render();
   renderLight();
   const want = VIEWHASH[v] || "";
@@ -2749,6 +2778,171 @@ addEventListener("resize", () => { clearTimeout(START_RT); START_RT = setTimeout
 $("startbtn").onclick = () => { closeDrawer(); showView("start"); };
 $("kanbtn").onclick = () => { closeDrawer(); showView("kan"); };
 $("calbtn").onclick = () => { closeDrawer(); showView("cal"); };
+$("readbtn").onclick = () => { closeDrawer(); showView("read"); };
+
+// ---- 0.35.0 (I-97 Teil 2): Hilfe und Wiki lesen, ohne Modell.
+// Der Chat ruft die lesenden Werkzeuge direkt auf (api/read/call), als du; was du siehst,
+// entscheiden Sicht und App. HTML aus dem Wiki säubert der Server, Markdown macht markdown.js sicher.
+const R = {sources: null, src: null, err: "", crumbs: [], items: [], hits: null, doc: null, busy: false};
+const rsrc = () => (R.sources || []).find(s => s.id === R.src) || null;
+async function rcall(op, args){
+  const r = await api("POST", "api/read/call", {source: R.src, op, args: args || {}});
+  if (r.error) throw new Error(r.error);
+  return r.data || {};
+}
+async function loadRead(fresh){
+  R.busy = true; renderRead();
+  const r = await api("GET", "api/read/sources" + (fresh ? "?fresh=1" : ""));
+  R.busy = false; R.sources = r.sources || []; R.err = r.error || "";
+  const sel = $("rsrc"); sel.textContent = "";
+  for (const s of R.sources) { const o = el("option", "", s.title); o.value = s.id; sel.appendChild(o); }
+  sel.hidden = R.sources.length < 2;
+  if (!rsrc()) R.src = R.sources.length ? R.sources[0].id : null;
+  sel.value = R.src || "";
+  if (R.src) readHome(); else renderRead();
+}
+$("rsrc").onchange = () => { R.src = $("rsrc").value; readHome(); };
+async function rstep(fn){
+  R.busy = true; R.err = ""; renderRead();
+  try { await fn(); } catch (e) { R.err = e.message; }
+  R.busy = false; renderRead();
+}
+// Startpunkt einer Quelle: die Hilfsprodukte bzw. die Bücher des Wikis
+function readHome(){
+  R.crumbs = []; R.hits = null; R.doc = null; R.items = []; $("rq").value = "";
+  const s = rsrc(); if (!s) return renderRead();
+  if (s.kind === "help") rstep(async () => {
+    const d = await rcall("products");
+    R.items = (d.products || []).map(p => ({kind: "product", id: p.product, title: p.title || p.product,
+      note: (p.documents ? p.documents + " Dokumente" : "") + (p.version ? " · " + p.version : "")}));
+    if (d.notice) R.err = d.notice;
+  });
+  else rstep(async () => {
+    const d = await rcall("stores");
+    R.items = (d.stores || []).map(b => ({kind: "store", store: b.id, title: b.title || b.slug, note: b.description || ""}));
+  });
+}
+const KINDNAME = {function: "Funktionen", faq: "Häufige Fragen", tutorial: "Anleitungen", cli: "Kommandozeile", concept: "Grundlagen", reference: "Referenz", scenario: "Szenarien"};
+function ropen(it){
+  const s = rsrc(); if (!s) return;
+  if (it.kind === "product") rstep(async () => {
+    const d = await rcall("topics", {product: it.id});
+    const docs = [].concat(...Object.values(d || {}).filter(Array.isArray));
+    docs.sort((a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.title).localeCompare(String(b.title), "de"));
+    R.crumbs = [{title: it.title, it}]; R.hits = null;
+    R.items = docs.map(x => ({kind: "doc", id: x.id, title: x.title || x.id, group: KINDNAME[x.kind] || x.kind || ""}));
+  });
+  else if (it.kind === "store" || it.kind === "folder") rstep(async () => {
+    const path = it.kind === "store" ? "/" : it.path;
+    const d = await rcall("list", {store: it.store, path});
+    if (it.kind === "store") R.crumbs = [{title: it.title, it}];
+    else R.crumbs = R.crumbs.slice(0, it.depth).concat([{title: it.title, it}]);
+    R.hits = null;
+    R.items = (d.items || []).map(x => ({kind: x.kind === "folder" ? "folder" : "page", store: it.store,
+      path: (path === "/" ? "" : path) + "/" + x.name, title: x.title || x.name, depth: R.crumbs.length}));
+  });
+  else if (it.kind === "doc") rstep(async () => {
+    const d = await rcall("read", it.section ? {id: it.id, section: it.section} : {id: it.id});
+    R.doc = {kind: "help", id: it.id, title: d.title || it.title, text: d.markdown || "", format: "markdown",
+             link: d.link || d.url || "", meta: [d.product, d.kind && (KINDNAME[d.kind] || d.kind), d.app_version,
+             d.checked_on && "geprüft " + d.checked_on].filter(Boolean).join(" · "), section: d.section || ""};
+  });
+  else if (it.kind === "page") rstep(async () => {
+    const d = await rcall("read", {store: it.store, path: it.path});
+    R.doc = {kind: "wiki", store: it.store, path: d.path || it.path, title: d.title || it.title, text: d.text || "",
+             format: d.format === "html" ? "html" : "markdown", link: /^https?:\/\//.test(d.url || "") ? d.url : "",
+             meta: [d.updated_by && "zuletzt " + d.updated_by, d.updated_at && String(d.updated_at).slice(0, 10)].filter(Boolean).join(" · ")};
+  });
+}
+$("rsf").onsubmit = ev => {
+  ev.preventDefault();
+  const q = $("rq").value.trim(), s = rsrc(); if (!q || !s) return;
+  if (s.kind === "help") return rstep(async () => {
+    const prod = R.crumbs.length ? R.crumbs[0].it.id : "";
+    const d = await rcall("search", prod ? {query: q, product: prod} : {query: q});
+    R.hits = {q, items: (d.hits || []).map(h => ({kind: "doc", id: h.id, title: h.title || h.id, section: h.anchor || "",
+      note: (h.section ? h.section + " – " : "") + (h.snippet || "")}))};
+  });
+  // Wiki: im offenen Buch, sonst in den ersten Büchern der Liste
+  rstep(async () => {
+    const books = R.crumbs.length ? [R.crumbs[0].it] : R.items.filter(x => x.kind === "store").slice(0, 8);
+    if (!books.length) throw new Error("Erst ein Buch öffnen, dann darin suchen.");
+    const all = await Promise.all(books.map(b => rcall("search", {store: b.store, query: q}).then(d => (d.hits || []).map(h =>
+      ({kind: "page", store: b.store, path: h.path, title: h.title || h.path, note: (books.length > 1 ? b.title + " – " : "") + (h.snippet || "")}))).catch(() => [])));
+    R.hits = {q, items: [].concat(...all)};
+  });
+};
+function ritem(it){
+  const b = el("button", "ritem", (it.kind === "folder" ? "▸ " : "") + it.title); b.type = "button";
+  if (it.note) b.appendChild(el("small", "", it.note));
+  if (R.doc && ((it.kind === "doc" && R.doc.id === it.id) || (it.kind === "page" && R.doc.path === it.path))) b.classList.add("on");
+  b.onclick = () => ropen(it);
+  return b;
+}
+function renderRead(){
+  const nav = $("rnav"), doc = $("rdoc"); nav.textContent = ""; doc.textContent = "";
+  const s = rsrc();
+  $("rask").hidden = !R.doc; $("rorig").hidden = !(R.doc && R.doc.link);
+  if (R.doc && R.doc.link) $("rorig").href = R.doc.link;
+  $("rq").placeholder = !s ? "Suchen" : s.kind === "help" ? (R.crumbs.length ? "In „" + R.crumbs[0].title + "“ suchen" : "In der Hilfe suchen")
+                                       : (R.crumbs.length ? "Im Buch „" + R.crumbs[0].title + "“ suchen" : "Im Wiki suchen");
+  if (R.busy && !R.sources) { nav.appendChild(el("div", "muted", "Suche Hilfe und Wiki in deinen Sichten …")); return; }
+  if (!R.sources || !R.sources.length) {
+    doc.appendChild(el("p", "err", R.err || "Keine Hilfe und kein Wiki erreichbar."));
+    const b = el("button", "", "Neu suchen"); b.type = "button"; b.onclick = () => loadRead(true); doc.appendChild(b);
+    return;
+  }
+  const crumb = el("div", "rcrumb");
+  const home = el("button", "", s.title); home.type = "button"; home.onclick = readHome; crumb.appendChild(home);
+  R.crumbs.forEach(c => { crumb.appendChild(el("span", "muted", "›"));
+    const b = el("button", "", c.title); b.type = "button"; b.onclick = () => ropen(c.it); crumb.appendChild(b); });
+  nav.appendChild(crumb);
+  if (R.err) nav.appendChild(el("p", "err", R.err));
+  if (R.busy) nav.appendChild(el("div", "muted", "Lädt …"));
+  if (R.hits) {
+    nav.appendChild(el("div", "rh", "Treffer für „" + R.hits.q + "“"));
+    if (!R.hits.items.length) nav.appendChild(el("div", "muted", "Nichts gefunden – andere oder weniger Wörter versuchen."));
+    for (const it of R.hits.items) nav.appendChild(ritem(it));
+    const back = el("button", "ritem muted", "← zurück zur Liste"); back.type = "button";
+    back.onclick = () => { R.hits = null; $("rq").value = ""; renderRead(); }; nav.appendChild(back);
+  } else {
+    let group = null;
+    if (!R.items.length && !R.busy) nav.appendChild(el("div", "muted", s.kind === "help" ? "Hier gibt es (für dich) keine Dokumente." : "Hier ist (für dich) nichts."));
+    for (const it of R.items) {
+      if (it.group !== undefined && it.group !== group) { group = it.group; nav.appendChild(el("div", "rh", group)); }
+      nav.appendChild(ritem(it));
+    }
+  }
+  if (!R.doc) {
+    doc.appendChild(el("p", "muted", s.kind === "help"
+      ? "Links eine Hilfe wählen oder oben suchen. Das liest ohne KI; „Dazu fragen“ öffnet danach ein Gespräch."
+      : "Links ein Buch wählen oder oben suchen. Du siehst nur, was du im Wiki lesen darfst."));
+    return;
+  }
+  doc.appendChild(el("h1", "", R.doc.title));
+  if (R.doc.meta || R.doc.section) doc.appendChild(el("div", "rmeta", [R.doc.section && "Abschnitt: " + R.doc.section, R.doc.meta].filter(Boolean).join(" · ")));
+  const body = el("div", "rbody md");
+  // html kommt gesäubert vom Server (reader.clean_html), Markdown macht markdown.js sicher
+  body.innerHTML = R.doc.format === "html" ? R.doc.text : window.ChatMarkdown.render(R.doc.text);
+  doc.appendChild(body);
+  if (window.OAAPView) window.OAAPView.drawSvg(body);
+  drawMermaid(body);
+  doc.scrollTop = 0;
+  if (narrow()) doc.scrollIntoView();
+}
+// „Dazu fragen“: ein neues Gespräch mit einem Assistenten, dessen Sicht diese Quelle trägt --
+// er liest die Seite selbst mit seinem Werkzeug. Die Seite wird nicht ungefragt mitgeschickt.
+$("rask").onclick = () => {
+  const s = rsrc(); if (!s || !R.doc) return;
+  const carries = a => a.view && (s.views || []).some(v => v.endsWith("/" + a.view) && (!a.gateway || v === a.gateway + "/" + a.view));
+  const a = ((S && S.assistants) || []).find(carries);
+  const ref = R.doc.kind === "help" ? "in der Hilfe „" + R.doc.title + "“ (Dokument " + R.doc.id + (R.doc.section ? ", Abschnitt " + R.doc.section : "") + ")"
+                                    : "im Wiki „" + R.doc.title + "“ (Buch " + R.doc.store + ", Seite " + R.doc.path + ")";
+  startDraft(a ? a.id : undefined);
+  if (!a) toast("Kein Assistent mit Zugang zu dieser Quelle – der gewählte kann die Seite vielleicht nicht lesen.");
+  $("t").value = "Ich lese " + ref + ". Meine Frage dazu: ";
+  $("t").dispatchEvent(new Event("input")); $("t").focus();
+};
 
 // ---- Arbeitsräume (0.22.0, RFC-0121 §5.1): im MCP-Gateway, gelesen und geschrieben als du
 // 0.24.0: eigene Ansicht mit Karten (wie die Assistenten); unter dem Chat steht nur noch, in welchem

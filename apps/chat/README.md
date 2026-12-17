@@ -566,3 +566,14 @@ aus den Argumenten füllt; fehlt ein Feld, gilt der Titel. Felder, die der Satz 
 nicht noch einmal darunter. `annotations["oaap/values"]` nennt Wörter für Kennwerte
 (`{"kind": {"bug": "Fehler"}}`). Den Namen der Quelle gibt das MCP-Gateway ab 0.56.0 als
 `_meta["oaap/source"]` mit; die Karte sagt dann „Der Assistent möchte in „Vorgänge“ etwas ändern“.
+
+**0.35.0 (I-97 Teil 2):** „Hilfe & Wiki“ in der Leiste liest die Hilfe des Mandanten und Wikis
+ohne Modell. Der Chat findet die Quellen in den Sichten der Person (`GET /api/read/sources`: je Gateway
+`/_views`, je Sicht `tools/list`; gemerkt 120 s je Person): eine Sicht mit `help_topics` + `help_read`
+liefert die Hilfe, eine mit `stores_stores` + `stores_list` + `stores_read` ein Wiki (oaap.work.stores/1);
+ein vom Gateway umbenannter Server (`<server>_stores_read`) ist eine eigene Quelle. `POST /api/read/call`
+ruft nur eine feste Liste lesender Werkzeuge (`reader.OPS`) mit erlaubten Argumenten auf, als die Person,
+Vermerk `X-OAAP-Assistant: chat-lesen`. HTML aus dem Wiki säubert der Server (`reader.clean_html`: feste
+Tag-Liste, nur href http/https/mailto/#, Bilder als Hinweis); Markdown macht `markdown.js` sicher.
+„Dazu fragen“ öffnet ein neues Gespräch mit einem Assistenten, dessen Sicht die Quelle trägt, und schreibt
+den Anfang der Frage vor; die Seite selbst geht nicht ungefragt ans Modell.
