@@ -161,6 +161,18 @@ ADDED_COLUMNS = (
     # 0.19.0 (Spec 0.10 §2.2): Herkünfte, aus denen ein Browser mit diesem
     # Schlüssel rufen darf (CORS), durch Komma getrennt; leer = keine.
     ("keys", "origins", "TEXT NOT NULL DEFAULT ''"),
+    # 0.20.0 (RFC-0155 Stufe 1): der Satz einer Bezugsquelle in KI-Punkten je
+    # 1.000 Token ein und aus. NULL = kein Satz (dann „ohne Punkte“), 0 = kostet
+    # nichts. Keine Währung.
+    ("suppliers", "points_in", "REAL"),
+    ("suppliers", "points_out", "REAL"),
+    # ... und je Aufruf die Punkte samt Satz und Faktor, die beim Start galten
+    # (Schnappschuss wie der Kontext). `points` NULL = ohne Punkte: kein Satz
+    # oder keine Token-Zahlen -- welches von beiden, sagen die Satz-Spalten.
+    ("usage", "points", "REAL"),
+    ("usage", "points_in", "REAL"),
+    ("usage", "points_out", "REAL"),
+    ("usage", "points_factor", "REAL"),
 )
 
 # Sichtbares Präfix. Manche fertigen Clients und SDKs erwarten einen
@@ -312,18 +324,22 @@ def revoke_cohort(db, name, actor):
 
 
 def record(db, key, alias, supplier, model, in_tokens, out_tokens, ms, outcome,
-           bytes_up, bytes_down, light=""):
+           bytes_up, bytes_down, light="", points=None, rate=None, factor=None):
     """Eine Messzeile. `key` ist die Schlüsselzeile **vom Beginn der Anfrage**.
 
     Ihr Kontext wird kopiert, nicht verwiesen: Wer die Kostenstelle
     während eines langen Stroms ändert, ändert sie für die nächste
-    Anfrage, nicht für diese.
+    Anfrage, nicht für diese. Dasselbe gilt für den Punktesatz (RFC-0155):
+    `rate` = (ein, aus) und `factor` vom Start des Aufrufs, `points` daraus.
     """
+    rin, rout = rate if rate else (None, None)
     cols = ["time", "key_id", "alias", "supplier", "model", "in_tokens", "out_tokens", "ms",
-            "outcome", "bytes_up", "bytes_down", "light"] + context.snapshot_columns()
+            "outcome", "bytes_up", "bytes_down", "light",
+            "points", "points_in", "points_out", "points_factor"] + context.snapshot_columns()
     values = [now(), key["id"], alias, supplier, model, in_tokens, out_tokens, int(ms), outcome,
               int(bytes_up), int(bytes_down),
-              light if light in ("green", "yellow", "red") else ""] + context.snapshot_values(key)
+              light if light in ("green", "yellow", "red") else "",
+              points, rin, rout, factor if rate else None] + context.snapshot_values(key)
     db.execute(f"INSERT INTO usage ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                values)
     db.commit()
@@ -344,7 +360,16 @@ def totals(db):
         "COALESCE(SUM(COALESCE(out_tokens,0)),0) AS out_tokens, "
         "COALESCE(SUM(COALESCE(bytes_up,0)),0) AS bytes_up, "
         "COALESCE(SUM(COALESCE(bytes_down,0)),0) AS bytes_down, "
+        "COALESCE(SUM(points),0) AS points, "
+        "SUM(CASE WHEN points IS NULL THEN 1 ELSE 0 END) AS calls_without_points, "
         "MAX(time) AS last FROM usage GROUP BY key_id")}
+
+
+def points_since(db, key_id, since):
+    """Punkte eines Schlüssels ab einem Zeitpunkt (UTC, gespeicherte Form)."""
+    row = db.execute("SELECT COALESCE(SUM(points),0) AS p FROM usage WHERE key_id=? AND time>=?",
+                     (key_id, since)).fetchone()
+    return float(row["p"] or 0)
 
 
 def recent(db, key_id=None, limit=50):

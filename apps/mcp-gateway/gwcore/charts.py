@@ -34,6 +34,9 @@ PAD_L, PAD_R, PAD_T, PAD_B = 64, 12, 12, 36
 
 
 def fmt_num(value):
+    if isinstance(value, float) and not value.is_integer():
+        # deutsch: Punkt für Tausender, Komma für die Nachkommastelle
+        return f"{value:,.1f}".replace(",", "_").replace(".", ",").replace("_", ".")
     return f"{int(value):,}".replace(",", ".")
 
 

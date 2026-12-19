@@ -75,6 +75,20 @@ def parse_time(text, name):
                      "oder 2026-10-01T00:00:00Z (UTC).")
 
 
+def number(value):
+    """Eine Kennzahl nach außen: ganze Zahl, oder auf zwei Stellen gerundet.
+
+    Volumen ist ganzzahlig (Aufrufe, Token, Bytes). Seit RFC-0155 gibt es
+    eine erklärte Kennzahl mit Nachkommastellen (KI-Punkte); die bleibt
+    eine Dezimalzahl statt still abgeschnitten zu werden.
+    """
+    if value is None:
+        return 0
+    if isinstance(value, float):
+        return round(value, 2)
+    return int(value)
+
+
 def complete_until(now=None):
     """Bis hierher sind die Zahlen endgültig."""
     now = now or datetime.now(timezone.utc)
@@ -162,11 +176,11 @@ class Report:
             if not group_by and not row["calls"]:
                 continue
             item = {d: row[f"g{i}"] for i, d in enumerate(group_by)}
-            item.update({m: int(row[m] or 0) for m in self.metrics})
+            item.update({m: number(row[m]) for m in self.metrics})
             groups.append(item)
         # Die Summe aus den Gruppen, nicht aus einer zweiten Abfrage: Sie kann
         # dann gar nicht anders lauten als die Zeilen darüber.
-        totals = {m: sum(g[m] for g in groups) for m in self.metrics}
+        totals = {m: number(sum(g[m] for g in groups)) for m in self.metrics}
         until = complete_until(now)
         return {"from": frm, "to": to, "group_by": list(group_by),
                 "filters": {k: v for k, v in sorted(filters.items())},

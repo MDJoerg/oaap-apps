@@ -222,25 +222,35 @@ def open_stream(supplier, path, payload, timeout=READ_TIMEOUT):
     return up, True
 
 
-def pump(up, write):
+def pump(up, write, on_usage=None):
     """Schreibt einen SSE-Strom durch und liest dabei nur `usage` mit.
 
     Zeilenweise, weil SSE zeilenweise ist. Der Inhalt wird
     weitergereicht, nicht gesammelt: Was hier nicht im Speicher landet,
     kann auch nirgends hinfallen.
+
+    `on_usage(ein, aus, dokument)` (RFC-0155): darf für das Stück mit den
+    Token-Zahlen ein geändertes Dokument zurückgeben -- `usage.oaap_points`.
+    Nur dieses Stück; jedes andere geht Byte für Byte durch.
     """
     in_tokens = out_tokens = None
     while True:
         line = up.resp.readline()
         if not line:
             break
-        write(line)
         if line.startswith(b"data:"):
             chunk = line[5:].strip()
             if chunk and chunk != b"[DONE]":
-                got = usage_of(_safe_json(chunk))
+                doc = _safe_json(chunk)
+                got = usage_of(doc)
                 if got[0] is not None or got[1] is not None:
                     in_tokens, out_tokens = got
+                    changed = on_usage(got[0], got[1], doc) if on_usage else None
+                    if changed is not None:
+                        end = b"\r\n" if line.endswith(b"\r\n") else b"\n"
+                        line = (b"data: " + json.dumps(changed, ensure_ascii=False).encode("utf-8")
+                                + end)
+        write(line)
     return in_tokens, out_tokens
 
 

@@ -13,6 +13,10 @@ Drei Arten:
   Mensch auf der Seite ein. `ready` heißt: der Verbindungstest der Seite
   antwortet jetzt -- mit den gespeicherten Zugangsdaten, oder ohne, wenn
   die Quelle keine verlangt (ein lokales Ollama; seit 0.14.0, I-68).
+  Seit 0.20.0 (RFC-0155 Stufe 1) optional mit `points_in` und `points_out`,
+  dem Satz in KI-Punkten je 1.000 Token -- beide oder keiner. Wie die
+  Eigenschaften eines Modellnamens: nicht im Digest, ein anderer Satz, den
+  ein Mensch gesetzt hat, bleibt (`conflict`), ein fehlender wird gesetzt.
 - `alias` — ein Modellname auf genau ein Ziel (Quelle + Modell der Quelle);
   seit 0.11.0 (RFC-0106 §2.6) optional mit den Eigenschaften `tools`,
   `vision`, `context`, `output` dieses Ziels. Sie gelten als Angabe des
@@ -39,6 +43,7 @@ import re
 import threading
 
 import catalog
+import points
 import props
 import store
 import supply
@@ -50,7 +55,7 @@ KINDS = ("supplier", "alias", "client")
 # kennt (Formularfeld `credential`) und unter denen Clients sie schicken.
 SECRET_FIELDS = {"key", "token", "secret", "password", "credentials", "credential", "api_key"}
 
-FIELDS = {"supplier": {"url", "light"},
+FIELDS = {"supplier": {"url", "light", "points_in", "points_out"},
           "alias": {"supplier", "model"} | set(props.PROPS),
           "client": {"aliases", "ceiling", "personal_data", "tenant"}}
 
@@ -128,7 +133,17 @@ def wish(item):
         _src, error = supply.make_supplier(ident, url.strip(), light)
         if error:
             return None, error
-        return {"url": url.strip().rstrip("/"), "light": light}, ""
+        norm = {"url": url.strip().rstrip("/"), "light": light}
+        if "points_in" in item or "points_out" in item:
+            pin, pout = item.get("points_in"), item.get("points_out")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (pin, pout)):
+                return None, "points_in und points_out sind beide Zahlen ab 0 (KI-Punkte je 1.000 Token)."
+            try:
+                norm["points"] = (points.parse_rate(pin, "points_in"),
+                                  points.parse_rate(pout, "points_out"))
+            except ValueError as exc:
+                return None, str(exc)
+        return norm, ""
     if kind == "alias":
         src, model = item.get("supplier"), item.get("model")
         if not isinstance(src, str) or not isinstance(model, str) or not src.strip() \
@@ -353,15 +368,21 @@ class Door:
         if why:
             return out("refused", why)
         wanted = norm.pop("props", {}) if kind == "alias" else {}
+        rate = norm.pop("points", None) if kind == "supplier" else None
         have, block, row = self.current(kind, ident)
         if block:
             return out("conflict", block)
         if have is not None:
-            diff = differences(norm, have) + self._prop_conflicts(norm, wanted)
+            diff = (differences(norm, have) + self._prop_conflicts(norm, wanted)
+                    + self._points_conflicts(rate, row))
             if diff:
                 return out("conflict", "; ".join(diff))
             if wanted and not dry and self._set_props(norm, wanted, actor):
                 return out("present", "Eigenschaften gesetzt")
+            if rate and not dry and row["points_in"] is None:
+                catalog.set_points(self.db, actor, ident, rate[0], rate[1])
+                self.reload()
+                return out("present", "KI-Punkte gesetzt")
             return out("present")
         why = self._missing(kind, norm, planned)
         if why:
@@ -377,6 +398,8 @@ class Door:
             if kind == "supplier":
                 catalog.set_supplier(self.db, actor, self.master(), ident, norm["url"],
                                      norm["light"])
+                if rate:
+                    catalog.set_points(self.db, actor, ident, rate[0], rate[1])
             elif kind == "alias":
                 catalog.set_alias(self.db, actor, ident, norm["targets"], False)
             else:
@@ -414,6 +437,16 @@ class Door:
                 out.append(f"{props.LABEL_DE[prop]}: ist „{cell['value']}“ (vom Betreiber), "
                            f"gewünscht „{value}“")
         return out
+
+    def _points_conflicts(self, rate, row):
+        """Ein anderer Punktesatz, den ein Mensch gesetzt hat, bleibt (RFC-0155)."""
+        if not rate or row is None or row["points_in"] is None:
+            return []
+        have = (row["points_in"], row["points_out"])
+        if have == rate:
+            return []
+        return [f"KI-Punkte: sind „ein {points.num(have[0])} aus {points.num(have[1])}“, "
+                f"gewünscht „ein {points.num(rate[0])} aus {points.num(rate[1])}“"]
 
     def _set_props(self, norm, wanted, actor):
         src, _, model = norm["targets"].partition(":")

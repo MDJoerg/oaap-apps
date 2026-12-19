@@ -3,6 +3,12 @@
 Das Gateway zählt **Volumen, nie Geld**: Anfragen, Token, Bytes, Dauer und Ausgang – je
 Schlüssel mit dessen Kontext. Inhalte zählt es nicht; es gibt sie nicht.
 
+Dazu kommen **KI-Punkte**: was eine Nutzung wiegt, nach dem Satz, den du je Bezugsquelle
+festlegst (siehe „Eine Bezugsquelle anlegen“). Punkte sind kein Geld. In der **Auswertung**
+wählst du sie als Maß „KI-Punkte“; **Letzte Anfragen** und die Seite eines Schlüssels zeigen
+sie mit. Ein Strich heißt „ohne Punkte“: Die Quelle hat keinen Satz oder nannte keine
+Token-Zahlen.
+
 ## Schnell: die Übersicht
 
 Die **Übersicht** zeigt die letzten 24 Stunden mit Vergleich zum Tag davor, den Verlauf je

@@ -519,7 +519,8 @@ GET /report/v1/keys
   mehrfach stehen („einer davon“); leer heißt „ohne Angabe“.
 - Je Gruppe: `calls`, `in_tokens`, `out_tokens`,
   `calls_without_token_counts`, `bytes_up`, `bytes_down`,
-  `calls_without_bytes`.
+  `calls_without_bytes`, seit 0.20.0 `points` (KI-Punkte, zwei
+  Nachkommastellen) und `calls_without_points`.
 - **`complete_until`** in jeder Antwort (bei CSV als Kopfzeile
   `X-OAAP-Complete-Until`): bis wann die Zahlen endgültig sind. Eine
   Messzeile bekommt ihre Zeit am **Ende** der Anfrage; ein Zeitraum ist
@@ -536,6 +537,36 @@ GET /report/v1/keys
 ```bash
 curl -H "Authorization: Bearer $OAAP_API_KEY"   "https://<gateway>/report/v1/usage?from=2026-10&to=2026-11&group_by=cost_center&format=csv"
 ```
+
+## KI-Punkte (seit 0.20.0, RFC-0155 Stufe 1)
+
+Die Ampel sagt, **was mit den Daten geschehen darf**. KI-Punkte sagen, **was
+eine Nutzung wiegt** — eine Umrechnungseinheit, die der Betreiber festlegt,
+**keine Währung** (RFC-0155 D1). Punkte ändern nie eine Farbe.
+
+- **Satz je Bezugsquelle:** Seite der Quelle → Karte **KI-Punkte**: Punkte je
+  1.000 Token Eingabe und je 1.000 Token Ausgabe. Beide leer = kein Satz
+  (Aufrufe zählen „ohne Punkte“), 0 = kostet nichts. Nur beide oder keiner.
+  Ein neuer Satz gilt ab dem nächsten Aufruf; alt → neu steht in der Prüfspur.
+  Die Einrichtungstür nimmt `points_in`/`points_out` an einer `supplier` an
+  (überschreibt nie einen Satz, den ein Mensch gesetzt hat).
+- **Je Aufruf:** `Punkte = ein/1000 × Satz_ein + aus/1000 × Satz_aus` (× Faktor,
+  bis Stufe 4 immer 1), vom Ziel, **das wirklich geantwortet hat**. Satz und
+  Faktor stehen mit in der Messzeile — ein neuer Satz schreibt nichts um.
+  Ohne Token-Zahlen keine Punkte, nie geschätzt.
+- **Antworten:** `usage.oaap_points` (im Strom im letzten `usage`-Stück),
+  Kopfzeile `X-OAAP-Points-Rate: in=…, out=…, factor=…` bei jeder Antwort mit
+  Satz, `X-OAAP-Points` bei einer Antwort ohne Strom. Was ein Aufrufer oder
+  eine Quelle selbst unter diesen Namen schickt, gilt nicht.
+- **`/v1/models`:** je Modellname `oaap_points_in`/`oaap_points_out` (das
+  schwerste erreichbare Ziel) und `…_min` (das leichteste) — nur, wenn jedes
+  erreichbare Ziel einen Satz hat.
+- **`/v1/usage`:** `points`, `points_this_month`, `calls_without_points`, je
+  Aufruf `points`. **`/report/v1/usage`:** Kennzahlen `points` und
+  `calls_without_points`. Auswertung: Maß „KI-Punkte“; Letzte Anfragen und
+  Schlüsselseite zeigen sie mit.
+- **Nie eine Person:** Das Gateway kennt die Person weiterhin nicht (RFC-0104).
+  „Mein Verbrauch“ kommt in Stufe 2 in den Chat und ist nur für die Person.
 
 ## Prüfen
 

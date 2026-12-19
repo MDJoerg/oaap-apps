@@ -12,6 +12,7 @@ from gwcore.charts import (EMPTY_NAME, H, OTHER, OTHER_NAME, SERIES, STATUS,  # 
                            W, buckets, fmt_num, label, legend, nice_max)
 
 METRIC_LABELS = {"calls": "Aufrufe", "tokens": "Token (ein + aus)",
+                 "points": "KI-Punkte",
                  "bytes_up": "Bytes hoch", "bytes_down": "Bytes runter"}
 
 

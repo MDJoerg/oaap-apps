@@ -17,6 +17,7 @@ wegzuwerfen.
 """
 import re
 
+import points
 import relay
 import store
 import supply
@@ -76,6 +77,8 @@ def load(db, master):
             continue
         # Für Anthropic immer: dort ist es keine Wahl, sondern eine 400.
         src["drop_sampling"] = bool(row["drop_sampling"]) or relay.is_anthropic(row["url"])
+        # RFC-0155: der Punktesatz (None = keiner).
+        src["points_in"], src["points_out"] = row["points_in"], row["points_out"]
         suppliers[row["name"]] = src
     aliases = {}
     for row in alias_rows(db):
@@ -179,6 +182,34 @@ def set_supplier(db, actor, master, name, url, light, credential="", drop_creden
               f"zugangsdaten={what}" + (" ohne-sampling" if drop else ""))
     db.commit()
     return "geändert" if row else "angelegt"
+
+
+def set_points(db, actor, name, points_in, points_out):
+    """Setzt den Punktesatz einer Quelle (RFC-0155 Stufe 1). Beide leer = kein Satz.
+
+    Nur beide oder keiner: Ein halber Satz wäre eine Rechnung mit einer
+    erfundenen Zahl. Gilt ab dem nächsten Aufruf; schon gezählte behalten
+    ihren Satz. Alter und neuer Satz stehen in der Prüfspur.
+    """
+    row = db.execute("SELECT * FROM suppliers WHERE name=?", (name,)).fetchone()
+    if not row:
+        raise ValueError(f"Eine Bezugsquelle „{name}“ gibt es nicht.")
+    rin = points.parse_rate(points_in, "Punkte je 1.000 Token Eingabe")
+    rout = points.parse_rate(points_out, "Punkte je 1.000 Token Ausgabe")
+    if (rin is None) != (rout is None):
+        raise ValueError("Bitte beide Zahlen angeben (Eingabe und Ausgabe) oder beide leer "
+                         "lassen — ein halber Satz wäre geraten.")
+    old = (row["points_in"], row["points_out"])
+    if old == (rin, rout):
+        return "unverändert"
+
+    def text(pair):
+        return "kein Satz" if pair[0] is None else f"ein={points.num(pair[0])} aus={points.num(pair[1])}"
+    db.execute("UPDATE suppliers SET points_in=?, points_out=?, updated=? WHERE name=?",
+               (rin, rout, store.now(), name))
+    store.log(db, actor, "supplier.points", name, f"{text(old)} → {text((rin, rout))}")
+    db.commit()
+    return "gesetzt" if rin is not None else "entfernt"
 
 
 def users_of_supplier(db, name):

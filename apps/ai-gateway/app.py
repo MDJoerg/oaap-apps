@@ -66,8 +66,9 @@ import mcpdoor
 import ollamadoor
 import ollamaprobe
 import parallel
+import points
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 PORT = 8000
 
 DATA_DIR = os.environ.get("AIGW_DATA_DIR", "/data")
@@ -449,6 +450,13 @@ def fmt_tokens(value):
     if value is None:
         return '<span class="muted">keine Zahlen</span>'
     return f"{value:,}".replace(",", ".")
+
+
+def fmt_points(value):
+    """KI-Punkte eines Aufrufs; ohne Satz oder Token-Zahlen ein ehrlicher Strich."""
+    if value is None:
+        return '<span class="muted" title="ohne Punkte: kein Satz oder keine Token-Zahlen">—</span>'
+    return esc(str(points.num(value)).replace(".", ","))
 
 
 def fmt_bytes(value):
@@ -868,6 +876,35 @@ def supplier_cred(entry, dests):
     return cred
 
 
+def points_text(rate):
+    """„1,5 ein · 6 aus je 1.000 Token (typische Antwort ≈ 3,8)“ -- oder „kein Satz“."""
+    if rate is None:
+        return "kein Satz — Aufrufe zählen ohne Punkte"
+    def de(v):
+        return str(points.num(v)).replace(".", ",")
+    return (f"{de(rate[0])} ein · {de(rate[1])} aus je 1.000 Token "
+            f"(typische Antwort ≈ {de(points.typical(rate))})")
+
+
+def points_card(name, rate):
+    """Der Punktesatz einer Quelle (RFC-0155 Stufe 1): zwei Zahlen, keine Währung."""
+    rin = "" if rate is None else str(points.num(rate[0])).replace(".", ",")
+    rout = "" if rate is None else str(points.num(rate[1])).replace(".", ",")
+    return f"""<div class="card"><h2>KI-Punkte</h2>
+  <p class="hint">Was eine Nutzung dieser Quelle <b>wiegt</b> — eine Umrechnungseinheit, die Sie
+    festlegen, <b>keine Währung</b>. Die Ampel bleibt davon unberührt. Ein neuer Satz gilt ab dem
+    nächsten Aufruf; gezählte Aufrufe behalten ihren. Beide leer = kein Satz, die Aufrufe zählen
+    dann „ohne Punkte“. 0 heißt: kostet nichts.</p>
+  <p>Jetzt: {esc(points_text(rate))}</p>
+  <form class="grid" method="post" action="supplier-points">
+    <input type="hidden" name="name" value="{esc(name)}">
+    <div><label for="pts-in">Punkte je 1.000 Token Eingabe</label>
+      <input id="pts-in" name="points_in" type="text" inputmode="decimal" value="{esc(rin)}" placeholder="z. B. 1"></div>
+    <div><label for="pts-out">Punkte je 1.000 Token Ausgabe</label>
+      <input id="pts-out" name="points_out" type="text" inputmode="decimal" value="{esc(rout)}" placeholder="z. B. 4"></div>
+    <div><button type="submit">Satz speichern</button></div></form></div>"""
+
+
 def supplier_href(name):
     return "quellen?" + urlencode({"name": name})
 
@@ -879,11 +916,17 @@ def suppliers_card():
     rows = []
     for e in entries:
         name, url, light = e[0], e[1], e[2]
+        rate = points.rate_of(SUPPLIERS.get(name))
+        pts = (f'{esc(str(points.num(rate[0])).replace(".", ","))} / '
+               f'{esc(str(points.num(rate[1])).replace(".", ","))}' if rate is not None
+               else '<span class="muted">kein Satz</span>')
         rows.append(f'<tr><td><a href="{esc(supplier_href(name))}"><code>{esc(name)}</code></a></td>'
                     f'<td>{light_badge(light)}<br>'
                     f'<span class="muted">{esc(supply.LIGHT_RULES.get(light, ""))}</span></td>'
+                    f'<td class="oaap-num">{pts}</td>'
                     f'<td class="oaap-minor"><code>{esc(url)}</code></td><td>{supplier_cred(e, dests)}</td></tr>')
-    table = af.table("<th>Name</th><th>Ampel</th><th class=\"oaap-minor\">Adresse</th><th>Zugangsdaten</th>",
+    table = af.table("<th>Name</th><th>Ampel</th><th class=\"oaap-num\" title=\"je 1.000 Token ein / aus\">KI-Punkte ein/aus</th>"
+                     "<th class=\"oaap-minor\">Adresse</th><th>Zugangsdaten</th>",
                      rows, "Noch keine Bezugsquelle."
                      + (" <b>Bezugsquelle anlegen</b> unten legt die erste an." if editable else ""))
     form = ""
@@ -957,6 +1000,12 @@ def supplier_page(user, roles, name, notice="", tests=None):
       <button type="submit">Testen</button></form>
     <a class="oaap-btn" href="modelle?{esc(urlencode({"quelle": name}))}#import">Modellnamen daraus anlegen</a>
   </div></div>""")
+    src = SUPPLIERS.get(name) or {}
+    rate = points.rate_of(src)
+    if editable:
+        parts.append(points_card(name, rate))
+    elif rate is not None:
+        parts.append(f'<div class="card"><h2>KI-Punkte</h2><p>{esc(points_text(rate))}</p></div>')
     if editable:
         forced = relay.is_anthropic(url)
         drops = forced or sampling
@@ -1224,12 +1273,14 @@ def requests_page(user, roles, params):
             f'<td>{esc(row["supplier"] or "—")}<br>'
             f'<span class="muted">{esc(row["model"] or "")}</span></td>'
             f'<td class="oaap-num">{fmt_tokens(row["in_tokens"])} / {fmt_tokens(row["out_tokens"])}</td>'
+            f'<td class="oaap-num">{fmt_points(row["points"])}</td>'
             f'<td class="oaap-num oaap-minor">{fmt_bytes(row["bytes_up"])} / {fmt_bytes(row["bytes_down"])}</td>'
             f'<td class="oaap-num">{charts.fmt_num(row["ms"])} ms</td><td>{outcome_badge(row["outcome"])}</td></tr>')
     head = "".join([
         af.th("Zeit", "time", q, "anfragen?"), af.th("Schlüssel", "key", q, "anfragen?"),
         af.th("Modellname", "model", q, "anfragen?"), af.th("Quelle", "supplier", q, "anfragen?"),
         af.th("Token ein/aus", "tokens", q, "anfragen?", "oaap-num"),
+        af.th("KI-Punkte", "", q, cls="oaap-num"),
         af.th("Bytes ↑/↓", "", q, cls="oaap-num oaap-minor"),
         af.th("Dauer", "ms", q, "anfragen?", "oaap-num"), af.th("Ausgang", "outcome", q, "anfragen?")])
     nothing = ("Keine Anfrage passt zu dieser Auswahl." if (q.q or any(q.filters.values()))
@@ -1499,6 +1550,7 @@ def key_page(user, roles, label, notice="", error=False):
         ("Ampel", v["light"]),
         ("Aus dem Browser", esc(", ".join(store.origins_of(row))) or "keine Herkunft"),
         ("Token", v["budget"]),
+        ("KI-Punkte", esc(charts.fmt_num(report.number(t["points"]))) if t else "0"),
         ("Anfragen je Minute", esc(str(row["rate_per_min"] or f"Standard {DEFAULT_RATE}"))),
         ("Gleichzeitig", esc(f'{GATE.running(row["id"])} laufend · höchstens '
                              + (str(row["parallel_max"]) if row["parallel_max"] else "ohne Grenze"))),
@@ -2558,12 +2610,16 @@ def charts_page(user, roles, host, params):
     if t["calls_without_token_counts"]:
         gaps.append(f"{charts.fmt_num(t['calls_without_token_counts'])} Aufrufe ohne Token-Zahlen "
                     "(Quelle nannte keine, oder abgewiesen) — sie zählen bei Token als 0")
+    if t["calls_without_points"]:
+        gaps.append(f"{charts.fmt_num(t['calls_without_points'])} Aufrufe ohne KI-Punkte "
+                    "(Quelle ohne Satz, keine Token-Zahlen, oder abgewiesen)")
     if t["calls_without_bytes"]:
         gaps.append(f"{charts.fmt_num(t['calls_without_bytes'])} Aufrufe von vor 0.3 ohne Bytes")
     tiles = "".join(f'<div class="tile"><b>{v}</b><span>{esc(k)}</span></div>' for k, v in (
         ("Aufrufe", charts.fmt_num(t["calls"])),
         ("Token ein", charts.fmt_num(t["in_tokens"])),
         ("Token aus", charts.fmt_num(t["out_tokens"])),
+        ("KI-Punkte", charts.fmt_num(t["points"])),
         ("Bytes hoch", charts.fmt_metric(t["bytes_up"], "bytes_up")),
         ("Bytes runter", charts.fmt_metric(t["bytes_down"], "bytes_down"))))
     body = f"""<p class="hint">Nur intern. Volumen, keine Preise. Gruppiert wird nach dem Kontext, den ein
@@ -2653,10 +2709,17 @@ def _tool_usage(args, who):
             "by_key": ranking("key", "tokens"), "by_outcome": ranking("outcome")}
 
 
+def target_points(src):
+    """Der Punktesatz eines Ziels für die MCP-Tür (RFC-0155): zwei Zahlen oder nichts."""
+    rate = points.rate_of(src)
+    return {} if rate is None else {"points_in": points.num(rate[0]),
+                                    "points_out": points.num(rate[1])}
+
+
 @door.tool("ai_gateway_models", "Modellnamen",
            "Listet die Modellnamen, die das Gateway anbietet: Ampel (die schlechteste ihrer "
-           "Ziele), die Bezugsquellen mit deren Ampel, Reihenfolge und die bekannten "
-           "Eigenschaften (Werkzeuge, Bilder, Kontext, Ausgabe).",
+           "Ziele), die Bezugsquellen mit deren Ampel und KI-Punkten, Reihenfolge und die "
+           "bekannten Eigenschaften (Werkzeuge, Bilder, Kontext, Ausgabe).",
            {"q": {"type": "string", "description": "Suchwort im Modellnamen oder Ziel"}})
 def _tool_models(args, who):
     _admin_only(who)
@@ -2670,7 +2733,8 @@ def _tool_models(args, who):
         out.append({"name": name, "light": supply.alias_light(alias, SUPPLIERS, "red"),
                     "order": "listed" if alias["order_listed"] else "green-first",
                     "targets": [{"supplier": t["supplier"], "model": t["model"],
-                                 "light": SUPPLIERS.get(t["supplier"], {}).get("light", "")}
+                                 "light": SUPPLIERS.get(t["supplier"], {}).get("light", ""),
+                                 **target_points(SUPPLIERS.get(t["supplier"]))}
                                 for t in alias["targets"]],
                     "properties": props_summary(props.of_alias(alias, tab))})
     return {"models": out, "count": len(out)}
@@ -2740,7 +2804,8 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.cors_origin()
         if origin:
             self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Access-Control-Expose-Headers", "Retry-After")
+            self.send_header("Access-Control-Expose-Headers",
+                             "Retry-After, X-OAAP-Points, X-OAAP-Points-Rate")
         if self.path.split("?")[0].startswith("/v1"):
             # Die Antwort hängt von Origin ab: kein Zwischenspeicher darf sie
             # einer anderen Herkunft geben.
@@ -2766,9 +2831,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return True
 
-    def record(self, row, *args):
+    def record(self, row, *args, **kw):
         """Eine Messzeile mit der Ampel, die diese Anfrage verlangte (ein Wort, kein Inhalt)."""
-        store.record(DB, row, *args, light=self.asked)
+        store.record(DB, row, *args, light=self.asked, **kw)
+
+    def send_rate(self, rate, factor):
+        """RFC-0155 §5: der Satz, der für diesen Aufruf gilt -- beim Start bekannt."""
+        if rate is not None:
+            self.send_header("X-OAAP-Points-Rate", points.rate_header(rate, factor))
 
     # ---- Werkzeug
 
@@ -3077,13 +3147,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = []
             tab = props.table(DB)
-            for name, alias, light in key_models(row, request_ceiling(row, asked)):
+            ceiling = request_ceiling(row, asked)
+            for name, alias, light in key_models(row, ceiling):
+                reach = supply.candidates(alias, SUPPLIERS, ceiling, pbd_of(row))
                 data.append({"id": name, "object": "model", "created": 0,
                              "owned_by": "oaap", "oaap_light": light,
                              "oaap_light_meaning": supply.LIGHT_LABELS[light],
                              "oaap_data_rule": supply.LIGHT_RULES[light],
                              # RFC-0106 §2.5: nur gesetzte Eigenschaften.
-                             **props.api_fields(props.of_alias(alias, tab))})
+                             **props.api_fields(props.of_alias(alias, tab)),
+                             # RFC-0155 §3: nur, wenn jedes erreichbare Ziel einen Satz hat.
+                             **points.alias_range(alias, SUPPLIERS, reach)})
             self.send_json(200, {"object": "list", "data": data})
             return
         if path == "/v1/oaap/client-config":
@@ -3107,6 +3181,7 @@ class Handler(BaseHTTPRequestHandler):
             if row is None:
                 return
             totals = store.totals(DB).get(row["id"])
+            month = datetime.now(timezone.utc).strftime("%Y-%m-01T00:00:00Z")
             self.send_json(200, {
                 "key": row["label"],
                 "account": row["account"], "tenant": row["tenant"],
@@ -3116,6 +3191,10 @@ class Handler(BaseHTTPRequestHandler):
                 "bytes_up": int(totals["bytes_up"]) if totals else 0,
                 "bytes_down": int(totals["bytes_down"]) if totals else 0,
                 "budget_tokens": int(row["budget_tokens"]),
+                # RFC-0155 §5: KI-Punkte, keine Währung.
+                "points": report.number(totals["points"]) if totals else 0,
+                "points_this_month": report.number(store.points_since(DB, row["id"], month)),
+                "calls_without_points": int(totals["calls_without_points"] or 0) if totals else 0,
                 "ceiling": ceiling_of(row),
                 "personal_data_released": pbd_of(row),
                 "recent": [{"time": r["time"], "alias": r["alias"],
@@ -3123,7 +3202,8 @@ class Handler(BaseHTTPRequestHandler):
                             "light": SUPPLIERS.get(r["supplier"], {}).get("light", ""),
                             "input_tokens": r["in_tokens"], "output_tokens": r["out_tokens"],
                             "bytes_up": r["bytes_up"], "bytes_down": r["bytes_down"],
-                            "ms": r["ms"], "outcome": r["outcome"]}
+                            "ms": r["ms"], "outcome": r["outcome"],
+                            "points": points.num(r["points"])}
                            for r in store.recent(DB, row["id"], 20)],
             })
             return
@@ -3288,6 +3368,7 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_inference(path)
             return
         if path in ("/issue", "/revoke", "/context", "/key-aliases", "/key-origins", "/supplier", "/supplier-delete",
+                    "/supplier-points",
                     "/alias", "/alias-delete", "/supplier-test", "/alias-test",
                     "/cohort-issue", "/cohort-extend", "/cohort-revoke", "/alias-import",
                     "/alias-tooltest", "/model-props", "/model-props-take", "/messzugang"):
@@ -3387,6 +3468,8 @@ class Handler(BaseHTTPRequestHandler):
                     notice = str(exc)
         elif path in ("/supplier", "/supplier-delete", "/alias", "/alias-delete"):
             notice = self.change_supply(path, form, user)
+        elif path == "/supplier-points":
+            notice = self.change_points(form, user)
         elif path == "/key-aliases":
             notice = change_key_aliases(form.get("label", ""), multi.get("alias", []), user)
         elif path == "/key-origins":
@@ -3409,6 +3492,8 @@ class Handler(BaseHTTPRequestHandler):
                       else f"Nichts zu widerrufen: „{label}“ ist unbekannt oder schon widerrufen.")
         if path in ("/supplier", "/supplier-delete"):
             self.send_html(200, sources_page(user, roles, notice=notice))
+        elif path == "/supplier-points":
+            self.send_html(200, supplier_page(user, roles, form.get("name", "").strip(), notice=notice))
         elif path in ("/alias", "/alias-delete"):
             self.send_html(200, models_page(user, roles, notice=notice))
         elif path == "/revoke" and form.get("back") == "kohorten":
@@ -3442,6 +3527,20 @@ class Handler(BaseHTTPRequestHandler):
             return cohort_page(user, roles, name, notice=f"Kohorte „{name}“: {len(labels)} Schlüssel "
                                                          "widerrufen — ab sofort abgelehnt.")
         return cohorts_page(user, roles, result=issue_cohort(form, multi, user, host), keep=form)
+
+    def change_points(self, form, user):
+        """Den Punktesatz einer Quelle setzen (RFC-0155 Stufe 1) — wirksam ohne Neustart."""
+        if MODE != "app":
+            return ("Gesperrt, solange die Übernahme aus der Konfiguration wartet "
+                    "(AIGW_MASTER_KEY fehlt).")
+        name = form.get("name", "").strip()
+        try:
+            done = catalog.set_points(DB, user, name, form.get("points_in", ""),
+                                      form.get("points_out", ""))
+        except ValueError as exc:
+            return str(exc)
+        reload_supply()
+        return f"KI-Punkte von „{name}“ {done}."
 
     def change_supply(self, path, form, user):
         """Bezugsquellen und Modellnamen ändern — wirksam ohne Neustart."""
@@ -3604,6 +3703,8 @@ class Handler(BaseHTTPRequestHandler):
                                  f"({last_error}).", "upstream_failed")
 
     def relay_once(self, row, alias_name, src, model, path, body, started, up_bytes):
+        # Satz und Faktor gelten, wie sie beim Start waren (RFC-0155 §3).
+        rate, factor = points.rate_of(src), points.factor_now(src)
         up, counts = relay.call_json(src, path, body, timeout=TIMEOUT)
         SEEN.note(src["name"], assets.reached(up.status))
         ms = int((time.monotonic() - started) * 1000)
@@ -3613,27 +3714,39 @@ class Handler(BaseHTTPRequestHandler):
             # Ein 4xx ist die Antwort auf **diese** Anfrage — Ausweichen
             # würde denselben Fehler noch einmal erzeugen.
             payload = relay.error_body(up.body)
+            spent = points.compute(counts[0], counts[1], rate, factor)
             self.record(row, alias_name, src["name"], model,
                          counts[0], counts[1], ms, f"upstream_{up.status}",
-                         up_bytes, len(payload))
+                         up_bytes, len(payload), points=spent, rate=rate, factor=factor)
             self.send_response(up.status)
             self.send_header("Content-Type", up.content_type or "application/json")
             self.send_header("Content-Length", str(len(payload)))
+            self.send_rate(rate, factor)
+            if spent is not None:
+                self.send_header("X-OAAP-Points", str(points.num(spent)))
             self.end_headers()
             self.wfile.write(payload)
             return True
+        spent = points.compute(counts[0], counts[1], rate, factor)
+        # Die eigene Zahl in `usage`; was die Quelle oder ein Aufrufer dort unter
+        # diesem Namen hatte, gilt nicht (RFC-0155 §3, §5).
+        answer = points.annotate_body(up.body, spent)
         self.record(row, alias_name, src["name"], model,
                      counts[0], counts[1], ms,
                      "ok" if counts[0] is not None else "ok_no_counts",
-                     up_bytes, len(up.body))
+                     up_bytes, len(answer), points=spent, rate=rate, factor=factor)
         self.send_response(200)
         self.send_header("Content-Type", up.content_type or "application/json")
-        self.send_header("Content-Length", str(len(up.body)))
+        self.send_header("Content-Length", str(len(answer)))
+        self.send_rate(rate, factor)
+        if spent is not None:
+            self.send_header("X-OAAP-Points", str(points.num(spent)))
         self.end_headers()
-        self.wfile.write(up.body)
+        self.wfile.write(answer)
         return True
 
     def relay_stream(self, row, alias_name, src, model, path, body, started, up_bytes):
+        rate, factor = points.rate_of(src), points.factor_now(src)
         up, asked_usage = relay.open_stream(src, path, body, timeout=TIMEOUT)
         SEEN.note(src["name"], assets.reached(up.status))
         if up.status == 0 or up.status >= 500:
@@ -3644,7 +3757,7 @@ class Handler(BaseHTTPRequestHandler):
             up.close()
             self.record(row, alias_name, src["name"], model, None, None,
                          int((time.monotonic() - started) * 1000), f"upstream_{up.status}",
-                         up_bytes, len(payload))
+                         up_bytes, len(payload), rate=rate, factor=factor)
             self.send_response(up.status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -3656,6 +3769,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", up.content_type or "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Transfer-Encoding", "chunked")
+        self.send_rate(rate, factor)
         self.end_headers()
 
         # Gezählt wird der Nutzinhalt, nicht die Chunk-Rahmung — dieselbe
@@ -3669,8 +3783,12 @@ class Handler(BaseHTTPRequestHandler):
 
         outcome = "ok"
         in_tokens = out_tokens = None
+
+        def with_points(i, o, doc):
+            # Das letzte Stück mit `usage` bekommt die Punkte dieses Aufrufs.
+            return points.annotate(doc, points.compute(i, o, rate, factor))
         try:
-            in_tokens, out_tokens = relay.pump(up, write)
+            in_tokens, out_tokens = relay.pump(up, write, on_usage=with_points)
         except Exception as exc:
             outcome = f"stream_broken:{type(exc).__name__}"
         finally:
@@ -3683,7 +3801,9 @@ class Handler(BaseHTTPRequestHandler):
         # Antwort schon vollständig, während der Verbrauch noch nirgends
         # steht — und genau in diesem Fenster fällt ein Prozess aus.
         self.record(row, alias_name, src["name"], model, in_tokens, out_tokens,
-                     int((time.monotonic() - started) * 1000), outcome, up_bytes, sent[0])
+                     int((time.monotonic() - started) * 1000), outcome, up_bytes, sent[0],
+                     points=points.compute(in_tokens, out_tokens, rate, factor),
+                     rate=rate, factor=factor)
         try:
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()

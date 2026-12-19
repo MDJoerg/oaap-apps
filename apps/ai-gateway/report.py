@@ -19,7 +19,7 @@ Stufe 0), gemeinsam mit dem MCP-Gateway. Hier steht, was dieses Gateway
 zählt: Modellname und Quelle als Dimensionen, Token als Kennzahlen.
 """
 from gwcore import report as _core
-from gwcore.report import (SETTLE_SECONDS, complete_until, parse_time,  # noqa: F401
+from gwcore.report import (SETTLE_SECONDS, complete_until, number, parse_time,  # noqa: F401
                            stamp)
 
 # Name nach außen → Ausdruck in der Tabelle `usage u` (mit `keys k`).
@@ -39,6 +39,10 @@ _REPORT = _core.Report(DIMENSIONS, [
     ("bytes_up", "COALESCE(SUM(u.bytes_up),0)"),
     ("bytes_down", "COALESCE(SUM(u.bytes_down),0)"),
     ("calls_without_bytes", "SUM(CASE WHEN u.bytes_up IS NULL THEN 1 ELSE 0 END)"),
+    # RFC-0155 Stufe 1: KI-Punkte, der erklärte Satz zum Zeitpunkt des Aufrufs.
+    # Keine Währung. Ohne Satz oder ohne Token-Zahlen zählt ein Aufruf hier.
+    ("points", "COALESCE(SUM(u.points),0)"),
+    ("calls_without_points", "SUM(CASE WHEN u.points IS NULL THEN 1 ELSE 0 END)"),
 ])
 METRICS = _REPORT.metrics
 PARAMS = _REPORT.params
