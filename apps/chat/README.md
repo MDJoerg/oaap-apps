@@ -426,6 +426,7 @@ der Zusicherung der Person dieser Anfrage (`X-OAAP-Act-Assertion`). Allein
 
 ```sh
 py -3 apps/chat/test_chat.py      # 213 Prüfpunkte gegen eine nachgebaute Plattform
+py -3 apps/chat/test_kipunkte.py  # 61 Prüfpunkte: KI-Punkte, Spar-Hinweis, Mein Verbrauch (0.36.0)
 node apps/chat/test_markdown.js   # 27 Prüfpunkte: Darstellung und Sicherheit des Renderers
 ```
 
@@ -577,3 +578,28 @@ Vermerk `X-OAAP-Assistant: chat-lesen`. HTML aus dem Wiki säubert der Server (`
 Tag-Liste, nur href http/https/mailto/#, Bilder als Hinweis); Markdown macht `markdown.js` sicher.
 „Dazu fragen“ öffnet ein neues Gespräch mit einem Assistenten, dessen Sicht die Quelle trägt, und schreibt
 den Anfang der Frage vor; die Seite selbst geht nicht ungefragt ans Modell.
+
+**0.36.0 (RFC-0155 Stufe 2): KI-Punkte im Chat.** KI-Punkte sind ein Gewicht für die Nutzung eines
+Modells, kein Geld. Das KI-Gateway (ab 0.20.0) nennt sie je Antwort als `usage.oaap_points` und den
+Satz im Kopf `X-OAAP-Points-Rate`. Der Chat rechnet nichts nach und schätzt nichts (`kipunkte.py`):
+
+- **Unter der Antwort** „≈ 34 KI-Punkte“, aufklappbar mit Token ein/aus, Faktor und der Zahl der Schritte.
+  Eine Antwort zählt alle Modellzüge seit der Frage, also auch die Schritte mit Werkzeugen. Nennt das
+  Gateway keine Punkte (keine Tokenzahlen, kein Satz der Bezugsquelle), steht „ohne KI-Punkte“; eine
+  Zahl, die negativ, keine Zahl oder über 10⁹ ist, gilt nicht.
+- **Im Kopf des Gesprächs** die Summe.
+- **In der Modellauswahl** (Formular Assistent) je Modellname eine Zahl je typischer Antwort
+  (500 Token ein, 500 aus; D2), bei mehreren Quellen als Spanne leichteste–schwerste; die Sätze im Titel.
+- **Mein Verbrauch** (Profilmenü, `#verbrauch`, `GET /api/usage`): KI-Punkte je Tag, Monat, Assistent und
+  Modell. Der Chat führt sie selbst in `people/<Person>/verbrauch.json` (je Tag, Assistent und Modell:
+  Punkte, Züge, Züge ohne Punkte, Token; 400 Tage), weil das KI-Gateway die Person nicht kennt
+  (RFC-0104). Keine Tür nennt eine andere Person, auch nicht für `tenant_admin` (§9, D8).
+- **Spar-Hinweis**, einmal je Gespräch nach der ersten Antwort mit Punkten: ein Modell mit derselben oder
+  einer strengeren Ampel (und höchstens der des Gesprächs), mit Werkzeugen, wenn der Assistent eine Sicht
+  hat, mit mindestens so viel Kontext, wo das bisherige ihn nennt, und höchstens der Hälfte der Punkte je
+  typischer Antwort. „Für dieses Gespräch wechseln“ setzt das Modell des Gesprächs
+  (`POST /api/conv/<id>/model`), der Chip „Modell: … ✕“ im Kopf geht zurück; „Nein, danke“ blendet aus.
+  Der Chat wechselt nie selbst (D10). Ein Modell, das der Chat nicht erreicht oder dessen Ampel über der
+  des Gesprächs liegt, nimmt die Tür nicht an.
+
+Ein Lasthinweis folgt mit Stufe 4 (Auslastung) des RFC.

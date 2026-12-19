@@ -175,6 +175,21 @@ border-radius:.4rem;padding:.35rem .6rem;max-width:46rem}
 .result summary{cursor:pointer}
 .result pre{white-space:pre-wrap;margin:.4rem 0 0;font-size:.82rem}
 .view-box{align-self:stretch}
+/* 0.36.0 (RFC-0155 Stufe 2): KI-Punkte unter der Antwort, Spar-Hinweis, Mein Verbrauch */
+.pts{align-self:flex-start;font-size:.78rem;color:var(--muted);margin-top:calc(var(--gap) * -.5)}
+.pts summary{cursor:pointer;list-style:none} .pts summary::-webkit-details-marker{display:none}
+.pts div{margin-top:.15rem}
+.saving{align-self:flex-start;background:var(--tool);border-radius:.6rem;padding:.6rem .9rem;max-width:46rem;font-size:.9rem}
+.saving .row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+.usebody{flex:1;min-height:0;overflow:auto;padding:.5rem 1rem 1rem}
+.usebody h3{font-size:.95rem;margin:1.1rem 0 .4rem}
+.usebody table{border-collapse:collapse;font-size:.88rem;min-width:min(100%,32rem)}
+.usebody th,.usebody td{text-align:left;padding:.35rem .6rem;border-bottom:1px solid var(--line)}
+.usebody td.n,.usebody th.n{text-align:right;font-variant-numeric:tabular-nums}
+.usebars{display:flex;align-items:flex-end;gap:2px;height:7rem;max-width:46rem;border-bottom:1px solid var(--line)}
+.usebars i{flex:1;background:var(--accent);opacity:.75;min-height:1px;border-radius:2px 2px 0 0}
+.usetot{display:flex;gap:2rem;flex-wrap:wrap;font-size:.9rem}
+.usetot b{display:block;font-size:1.4rem}
 .confirm{align-self:flex-start;background:var(--warnbg);color:var(--warn);border-radius:.6rem;padding:.7rem .9rem;max-width:46rem}
 .confirm pre{white-space:pre-wrap;color:var(--ink);background:var(--panel);padding:.5rem;border-radius:.3rem}
 .hint{align-self:center;text-align:center;max-width:32rem;margin-top:2rem}
@@ -474,6 +489,7 @@ dialog input,dialog textarea,dialog select{width:100%}
     <div class="htitle"><b id="ctitle">—</b><span class="muted" id="cassist"></span></div>
     <button class="stchip" id="stbtn" type="button" hidden title="Status dieses Gesprächs – setzt nur du" aria-haspopup="menu"></button>
     <button class="lightchip" id="lightbtn" type="button" hidden title="Ampel dieses Gesprächs: was du eingeben wirst"></button>
+    <button class="stchip" id="modelchip" type="button" hidden title="Du hast in diesem Gespräch das Modell gewechselt. Klicken: zurück zum Modell des Assistenten"></button>
     <details class="menu" id="menu"><summary role="button" aria-label="Menü" title="Menü">⋯</summary>
       <div class="mbody">
         <button id="rateconv" type="button">Gespräch bewerten</button>
@@ -559,6 +575,8 @@ dialog input,dialog textarea,dialog select{width:100%}
     </div>
     <div class="ctable" id="clist"></div>
   </section>
+  <!-- 0.36.0 (RFC-0155 §7): Mein Verbrauch -- nur die eigene Person -->
+  <section class="view" id="useview" hidden><div class="usebody" id="usebody"></div></section>
   <!-- 0.31.0 (RFC-0138): der Schreibtisch -->
   <!-- 0.35.0 (I-97 Teil 2): Hilfe und Wiki lesen, ohne Modell -->
   <section class="view" id="readview" hidden>
@@ -1671,6 +1689,69 @@ function rateRow(index){
   draw();
   return box;
 }
+// 0.36.0 (RFC-0155 Stufe 2): KI-Punkte sind ein Gewicht, kein Geld. Was das KI-Gateway nicht
+// nennt, heißt „ohne KI-Punkte“ -- der Chat schätzt nie.
+function fmtPts(n){ return Number(n).toLocaleString("de-DE", {maximumFractionDigits: n < 10 ? 1 : 0}); }
+function fmtNum(n){ return Number(n || 0).toLocaleString("de-DE"); }
+function ptsWord(u){ return u.points === null || u.points === undefined ? "ohne KI-Punkte" : "≈ " + fmtPts(u.points) + " KI-Punkte"; }
+function ptsNode(u){
+  const d = el("details", "pts");
+  d.appendChild(el("summary", "", ptsWord(u)));
+  const parts = ["Token ein " + fmtNum(u.in), "aus " + fmtNum(u.out)];
+  if (u.factor !== null && u.factor !== undefined) parts.push("Faktor " + fmtPts(u.factor));
+  if (u.steps > 1) parts.push(u.steps + " Schritte");
+  if (u.without) parts.push(u.without === u.steps ? "das KI-Gateway nannte keine Punkte" : u.without + " davon ohne Punkte");
+  d.appendChild(el("div", "", parts.join(" · ")));
+  return d;
+}
+function savingCard(h){
+  const box = el("div", "saving");
+  box.appendChild(el("div", "", "Sparen: " + h.model + " (" + (LIGHT_WORD[h.light] || h.light) + ") kostet je typischer Antwort ≈ "
+    + fmtPts(h.typical) + " statt ≈ " + fmtPts(h.from_typical) + " KI-Punkte und hat, was dieser Assistent braucht. Der Chat wechselt nicht von selbst."));
+  const row = el("div", "row"), cid = C.id;
+  const go = el("button", "primary", "Für dieses Gespräch wechseln"); go.type = "button";
+  go.onclick = async () => { const r = await api("POST", "api/conv/" + cid + "/model", {model: h.model});
+    if (r.error) return toast(r.error); if (C && C.id === cid) { C = r; render(); loadLight(); } };
+  const no = el("button", "", "Nein, danke"); no.type = "button";
+  no.onclick = async () => { const r = await api("POST", "api/conv/" + cid + "/model", {dismiss: true});
+    if (!r.error && C && C.id === cid) { C = r; render(); } };
+  row.append(go, no); box.appendChild(row);
+  return box;
+}
+async function renderUse(){
+  const box = $("usebody"); box.textContent = "";
+  box.appendChild(el("p", "muted", "Wird gelesen …"));
+  const d = await api("GET", "api/usage");
+  box.textContent = "";
+  if (d.error) { box.appendChild(el("p", "err", d.error)); return; }
+  box.appendChild(el("p", "muted", "KI-Punkte sind ein Gewicht für die Nutzung von Modellen, kein Geld. Der Chat zählt sie aus den Antworten, die du bekommen hast. Nur du siehst diese Seite – das KI-Gateway kennt deine Person nicht."));
+  const month = (d.months || []).find(x => x.key === d.month) || {points: 0, calls: 0, without: 0};
+  const tot = el("div", "usetot");
+  const cell = (big, small) => { const c = el("div"); c.appendChild(el("b", "", big)); c.appendChild(document.createTextNode(small)); return c; };
+  tot.append(cell(fmtPts(month.points), "KI-Punkte in diesem Monat"), cell(fmtNum(month.calls), "Modellzüge in diesem Monat"),
+             cell(fmtPts(d.total.points), "KI-Punkte insgesamt"));
+  box.appendChild(tot);
+  if (d.total.without) box.appendChild(el("p", "muted", d.total.without + " Modellzüge ohne KI-Punkte – dort nannte das KI-Gateway keine (keine Tokenzahlen oder kein Satz der Bezugsquelle)."));
+  if (!d.total.calls) { box.appendChild(el("p", "", "Noch kein Verbrauch gezählt.")); return; }
+  box.appendChild(el("h3", "", "Je Tag (letzte 31 Tage mit Verbrauch)"));
+  const bars = el("div", "usebars"), max = Math.max(1, ...d.days.map(x => x.points));
+  for (const x of d.days) { const b = el("i"); b.style.height = Math.round(100 * x.points / max) + "%";
+    b.title = x.key + ": ≈ " + fmtPts(x.points) + " KI-Punkte, " + x.calls + " Modellzüge"; bars.appendChild(b); }
+  box.appendChild(bars);
+  function table(title, head, rows){
+    box.appendChild(el("h3", "", title));
+    const t = el("table"), tr = el("tr");
+    head.forEach((h, n) => tr.appendChild(el("th", n ? "n" : "", h))); t.appendChild(tr);
+    for (const r of rows) { const row = el("tr"); r.forEach((v, n) => row.appendChild(el("td", n ? "n" : "", v))); t.appendChild(row); }
+    box.appendChild(t);
+  }
+  table("Je Monat", ["Monat", "KI-Punkte", "Modellzüge", "Token ein", "Token aus"],
+        d.months.slice().reverse().map(x => [x.key, fmtPts(x.points), fmtNum(x.calls), fmtNum(x.in), fmtNum(x.out)]));
+  table("Je Assistent", ["Assistent", "dieser Monat", "insgesamt", "Modellzüge"],
+        d.assistants.map(x => [x.title || x.key || "—", fmtPts(x.month), fmtPts(x.points), fmtNum(x.calls)]));
+  table("Je Modell", ["Modell", "dieser Monat", "insgesamt", "Modellzüge"],
+        d.models.map(x => [x.key || "—", fmtPts(x.month), fmtPts(x.points), fmtNum(x.calls)]));
+}
 function msgNodes(m, i){
   const out = [];
   if (m.role === "user") {
@@ -1681,6 +1762,7 @@ function msgNodes(m, i){
   } else if (m.role === "assistant" && m.content) {
     const d = mdEl(m.content);
     out.push(withCtx(d, m.content, d.innerHTML));
+    if (m.usage) out.push(ptsNode(m.usage));
     // 0.29.0: an der Rundengrenze eine Pause -- „Weitermachen“ gibt die nächsten Schritte frei
     if (m.pause && C && typeof i === "number" && i === C.messages.length - 1) {
       const b = el("button", "primary pausego", "Weitermachen"); b.type = "button";
@@ -1718,7 +1800,9 @@ function render(status){
   if (VIEW === "chat") {
     $("ctitle").textContent = C ? C.title : "Neues Gespräch";
     $("cassist").textContent = (a ? "mit " + a.title : (C ? "Assistent nicht verfügbar" : ""))
-      + (C && C.workspace ? " · im Arbeitsraum " + (C.workspace.title || C.workspace.id) + (C.private ? " · privat" : "") : "");
+      + (C && C.workspace ? " · im Arbeitsraum " + (C.workspace.title || C.workspace.id) + (C.private ? " · privat" : "") : "")
+      + (C && C.usage ? " · " + ptsWord(C.usage) : "");
+    const mc = $("modelchip"); mc.hidden = !(C && C.model); if (C && C.model) mc.textContent = "Modell: " + C.model + " ✕";
   }
   $("ren").disabled = $("del").disabled = !C;
   $("rateconv").disabled = !C || !C.rateable;
@@ -1749,6 +1833,7 @@ function render(status){
   for (const v of VIEWASK) if (v.conv === C.id) tail.appendChild(confirmCard(v.k, v.from, ok => {
     VIEWASK.splice(VIEWASK.indexOf(v), 1); v.done(ok); if (!busy) render();
   }));
+  if (C.saving && !busy && !status) tail.appendChild(savingCard(C.saving));
   if (PENDING) tail.appendChild(el("div", "msg user pending", PENDING));
   if (LIGHT && !lightOk() && !busy) tail.appendChild(lightWarn());
   if (status) tail.appendChild(status);
@@ -2074,8 +2159,8 @@ function startDraft(aid, wsid){
 // ---- Ansichten der Seite: Gespräch oder Assistenten (#assistenten; die Zurück-Taste geht)
 let VIEW = "chat";
 // 0.31.0 (RFC-0138 D3): #vorgaenge ist der Schreibtisch, die eigenen Meldungen heißen „Feedback“
-const VIEWHASH = {asst: "#assistenten", cases: "#feedback", desk: "#vorgaenge", ws: "#arbeitsraeume", start: "#start", kan: "#kanban", cal: "#kalender", read: "#lesen"};
-const VIEWSEC = {chat: "chatview", asst: "asstview", cases: "caseview", desk: "deskview", ws: "wsview", start: "startview", kan: "kanview", cal: "calview", read: "readview"};
+const VIEWHASH = {asst: "#assistenten", cases: "#feedback", desk: "#vorgaenge", ws: "#arbeitsraeume", start: "#start", kan: "#kanban", cal: "#kalender", read: "#lesen", use: "#verbrauch"};
+const VIEWSEC = {chat: "chatview", asst: "asstview", cases: "caseview", desk: "deskview", ws: "wsview", start: "startview", kan: "kanview", cal: "calview", read: "readview", use: "useview"};
 const VIEWBTN = {asst: "manage", cases: "casesbtn", desk: "deskbtn", ws: "wsbtn", start: "startbtn", kan: "kanbtn", cal: "calbtn", read: "readbtn"};
 function showView(v){
   VIEW = v;
@@ -2089,6 +2174,7 @@ function showView(v){
   else if (v === "start") { $("ctitle").textContent = "Start"; $("cassist").textContent = ""; renderStart(); }
   else if (v === "kan") { $("ctitle").textContent = "Kanban"; $("cassist").textContent = " · Status setzt nur du"; renderKanban(); }
   else if (v === "cal") { $("ctitle").textContent = "Kalender"; $("cassist").textContent = " · an jedem Tag, an dem du geschrieben hast"; renderCalendar(); }
+  else if (v === "use") { $("ctitle").textContent = "Mein Verbrauch"; $("cassist").textContent = " · nur du siehst das"; renderUse(); }
   else if (v === "read") { $("ctitle").textContent = "Hilfe & Wiki"; $("cassist").textContent = " · lesen ohne KI, als du"; if (!R.sources) loadRead(false); else renderRead(); }
   else render();
   renderLight();
@@ -2109,6 +2195,11 @@ $("fs").hidden = !document.documentElement.requestFullscreen;
 $("fs").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); };
 document.addEventListener("fullscreenchange", () => { $("fs").textContent = document.fullscreenElement ? "Vollbild beenden" : "Vollbild"; });
 $("chk").onclick = () => checkSetup(C ? C.assistant : $("pick").value);
+$("modelchip").onclick = async () => {
+  if (!C || !C.model) return;
+  const cid = C.id, r = await api("POST", "api/conv/" + cid + "/model", {model: ""});
+  if (r.error) return toast(r.error); if (C && C.id === cid) { C = r; render(); loadLight(); }
+};
 $("sadconv").onclick = () => { if (C && C.answered) openSad(null); };
 $("rateconv").onclick = () => {
   if (!C || !C.rateable) return;
@@ -2195,8 +2286,14 @@ async function loadModels(current){
   catch (e) { d.error = "Die Modellliste ist nicht erreichbar."; }
   const ids = d.models.map(m => m.id);
   for (const m of d.models) {
-    const o = el("option", "", m.id + (m.light ? " · " + (LIGHT_WORD[m.light] || m.light) : ""));
-    o.value = m.id; if (m.meaning) o.title = m.meaning; sel.appendChild(o);
+    // 0.36.0 (RFC-0155 D2): eine Zahl je typischer Antwort (500 Token ein, 500 aus), Satz im Titel
+    const pts = m.typical === null || m.typical === undefined ? " · ohne KI-Punkte"
+      : " · ≈ " + (m.typical_min !== null && m.typical_min < m.typical ? fmtPts(m.typical_min) + "–" : "") + fmtPts(m.typical) + " KI-Punkte je Antwort";
+    const o = el("option", "", m.id + (m.light ? " · " + (LIGHT_WORD[m.light] || m.light) : "") + pts);
+    o.value = m.id;
+    o.title = [m.meaning || "", m.typical === null || m.typical === undefined ? "" : "KI-Punkte je 1.000 Token: ein " + fmtPts(m.points_in) + ", aus " + fmtPts(m.points_out)
+      + (m.points_in_min !== m.points_in || m.points_out_min !== m.points_out ? " (leichteste Quelle: ein " + fmtPts(m.points_in_min) + ", aus " + fmtPts(m.points_out_min) + ")" : "")].filter(Boolean).join(" – ");
+    sel.appendChild(o);
   }
   if (current && !ids.includes(current)) {
     const o = el("option", "", current + " · beim KI-Gateway nicht freigegeben"); o.value = current;
@@ -2398,7 +2495,10 @@ async function loadMe(){
     qa.onclick = () => { d.open = false; openQr(me); };
     const qb = el("button", "", "Auf den Startbildschirm …"); qb.type = "button";
     qb.onclick = () => { d.open = false; installHelp(); };
-    m.append(qa, qb);
+    // 0.36.0 (RFC-0155 §7): der eigene Verbrauch in KI-Punkten
+    const qu = el("button", "", "Mein Verbrauch"); qu.type = "button";
+    qu.onclick = () => { d.open = false; showView("use"); };
+    m.append(qa, qb, qu);
     d.addEventListener("toggle", () => { if (d.open) { qa.hidden = narrow(); qb.hidden = !narrow() || standalone(); } });
     if (me.links && me.links.password) { const a = el("a", "", "Passwort ändern"); a.href = me.links.password; m.appendChild(a); }
     // Abmelden ist ein POST, nie ein Link (Leitfaden §5.1)

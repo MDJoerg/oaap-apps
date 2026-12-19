@@ -23,6 +23,21 @@ Gespräch – Du ergänzt sie und schickst sie selbst ab.
 - Werkzeugkarten lassen sich in den **Einstellungen** ausblenden (etwa für
   Schulungen). Rückfragen vor dem Ändern bleiben immer sichtbar.
 
+## KI-Punkte
+
+KI-Punkte zeigen, wie stark ein Modell genutzt wurde. Sie sind ein Gewicht, kein Geld.
+
+- Unter jeder Antwort steht etwa **≈ 34 KI-Punkte**. Ein Klick darauf zeigt die Token (was hinein- und
+  was herausging) und den Faktor. Steht dort **ohne KI-Punkte**, hat das KI-Gateway für diese Antwort
+  keine Punkte genannt.
+- Oben im Gespräch steht die Summe aller Antworten.
+- Gibt es ein Modell, das genauso streng mit Deinen Daten umgeht, alles kann, was der Assistent braucht,
+  und deutlich weniger Punkte kostet, schlägt der Chat es **einmal je Gespräch** vor. Mit **Für dieses
+  Gespräch wechseln** nimmst Du es; der Knopf **Modell: … ✕** oben bringt Dich zurück. Von selbst
+  wechselt der Chat nie.
+- Im Profilmenü (Dein Name) zeigt **Mein Verbrauch** Deine KI-Punkte je Tag, Monat, Assistent und
+  Modell. Diese Seite siehst nur Du.
+
 ## Befehle mit /
 
 Tippe `/` in die Eingabezeile. Eine Liste zeigt:

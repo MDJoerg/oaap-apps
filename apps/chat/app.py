@@ -44,13 +44,14 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import authz_client
+import kipunkte
 import loop
 import qr
 import reader
 import store
 import workspace
 
-VERSION = "0.35.0"
+VERSION = "0.36.0"
 PORT = int(os.environ.get("PORT", "8000"))
 DATA = os.environ.get("CHAT_DATA_DIR", "/data")
 CLIENT_KEY = (os.environ.get("OAAP_MCP_CLIENT_KEY") or "").strip()
@@ -639,6 +640,9 @@ def model_ready():
     return bool(KI_URL or (AI_CLIENT_KEY and AI_CLIENT_URL))
 
 
+POINTS_RATE_HEADER = "X-OAAP-Points-Rate"
+
+
 def ask_model(assistant, person_name, msgs, tools, light="", assertion="", context=""):
     way = model_way(assertion)
     d = datetime.now()
@@ -659,6 +663,7 @@ def ask_model(assistant, person_name, msgs, tools, light="", assertion="", conte
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT) as r:
+            rate = r.headers.get(POINTS_RATE_HEADER, "")
             reply = json.loads(r.read(4_000_000))
     except urllib.error.HTTPError as exc:
         said = exc.read(2000).decode("utf-8", "replace")
@@ -677,6 +682,10 @@ def ask_model(assistant, person_name, msgs, tools, light="", assertion="", conte
     except ValueError as exc:
         raise Stop(str(exc)) from None
     msg["seconds"] = round(time.monotonic() - t0, 1)
+    # 0.36.0 (RFC-0155 Stufe 2): was das KI-Gateway über den Verbrauch sagt -- nie geschätzt
+    used = kipunkte.usage_of(reply, rate)
+    if used:
+        msg["usage"] = used
     return msg
 
 
@@ -884,17 +893,42 @@ def step(person, person_name, assertion, assistant, conv, decision):
     conv["says"] = {t["name"]: loop.tool_desc(t) for t in listed if isinstance(t, dict)
                     and isinstance(t.get("name"), str) and effects_now.get(t["name"]) != "read"}
     conv["ui"] = loop.ui_map(listed) if assistant.get("views") else {}
-    reply = ask_model(assistant, person_name, msgs, tools, conv_light(conv), assertion,
+    model = conv_model(conv, assistant)
+    reply = ask_model(dict(assistant, model=model), person_name, msgs, tools, conv_light(conv), assertion,
                       conv.get("ws_context", ""))
     reply["at"] = now()
     if assistant.get("rev"):
         reply["rev"] = assistant["rev"]       # für Bewertungen (RFC-0101 Stufe 2)
         # 0.10.0: die Umstände dieser Antwort, wie sie damals waren -- ein später geänderter
         # Assistent darf eine alte Bewertung nicht einem anderen Modell zuschreiben.
-        reply["model"] = assistant.get("model") or ""
         reply["light"] = conv_light(conv)
+    # 0.36.0: das Modell, das wirklich gefragt wurde (seit dem Spar-Hinweis kann es das des
+    # Gesprächs sein, nicht das des Assistenten)
+    reply["model"] = model
     msgs.append(reply)
+    if reply.get("usage"):
+        try:
+            kipunkte.record(person_dir(person), assistant.get("id") or "", assistant.get("title") or "",
+                            model, reply["usage"])
+        except OSError as exc:
+            print(f"Verbrauch nicht geschrieben: {type(exc).__name__}", file=sys.stderr)
+        if reply["usage"].get("points") is not None and "saving" not in conv and not reply.get("tool_calls"):
+            conv["saving"] = saving_for(conv, assistant, model, assertion, len(msgs) - 1)
     return "more" if reply.get("tool_calls") else "done"
+
+
+def conv_model(conv, assistant):
+    """0.36.0 (RFC-0155 §7): das Modell dieses Gesprächs -- das des Assistenten, außer die
+    Person hat nach dem Spar-Hinweis gewechselt (nur sie; der Chat wechselt nie selbst, D10)."""
+    return str(conv.get("model") or assistant.get("model") or "")
+
+
+def saving_for(conv, assistant, model, assertion, index):
+    """Einmal je Gespräch prüfen, ob ein Modell deutlich weniger Punkte kostet und nichts
+    aufgibt. Gibt den Hinweis (mit dem Index der Antwort, unter der er steht) oder {}."""
+    models, _err = ki_models(assertion)
+    hint = kipunkte.saving_hint(models, model, bool(assistant.get("view")), conv_light(conv))
+    return dict(hint, index=index) if hint else {}
 
 
 # -------------------------------------------------------------------- Seite
@@ -1116,7 +1150,9 @@ def ki_models(assertion=""):
                     if exc.code in (401, 403) else f"Das KI-Gateway antwortet {exc.code}.")
     except (OSError, ValueError) as exc:
         return [], f"Das KI-Gateway ist nicht erreichbar ({type(exc).__name__})."
-    out = [{"id": m["id"], "light": m.get("oaap_light", ""), "meaning": m.get("oaap_light_meaning", "")}
+    # 0.36.0 (RFC-0155 Stufe 2): dazu die Punkte (Spanne, typische Antwort) und Werkzeuge/Kontext
+    out = [dict({"id": m["id"], "light": m.get("oaap_light", ""), "meaning": m.get("oaap_light_meaning", "")},
+                **kipunkte.model_entry(m))
            for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
     return out, ""
 
@@ -1655,7 +1691,8 @@ def unhappy_case(conv, a, gw_name, body):
 def view_of(conv):
     """Was der Browser zeigt -- ohne eigene Vermerke, die er nicht braucht."""
     shown = []
-    for m in conv["messages"]:
+    used = kipunkte.per_answer(conv["messages"])
+    for i, m in enumerate(conv["messages"]):
         x = {k: m[k] for k in ("role", "content", "name", "confirmed", "seconds", "at", "command",
                                "tool_call_id", "stars") if k in m}
         if rateable(m):
@@ -1673,8 +1710,14 @@ def view_of(conv):
             x["pause"] = True
         if m.get("grant"):
             x["grant"] = m["grant"]
+        if i in used:
+            x["usage"] = used[i]
         shown.append(x)
+    saving = conv.get("saving") or {}
     return {"id": conv["id"], "title": conv.get("title") or "Neues Gespräch",
+            # 0.36.0 (RFC-0155 §7): Punkte des Gesprächs, gewähltes Modell, Spar-Hinweis (einmal)
+            "usage": kipunkte.of_conversation(conv["messages"]), "model": conv.get("model") or "",
+            "saving": saving if saving.get("model") and not saving.get("dismissed") else None,
             "assistant": conv.get("assistant"), "messages": shown, "confirm": conv.get("confirm"),
             "light": conv_light(conv), "stars": conv.get("stars"),
             "rateable": any(rateable(m) for m in conv["messages"]),
@@ -1785,6 +1828,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/models":
             models, err = ki_models(self.headers.get(ASSERTION, "").strip())
             return self.json(200, {"models": models, "error": err})
+        if path == "/api/usage":
+            # 0.36.0 (RFC-0155 §7, §9, D8): „Mein Verbrauch“ -- nur der eigene; keine Tür nennt
+            # eine andere Person, auch nicht für tenant_admin
+            return self.json(200, kipunkte.report(person_dir(person)))
         if path == "/api/read/sources":
             # 0.35.0 (I-97 Teil 2): was die Lesesicht anbietet -- ohne Sicht und Werkzeugnamen
             fresh = "fresh=1" in (self.path.split("?", 1) + [""])[1]
@@ -1810,7 +1857,9 @@ class Handler(BaseHTTPRequestHandler):
             a, _ = home.find(aid, who)
             if a is None:
                 return self.json(404, {"error": "Kein solcher Assistent."})
-            rep_ = light_report(a, self.headers.get(ASSERTION, "").strip())
+            # 0.36.0: hat die Person im Gespräch das Modell gewechselt, zählt dessen Farbe
+            rep_ = light_report(dict(a, model=conv_model(conv, a)) if conv else a,
+                                self.headers.get(ASSERTION, "").strip())
             light = conv_light(conv) if conv else DEFAULT_LIGHT
             rep_["light"] = light
             rep_["ok"] = not rep_["needs"] or LIGHT_RANK[rep_["needs"]] <= LIGHT_RANK[light]
@@ -2183,7 +2232,7 @@ class Handler(BaseHTTPRequestHandler):
                 gw_name = ""
             doc, err = unhappy_case(conv, a, gw_name, body)
             return self.json(400, {"error": err}) if doc is None else self.json(200, {"case": doc})
-        m = re.match(r"^/api/conv/([a-z0-9]{12})/(send|step|delete|rename|light|rate|case|status)$", path)
+        m = re.match(r"^/api/conv/([a-z0-9]{12})/(send|step|delete|rename|light|rate|case|status|model)$", path)
         if not m:
             return self.send(404, "text/plain", "nicht hier")
         cid, action = m.groups()
@@ -2225,6 +2274,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, view_of(conv))
             if action == "rate":
                 return self.rate(person, who, conv, body)
+            if action == "model":
+                return self.set_model(person, conv, assertion, body)
             if action == "case":
                 # 0.11.0: die Nummer, die /platform/feedback der Person genannt hat -- nur ein
                 # Zeiger im eigenen Verlauf; den Status liest die Seite als die Person (D11).
@@ -2272,6 +2323,34 @@ class Handler(BaseHTTPRequestHandler):
             counted = st == 200
         save_conv(person, conv)
         return self.json(200, dict(view_of(conv), counted=counted))
+
+    def set_model(self, person, conv, assertion, body):
+        """0.36.0 (RFC-0155 §7, D10): das Modell dieses Gesprächs -- ein Klick der Person.
+        `model: ""` geht zurück zum Modell des Assistenten, `dismiss: true` blendet den
+        Spar-Hinweis aus. Ein Modell, das der Chat nicht erreicht oder dessen Ampel über der
+        des Gesprächs liegt, nimmt er nicht (das Gateway lehnte es ohnehin ab)."""
+        if body.get("dismiss") is True:
+            if conv.get("saving"):
+                conv["saving"]["dismissed"] = True
+            save_conv(person, conv, touch=False)
+            return self.json(200, view_of(conv))
+        want = body.get("model")
+        if not isinstance(want, str) or len(want) > 120:
+            return self.json(400, {"error": "model: ein Modellname oder leer."})
+        if want:
+            models, err = ki_models(assertion)
+            hit = next((m for m in models if m["id"] == want), None)
+            if hit is None:
+                return self.json(400, {"error": err or f"Das Modell {want} erreicht dieser Chat nicht."})
+            if LIGHT_RANK.get(hit.get("light"), 9) > LIGHT_RANK[conv_light(conv)]:
+                return self.json(409, {"error": f"Das Modell {want} passt nicht zur Ampel dieses Gesprächs."})
+            conv["model"] = want
+        else:
+            conv.pop("model", None)
+        if conv.get("saving"):
+            conv["saving"]["dismissed"] = True
+        save_conv(person, conv, touch=False)
+        return self.json(200, view_of(conv))
 
     def rate(self, person, who, conv, body):
         """0.10.0 (RFC-0101 Stufe 2): Sterne an eine Antwort (`index`) oder das Gespräch.
